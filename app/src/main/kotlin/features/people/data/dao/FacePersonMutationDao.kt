@@ -3,9 +3,11 @@ package com.amresalehin.emre.people.data
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.RectF
 import com.amresalehin.emre.people.engine.FaceClustering
 import com.amresalehin.emre.people.engine.YoloFaceConstants
 import java.util.UUID
+import kotlin.math.sqrt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -54,23 +56,29 @@ internal class FacePersonMutationDao(
     }
 
     fun setPersonHidden(personId: String, hidden: Boolean) {
+        val db = writableDb()
+        val engineId = queryDao.resolvePersonEngineId(db, personId)
         val cv = ContentValues().apply {
             put("is_hidden", if (hidden) 1 else 0)
             put("updated_at", System.currentTimeMillis())
         }
-        writableDb().update("people", cv, "person_id = ?", arrayOf(personId))
-        cache.invalidateCaches()
-        FaceStoreEvents.notifyPeopleUpdated()
+        db.update("people", cv, "person_id = ?", arrayOf(personId))
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        cache.applyPeopleHiddenInPlace(engineId, listOf(personId), hidden, nextVersion)
+        FaceStoreEvents.publishPeopleUpdated(nextVersion)
     }
 
     fun setPersonPinned(personId: String, pinned: Boolean) {
+        val db = writableDb()
+        val engineId = queryDao.resolvePersonEngineId(db, personId)
         val cv = ContentValues().apply {
             put("is_pinned", if (pinned) 1 else 0)
             put("updated_at", System.currentTimeMillis())
         }
-        writableDb().update("people", cv, "person_id = ?", arrayOf(personId))
-        cache.invalidateCaches()
-        FaceStoreEvents.notifyPeopleUpdated()
+        db.update("people", cv, "person_id = ?", arrayOf(personId))
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        cache.applyPeoplePinnedInPlace(engineId, listOf(personId), pinned, nextVersion)
+        FaceStoreEvents.publishPeopleUpdated(nextVersion)
     }
 
     fun setPeopleHiddenBatch(personIds: Collection<String>, hidden: Boolean) {
@@ -81,17 +89,23 @@ internal class FacePersonMutationDao(
             put("is_hidden", if (hidden) 1 else 0)
             put("updated_at", now)
         }
+        val byEngine = HashMap<String, MutableList<String>>()
         db.beginTransaction()
         try {
             for (pid in personIds) {
+                val eng = queryDao.resolvePersonEngineId(db, pid)
+                byEngine.getOrPut(eng) { ArrayList() }.add(pid)
                 db.update("people", cv, "person_id = ?", arrayOf(pid))
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        cache.invalidateCaches()
-        FaceStoreEvents.notifyPeopleUpdated()
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        for ((eng, ids) in byEngine) {
+            cache.applyPeopleHiddenInPlace(eng, ids, hidden, nextVersion)
+        }
+        FaceStoreEvents.publishPeopleUpdated(nextVersion)
     }
 
     fun setPeoplePinnedBatch(personIds: Collection<String>, pinned: Boolean) {
@@ -102,228 +116,354 @@ internal class FacePersonMutationDao(
             put("is_pinned", if (pinned) 1 else 0)
             put("updated_at", now)
         }
+        val byEngine = HashMap<String, MutableList<String>>()
         db.beginTransaction()
         try {
             for (pid in personIds) {
+                val eng = queryDao.resolvePersonEngineId(db, pid)
+                byEngine.getOrPut(eng) { ArrayList() }.add(pid)
                 db.update("people", cv, "person_id = ?", arrayOf(pid))
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        cache.invalidateCaches()
-        FaceStoreEvents.notifyPeopleUpdated()
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        for ((eng, ids) in byEngine) {
+            cache.applyPeoplePinnedInPlace(eng, ids, pinned, nextVersion)
+        }
+        FaceStoreEvents.publishPeopleUpdated(nextVersion)
     }
 
     fun setPersonCoverFace(personId: String, mediaUri: String, faceIndex: Int) {
-        val engineId = queryDao.resolvePersonEngineId(writableDb(), personId)
+        val db = writableDb()
+        val engineId = queryDao.resolvePersonEngineId(db, personId)
+        val fid = faceKey(engineId, mediaUri, faceIndex)
+        var bounds: RectF? = null
+        db.rawQuery(
+            "SELECT box_left, box_top, box_right, box_bottom FROM faces WHERE face_id = ? LIMIT 1",
+            arrayOf(fid)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                bounds = RectF(c.getFloat(0), c.getFloat(1), c.getFloat(2), c.getFloat(3))
+            }
+        }
         val cv = ContentValues().apply {
-            put("cover_face_id", faceKey(engineId, mediaUri, faceIndex))
+            put("cover_face_id", fid)
             put("updated_at", System.currentTimeMillis())
         }
-        writableDb().update("people", cv, "person_id = ?", arrayOf(personId))
-        cache.invalidateCaches(engineId)
-        FaceStoreEvents.notifyPeopleUpdated()
+        db.update("people", cv, "person_id = ?", arrayOf(personId))
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        cache.applyPersonCoverUpdatedInPlace(engineId, personId, mediaUri, faceIndex, bounds, nextVersion)
+        FaceStoreEvents.publishPeopleUpdated(nextVersion)
     }
 
     /**
-     * O(1) person merge: reassign all cluster_person rows from sourcePersonId -> targetPersonId.
+     * O(1) person merge: reassign all cluster_person, pet_detections, facts, relations, and
+     * dismissal rows from sourcePersonId -> targetPersonId in a single transaction.
      */
     fun mergePeople(sourcePersonId: String, targetPersonId: String) {
         if (sourcePersonId == targetPersonId) return
-        val db = writableDb()
-        val engineId = queryDao.resolvePersonEngineId(db, targetPersonId)
-        db.beginTransaction()
-        try {
-            var srcName = ""
-            var srcHidden = 0
-            var srcPinned = 0
-            var srcMe = 0
-            var srcCover: String? = null
-            db.rawQuery(
-                "SELECT display_name, is_hidden, is_pinned, is_me, cover_face_id FROM people WHERE person_id = ?",
-                arrayOf(sourcePersonId)
-            ).use { c ->
-                if (c.moveToFirst()) {
-                    srcName = c.getString(0).orEmpty()
-                    srcHidden = c.getInt(1)
-                    srcPinned = c.getInt(2)
-                    srcMe = c.getInt(3)
-                    srcCover = c.getString(4)
-                }
-            }
-            val movedClusters = JSONArray()
-            db.rawQuery(
-                "SELECT cluster_id FROM cluster_person WHERE person_id = ?",
-                arrayOf(sourcePersonId)
-            ).use { c ->
-                while (c.moveToNext()) movedClusters.put(c.getString(0))
-            }
-
-            val cv = ContentValues().apply { put("person_id", targetPersonId) }
-            db.update("cluster_person", cv, "person_id = ?", arrayOf(sourcePersonId))
-
-            // Migrate person_facts and person_relations cleanly without self-loops or duplicates
-            db.update("person_facts", cv, "person_id = ?", arrayOf(sourcePersonId))
-            db.execSQL(
-                "DELETE FROM person_relations WHERE (from_person_id = ? AND to_person_id = ?) OR (from_person_id = ? AND to_person_id = ?)",
-                arrayOf(sourcePersonId, targetPersonId, targetPersonId, sourcePersonId)
-            )
-            db.execSQL(
-                "UPDATE OR IGNORE person_relations SET from_person_id = ? WHERE from_person_id = ?",
-                arrayOf(targetPersonId, sourcePersonId)
-            )
-            db.execSQL(
-                "UPDATE OR IGNORE person_relations SET to_person_id = ? WHERE to_person_id = ?",
-                arrayOf(targetPersonId, sourcePersonId)
-            )
-            db.delete("person_relations", "from_person_id = ? OR to_person_id = ?", arrayOf(sourcePersonId, sourcePersonId))
-
-            db.delete("people", "person_id = ?", arrayOf(sourcePersonId))
-            val targetUpdate = ContentValues().apply {
-                put("updated_at", System.currentTimeMillis())
-                if (srcMe != 0) put("is_me", 1)
-            }
-            db.update("people", targetUpdate, "person_id = ?", arrayOf(targetPersonId))
-
-            val payload = JSONObject()
-                .put("sourcePersonId", sourcePersonId)
-                .put("targetPersonId", targetPersonId)
-                .put("sourceName", srcName)
-                .put("sourceHidden", srcHidden)
-                .put("sourcePinned", srcPinned)
-                .put("sourceMe", srcMe)
-                .put("sourceCover", srcCover ?: JSONObject.NULL)
-                .put("movedClusters", movedClusters)
-                .toString()
-            db.delete(
-                "precomputed_merge_suggestions",
-                "engine_id = ? AND (source_person_id = ? OR target_person_id = ?)",
-                arrayOf(engineId, sourcePersonId, sourcePersonId)
-            )
-            db.delete(
-                "precomputed_review_suggestions",
-                "engine_id = ? AND (person_id = ? OR source_person_id = ?)",
-                arrayOf(engineId, sourcePersonId, sourcePersonId)
-            )
-            db.delete(
-                "precomputed_review_meta",
-                "engine_id = ? AND (person_id = ? OR person_id = ?)",
-                arrayOf(engineId, sourcePersonId, targetPersonId)
-            )
-            correctionsDao.recordCorrection(db, engineId, "merge", "Merged people", payload)
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        val nextVersion = FaceStoreEvents.allocateNextVersion()
-        cache.applyMergedPeopleInPlace(engineId, listOf(sourcePersonId), targetPersonId, nextVersion)
-        FaceStoreEvents.publishAllUpdated(nextVersion)
+        mergePeopleBatch(listOf(sourcePersonId), targetPersonId)
     }
 
     /**
-     * Single-transaction multi-person merge: avoids N sequential transactions and N UI reload storms.
+     * Single-transaction multi-person merge: guards against missing targets, migrates
+     * clusters/pets/facts/relations/dismissals cleanly, and avoids N UI reload storms.
      */
     fun mergePeopleBatch(sourcePersonIds: List<String>, targetPersonId: String) {
         val sources = sourcePersonIds.distinct().filter { it != targetPersonId }
         if (sources.isEmpty()) return
         val db = writableDb()
-        val engineId = queryDao.resolvePersonEngineId(db, targetPersonId)
+        val targetExists = querySingleString(
+            db,
+            "SELECT engine_id FROM people WHERE person_id = ? LIMIT 1",
+            arrayOf(targetPersonId)
+        ) ?: return
+        val engineId = targetExists.ifBlank { queryDao.resolvePersonEngineId(db, targetPersonId) }
+        val actuallyMerged = ArrayList<String>(sources.size)
         db.beginTransaction()
         try {
             var anySrcMe = false
-            val cvTarget = ContentValues().apply { put("person_id", targetPersonId) }
             for (sourcePersonId in sources) {
-                var srcName = ""
-                var srcHidden = 0
-                var srcPinned = 0
-                var srcMe = 0
-                var srcCover: String? = null
-                db.rawQuery(
-                    "SELECT display_name, is_hidden, is_pinned, is_me, cover_face_id FROM people WHERE person_id = ?",
-                    arrayOf(sourcePersonId)
-                ).use { c ->
-                    if (c.moveToFirst()) {
-                        srcName = c.getString(0).orEmpty()
-                        srcHidden = c.getInt(1)
-                        srcPinned = c.getInt(2)
-                        srcMe = c.getInt(3)
-                        srcCover = c.getString(4)
-                    } else {
-                        continue
-                    }
+                val merged = mergeSingleSourceInTx(db, engineId, sourcePersonId, targetPersonId)
+                if (merged != null) {
+                    actuallyMerged.add(sourcePersonId)
+                    if (merged) anySrcMe = true
                 }
-                if (srcMe != 0) anySrcMe = true
-                val movedClusters = JSONArray()
-                db.rawQuery(
-                    "SELECT cluster_id FROM cluster_person WHERE person_id = ?",
-                    arrayOf(sourcePersonId)
-                ).use { c ->
-                    while (c.moveToNext()) movedClusters.put(c.getString(0))
-                }
-                db.update("cluster_person", cvTarget, "person_id = ?", arrayOf(sourcePersonId))
-                db.update("person_facts", cvTarget, "person_id = ?", arrayOf(sourcePersonId))
-                db.execSQL(
-                    "DELETE FROM person_relations WHERE (from_person_id = ? AND to_person_id = ?) OR (from_person_id = ? AND to_person_id = ?)",
-                    arrayOf(sourcePersonId, targetPersonId, targetPersonId, sourcePersonId)
-                )
-                db.execSQL(
-                    "UPDATE OR IGNORE person_relations SET from_person_id = ? WHERE from_person_id = ?",
-                    arrayOf(targetPersonId, sourcePersonId)
-                )
-                db.execSQL(
-                    "UPDATE OR IGNORE person_relations SET to_person_id = ? WHERE to_person_id = ?",
-                    arrayOf(targetPersonId, sourcePersonId)
-                )
-                db.delete("person_relations", "from_person_id = ? OR to_person_id = ?", arrayOf(sourcePersonId, sourcePersonId))
-                db.delete("people", "person_id = ?", arrayOf(sourcePersonId))
-
-                val payload = JSONObject()
-                    .put("sourcePersonId", sourcePersonId)
-                    .put("targetPersonId", targetPersonId)
-                    .put("sourceName", srcName)
-                    .put("sourceHidden", srcHidden)
-                    .put("sourcePinned", srcPinned)
-                    .put("sourceMe", srcMe)
-                    .put("sourceCover", srcCover ?: JSONObject.NULL)
-                    .put("movedClusters", movedClusters)
-                    .toString()
-                correctionsDao.recordCorrection(db, engineId, "merge", "Merged people", payload)
             }
-            for (sourcePersonId in sources) {
-                db.delete(
-                    "precomputed_merge_suggestions",
-                    "engine_id = ? AND (source_person_id = ? OR target_person_id = ?)",
-                    arrayOf(engineId, sourcePersonId, sourcePersonId)
-                )
-                db.delete(
-                    "precomputed_review_suggestions",
-                    "engine_id = ? AND (person_id = ? OR source_person_id = ?)",
-                    arrayOf(engineId, sourcePersonId, sourcePersonId)
-                )
+            if (actuallyMerged.isNotEmpty()) {
                 db.delete(
                     "precomputed_review_meta",
                     "engine_id = ? AND person_id = ?",
-                    arrayOf(engineId, sourcePersonId)
+                    arrayOf(engineId, targetPersonId)
                 )
+                val targetUpdate = ContentValues().apply {
+                    put("updated_at", System.currentTimeMillis())
+                    if (anySrcMe) put("is_me", 1)
+                }
+                db.update("people", targetUpdate, "person_id = ?", arrayOf(targetPersonId))
             }
-            db.delete(
-                "precomputed_review_meta",
-                "engine_id = ? AND person_id = ?",
-                arrayOf(engineId, targetPersonId)
-            )
-            val targetUpdate = ContentValues().apply {
-                put("updated_at", System.currentTimeMillis())
-                if (anySrcMe) put("is_me", 1)
-            }
-            db.update("people", targetUpdate, "person_id = ?", arrayOf(targetPersonId))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+        if (actuallyMerged.isEmpty()) return
         val nextVersion = FaceStoreEvents.allocateNextVersion()
-        cache.applyMergedPeopleInPlace(engineId, sources, targetPersonId, nextVersion)
+        cache.applyMergedPeopleInPlace(engineId, actuallyMerged, targetPersonId, nextVersion)
         FaceStoreEvents.publishAllUpdated(nextVersion)
+    }
+
+    /**
+     * Atomically merges an arbitrary list of `(sourcePersonId, targetPersonId)` pairs (such as
+     * multi-selected Merge Suggestions). Resolves transitive chains (e.g. A->B and B->C both
+     * resolve to C) via union-find so a source is never merged into an already-deleted target.
+     */
+    fun mergePeoplePairsBatch(pairs: List<Pair<String, String>>) {
+        val validPairs = pairs.filter { (src, tgt) -> src.isNotBlank() && tgt.isNotBlank() && src != tgt }
+        if (validPairs.isEmpty()) return
+
+        // Resolve transitive chains: parent[src] = tgt, then path-compress to canonical root target.
+        val parent = LinkedHashMap<String, String>()
+        fun findRoot(id: String): String {
+            var cur = id
+            val visited = HashSet<String>()
+            while (true) {
+                val next = parent[cur] ?: return cur
+                if (!visited.add(cur)) return cur
+                cur = next
+            }
+        }
+        for ((src, tgt) in validPairs) {
+            val rSrc = findRoot(src)
+            val rTgt = findRoot(tgt)
+            if (rSrc != rTgt) {
+                parent[rSrc] = rTgt
+            }
+        }
+
+        val sourcesByTarget = LinkedHashMap<String, MutableList<String>>()
+        for (src in parent.keys) {
+            val root = findRoot(src)
+            if (src != root) {
+                sourcesByTarget.getOrPut(root) { ArrayList() }.add(src)
+            }
+        }
+        if (sourcesByTarget.isEmpty()) return
+
+        val db = writableDb()
+        val mergedByEngineAndTarget = ArrayList<Triple<String, List<String>, String>>()
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            for ((targetId, sources) in sourcesByTarget) {
+                val targetEngine = querySingleString(
+                    db,
+                    "SELECT engine_id FROM people WHERE person_id = ? LIMIT 1",
+                    arrayOf(targetId)
+                ) ?: continue
+                val engineId = targetEngine.ifBlank { queryDao.resolvePersonEngineId(db, targetId) }
+                val mergedHere = ArrayList<String>(sources.size)
+                var anySrcMe = false
+                for (sourceId in sources) {
+                    val srcMe = mergeSingleSourceInTx(db, engineId, sourceId, targetId)
+                    if (srcMe != null) {
+                        mergedHere.add(sourceId)
+                        if (srcMe) anySrcMe = true
+                    }
+                }
+                if (mergedHere.isNotEmpty()) {
+                    db.delete(
+                        "precomputed_review_meta",
+                        "engine_id = ? AND person_id = ?",
+                        arrayOf(engineId, targetId)
+                    )
+                    val targetUpdate = ContentValues().apply {
+                        put("updated_at", now)
+                        if (anySrcMe) put("is_me", 1)
+                    }
+                    db.update("people", targetUpdate, "person_id = ?", arrayOf(targetId))
+                    mergedByEngineAndTarget.add(Triple(engineId, mergedHere, targetId))
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        if (mergedByEngineAndTarget.isEmpty()) return
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        for ((engineId, mergedSources, targetId) in mergedByEngineAndTarget) {
+            cache.applyMergedPeopleInPlace(engineId, mergedSources, targetId, nextVersion)
+        }
+        FaceStoreEvents.publishAllUpdated(nextVersion)
+    }
+
+    /**
+     * Merges [sourcePersonId] into [targetPersonId] inside an open transaction.
+     * Returns `true` if source was `is_me`, `false` if not, or `null` if source no longer existed.
+     */
+    private fun mergeSingleSourceInTx(
+        db: SQLiteDatabase,
+        engineId: String,
+        sourcePersonId: String,
+        targetPersonId: String
+    ): Boolean? {
+        var srcName = ""
+        var srcHidden = 0
+        var srcPinned = 0
+        var srcMe = 0
+        var srcCover: String? = null
+        db.rawQuery(
+            "SELECT display_name, is_hidden, is_pinned, is_me, cover_face_id FROM people WHERE person_id = ?",
+            arrayOf(sourcePersonId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                srcName = c.getString(0).orEmpty()
+                srcHidden = c.getInt(1)
+                srcPinned = c.getInt(2)
+                srcMe = c.getInt(3)
+                srcCover = c.getString(4)
+            } else {
+                return null
+            }
+        }
+        val movedClusters = JSONArray()
+        db.rawQuery(
+            "SELECT cluster_id FROM cluster_person WHERE person_id = ?",
+            arrayOf(sourcePersonId)
+        ).use { c ->
+            while (c.moveToNext()) movedClusters.put(c.getString(0))
+        }
+
+        val cvTarget = ContentValues().apply { put("person_id", targetPersonId) }
+        db.update("cluster_person", cvTarget, "person_id = ?", arrayOf(sourcePersonId))
+        runCatching { db.update("pet_detections", cvTarget, "person_id = ?", arrayOf(sourcePersonId)) }
+        db.update("person_facts", cvTarget, "person_id = ?", arrayOf(sourcePersonId))
+
+        // Migrate person_relations cleanly without self-loops or duplicates
+        db.execSQL(
+            "DELETE FROM person_relations WHERE (from_person_id = ? AND to_person_id = ?) OR (from_person_id = ? AND to_person_id = ?)",
+            arrayOf(sourcePersonId, targetPersonId, targetPersonId, sourcePersonId)
+        )
+        db.execSQL(
+            "UPDATE OR IGNORE person_relations SET from_person_id = ? WHERE from_person_id = ?",
+            arrayOf(targetPersonId, sourcePersonId)
+        )
+        db.execSQL(
+            "UPDATE OR IGNORE person_relations SET to_person_id = ? WHERE to_person_id = ?",
+            arrayOf(targetPersonId, sourcePersonId)
+        )
+        db.delete("person_relations", "from_person_id = ? OR to_person_id = ?", arrayOf(sourcePersonId, sourcePersonId))
+
+        // Clean up dismissal tables referencing the deleted source person
+        db.delete(
+            "dismissed_merge_pairs",
+            "engine_id = ? AND (person_a = ? OR person_b = ?)",
+            arrayOf(engineId, sourcePersonId, sourcePersonId)
+        )
+        db.execSQL(
+            "UPDATE OR IGNORE dismissed_person_review_faces SET person_id = ? WHERE engine_id = ? AND person_id = ?",
+            arrayOf(targetPersonId, engineId, sourcePersonId)
+        )
+        db.delete(
+            "dismissed_person_review_faces",
+            "engine_id = ? AND person_id = ?",
+            arrayOf(engineId, sourcePersonId)
+        )
+
+        db.delete("people", "person_id = ?", arrayOf(sourcePersonId))
+
+        db.delete(
+            "precomputed_merge_suggestions",
+            "engine_id = ? AND (source_person_id = ? OR target_person_id = ?)",
+            arrayOf(engineId, sourcePersonId, sourcePersonId)
+        )
+        db.delete(
+            "precomputed_review_suggestions",
+            "engine_id = ? AND (person_id = ? OR source_person_id = ?)",
+            arrayOf(engineId, sourcePersonId, sourcePersonId)
+        )
+        db.delete(
+            "precomputed_review_meta",
+            "engine_id = ? AND person_id = ?",
+            arrayOf(engineId, sourcePersonId)
+        )
+
+        val payload = JSONObject()
+            .put("sourcePersonId", sourcePersonId)
+            .put("targetPersonId", targetPersonId)
+            .put("sourceName", srcName)
+            .put("sourceHidden", srcHidden)
+            .put("sourcePinned", srcPinned)
+            .put("sourceMe", srcMe)
+            .put("sourceCover", srcCover ?: JSONObject.NULL)
+            .put("movedClusters", movedClusters)
+            .toString()
+        correctionsDao.recordCorrection(db, engineId, "merge", "Merged people", payload)
+        return srcMe != 0
+    }
+
+    /**
+     * Recomputes `cluster_summary` (L2-normalized centroid + face count) for only the specified
+     * [clusterIds] inside an open transaction so user face moves/splits/removals never leave
+     * stale centroids for suggestions or incremental clustering.
+     */
+    private fun recomputeClusterSummariesInTx(
+        db: SQLiteDatabase,
+        engineId: String,
+        clusterIds: Collection<String>
+    ) {
+        for (cid in clusterIds) {
+            if (cid.isBlank()) continue
+            var sum: FloatArray? = null
+            var count = 0
+            db.rawQuery(
+                """
+                SELECT f.embedding
+                FROM face_clusters fc
+                JOIN faces f ON fc.face_id = f.face_id AND f.engine_id = fc.engine_id
+                WHERE fc.engine_id = ? AND fc.cluster_id = ?
+                """.trimIndent(),
+                arrayOf(engineId, cid)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val raw = runCatching { FaceClusterStore.decodeFloatArray(c.getBlob(0)) }.getOrNull() ?: continue
+                    if (raw.isEmpty()) continue
+                    val norm = FaceClusterStore.normalize(raw)
+                    val acc = sum
+                    if (acc == null) {
+                        sum = norm.copyOf()
+                        count = 1
+                    } else if (acc.size == norm.size) {
+                        for (i in acc.indices) acc[i] += norm[i]
+                        count++
+                    }
+                }
+            }
+            val finalSum = sum
+            if (finalSum == null || count <= 0) {
+                db.delete("cluster_summary", "cluster_id = ? AND engine_id = ?", arrayOf(cid, engineId))
+            } else {
+                var normSq = 0.0
+                for (v in finalSum) normSq += v.toDouble() * v.toDouble()
+                val n = sqrt(normSq).toFloat()
+                if (n > 1e-6f) {
+                    for (i in finalSum.indices) finalSum[i] /= n
+                }
+                db.insertWithOnConflict(
+                    "cluster_summary",
+                    null,
+                    ContentValues().apply {
+                        put("cluster_id", cid)
+                        put("engine_id", engineId)
+                        put("avg", FaceClusterStore.encodeFloatArray(finalSum))
+                        put("count", count)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+        }
     }
 
     /**
@@ -338,10 +478,12 @@ internal class FacePersonMutationDao(
         val faceId = faceKey(engineId, mediaUri, faceIndex)
         val db = writableDb()
         var oldPersonId: String? = null
+        val touchedClusters = HashSet<String>()
         db.beginTransaction()
         try {
             val oldCluster = querySingleString(db, "SELECT cluster_id FROM face_clusters WHERE face_id = ?", arrayOf(faceId))
             if (oldCluster != null) {
+                touchedClusters.add(oldCluster)
                 oldPersonId = querySingleString(
                     db,
                     "SELECT person_id FROM cluster_person WHERE cluster_id = ? AND engine_id = ? LIMIT 1",
@@ -359,6 +501,7 @@ internal class FacePersonMutationDao(
             }
             db.execSQL("UPDATE people SET cover_face_id = NULL WHERE cover_face_id = ?", arrayOf(faceId))
             val newCluster = FaceClustering.newClusterId()
+            touchedClusters.add(newCluster)
             val newPersonId = "person_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             db.insertWithOnConflict(
                 "face_clusters",
@@ -391,6 +534,7 @@ internal class FacePersonMutationDao(
                 },
                 SQLiteDatabase.CONFLICT_REPLACE
             )
+            recomputeClusterSummariesInTx(db, engineId, touchedClusters)
             if (oldCluster != null) {
                 val payload = JSONObject()
                     .put("faceId", faceId)
@@ -420,10 +564,12 @@ internal class FacePersonMutationDao(
         val resolvedEngine = engineId ?: queryDao.resolvePersonEngineId(db, targetPersonId)
         val faceId = faceKey(resolvedEngine, mediaUri, faceIndex)
         var oldPersonId: String? = null
+        val touchedClusters = HashSet<String>()
         db.beginTransaction()
         try {
             val oldCluster = querySingleString(db, "SELECT cluster_id FROM face_clusters WHERE face_id = ?", arrayOf(faceId))
             if (oldCluster != null) {
+                touchedClusters.add(oldCluster)
                 oldPersonId = querySingleString(
                     db,
                     "SELECT person_id FROM cluster_person WHERE cluster_id = ? AND engine_id = ? LIMIT 1",
@@ -446,6 +592,7 @@ internal class FacePersonMutationDao(
                     SQLiteDatabase.CONFLICT_REPLACE
                 )
             }
+            touchedClusters.add(targetCluster)
             db.execSQL(
                 "UPDATE people SET cover_face_id = NULL WHERE cover_face_id = ? AND person_id != ?",
                 arrayOf(faceId, targetPersonId)
@@ -465,6 +612,7 @@ internal class FacePersonMutationDao(
                 "engine_id = ? AND face_id = ?",
                 arrayOf(resolvedEngine, faceId)
             )
+            recomputeClusterSummariesInTx(db, resolvedEngine, touchedClusters)
             if (oldCluster != null && oldCluster != targetCluster) {
                 val payload = JSONObject()
                     .put("faceId", faceId)
@@ -520,7 +668,7 @@ internal class FacePersonMutationDao(
         } finally {
             db.endTransaction()
         }
-        cache.invalidateCaches(engineId)
+        cache.invalidateVisiblePeopleOnly(engineId)
         FaceStoreEvents.notifyPeopleUpdated()
         return pid
     }
@@ -605,6 +753,7 @@ internal class FacePersonMutationDao(
         if (faces.isEmpty()) return
         val db = writableDb()
         val sourcePersonIds = HashSet<String>()
+        val touchedClusters = HashSet<String>()
         val now = System.currentTimeMillis()
         db.beginTransaction()
         try {
@@ -612,6 +761,7 @@ internal class FacePersonMutationDao(
                 val faceId = faceKey(engineId, uri, idx)
                 val oldCluster = querySingleString(db, "SELECT cluster_id FROM face_clusters WHERE face_id = ?", arrayOf(faceId))
                 if (oldCluster != null) {
+                    touchedClusters.add(oldCluster)
                     querySingleString(
                         db,
                         "SELECT person_id FROM cluster_person WHERE cluster_id = ? AND engine_id = ? LIMIT 1",
@@ -629,6 +779,7 @@ internal class FacePersonMutationDao(
                 }
                 db.execSQL("UPDATE people SET cover_face_id = NULL WHERE cover_face_id = ?", arrayOf(faceId))
                 val newCluster = FaceClustering.newClusterId()
+                touchedClusters.add(newCluster)
                 val newPersonId = "person_${UUID.randomUUID().toString().replace("-", "").take(16)}"
                 db.insertWithOnConflict(
                     "face_clusters",
@@ -662,6 +813,7 @@ internal class FacePersonMutationDao(
                     SQLiteDatabase.CONFLICT_REPLACE
                 )
             }
+            recomputeClusterSummariesInTx(db, engineId, touchedClusters)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -689,6 +841,7 @@ internal class FacePersonMutationDao(
         val db = writableDb()
         val resolvedEngine = engineId
         val sourcePersonIds = HashSet<String>()
+        val touchedClusters = HashSet<String>()
         db.beginTransaction()
         try {
             val targetCluster = querySingleString(
@@ -707,10 +860,12 @@ internal class FacePersonMutationDao(
                     SQLiteDatabase.CONFLICT_REPLACE
                 )
             }
+            touchedClusters.add(targetCluster)
             for ((uri, idx) in faces) {
                 val faceId = faceKey(resolvedEngine, uri, idx)
                 val oldCluster = querySingleString(db, "SELECT cluster_id FROM face_clusters WHERE face_id = ?", arrayOf(faceId))
                 if (oldCluster != null) {
+                    touchedClusters.add(oldCluster)
                     querySingleString(
                         db,
                         "SELECT person_id FROM cluster_person WHERE cluster_id = ? AND engine_id = ? LIMIT 1",
@@ -737,6 +892,7 @@ internal class FacePersonMutationDao(
                     arrayOf(resolvedEngine, faceId)
                 )
             }
+            recomputeClusterSummariesInTx(db, resolvedEngine, touchedClusters)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -765,6 +921,8 @@ internal class FacePersonMutationDao(
         val cid = FaceClustering.newClusterId()
         val db = writableDb()
         val sourcePersonIds = HashSet<String>()
+        val touchedClusters = HashSet<String>()
+        touchedClusters.add(cid)
         val now = System.currentTimeMillis()
         db.beginTransaction()
         try {
@@ -793,6 +951,7 @@ internal class FacePersonMutationDao(
                 val faceId = faceKey(engineId, uri, idx)
                 val oldCluster = querySingleString(db, "SELECT cluster_id FROM face_clusters WHERE face_id = ?", arrayOf(faceId))
                 if (oldCluster != null) {
+                    touchedClusters.add(oldCluster)
                     querySingleString(
                         db,
                         "SELECT person_id FROM cluster_person WHERE cluster_id = ? AND engine_id = ? LIMIT 1",
@@ -825,6 +984,7 @@ internal class FacePersonMutationDao(
                     arrayOf(engineId, faceId)
                 )
             }
+            recomputeClusterSummariesInTx(db, engineId, touchedClusters)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -840,5 +1000,4 @@ internal class FacePersonMutationDao(
         FaceStoreEvents.publishAllUpdated(nextVersion)
         return pid
     }
-
 }

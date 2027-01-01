@@ -10,10 +10,12 @@ import com.amresalehin.emre.people.data.MergeSuggestion
 import com.amresalehin.emre.people.data.MergeSuggestionsCacheEntry
 import com.amresalehin.emre.people.data.PersonSummary
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
 
 /**
  * Computes and caches cross-person Merge Suggestions using pairwise L2-normalized centroid
- * similarity while honoring persisted results and dismissed pairs.
+ * and multi-prototype similarity while honoring persisted results and dismissed pairs, with
+ * zero artificial result caps.
  */
 internal class FaceMergeSuggestionsFinder(
     private val appContext: Context,
@@ -25,6 +27,7 @@ internal class FaceMergeSuggestionsFinder(
     private val defaultMergeMaxDistance: (String) -> Double
 ) {
     private val computeLocks = ConcurrentHashMap<String, Any>()
+
     fun getCachedMergeSuggestions(engineId: String): List<MergeSuggestion>? {
         val entry = cache.mergeSuggestionsCacheByEngine[engineId] ?: return null
         val v = FaceStoreEvents.currentVersion()
@@ -112,8 +115,8 @@ internal class FaceMergeSuggestionsFinder(
             }
         }
 
-        val personCentroids = centroidCalculator.computePersonCentroids(engineId, byId.keys)
-        val n = personCentroids.size
+        val personProtos = centroidCalculator.computePersonPrototypes(engineId, byId.keys)
+        val n = personProtos.size
         if (n < 2) {
             if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
                 persistence.persistMergeSuggestions(engineId, minFaces, maxDistBits, emptyList())
@@ -123,50 +126,56 @@ internal class FaceMergeSuggestionsFinder(
         }
 
         val idArr = ArrayList<String>(n)
-        val embArr = ArrayList<FloatArray>(n)
+        val centroidArr = ArrayList<FloatArray>(n)
+        val protosArr = ArrayList<List<FloatArray>>(n)
         val personArr = ArrayList<PersonSummary>(n)
-        for ((pid, vec) in personCentroids) {
+        for ((pid, proto) in personProtos) {
             val summary = byId[pid] ?: continue
             idArr.add(pid)
-            embArr.add(vec)
+            centroidArr.add(proto.centroid)
+            protosArr.add(proto.prototypes)
             personArr.add(summary)
         }
 
         val count = idArr.size
         val minDot = (1.0 - maxDistance).toFloat()
+        // Only inspect secondary prototypes when global centroids are at least plausibly close
+        val protoGateDot = (minDot - PROTO_CENTROID_GATE_SLACK).coerceAtLeast(0.15f)
         val hasDismissed = dismissed.isNotEmpty()
-        val cap = if (limit in 1 until Int.MAX_VALUE) limit else FaceSuggestionsPersistence.MAX_PERSISTED_MERGE_SUGGESTIONS
         val suggestions = ArrayList<MergeSuggestion>()
         for (i in 0 until count) {
             val idA = idArr[i]
-            val embA = embArr[i]
-            val dim = embA.size
+            val centA = centroidArr[i]
+            val dim = centA.size
             val pA = personArr[i]
+            val protosA = protosArr[i]
             for (j in i + 1 until count) {
-                val embB = embArr[j]
-                if (embB.size != dim) continue
-                var dot = 0f
-                var k = 0
-                val limit4 = dim - 3
-                while (k < limit4) {
-                    dot += embA[k] * embB[k] +
-                        embA[k + 1] * embB[k + 1] +
-                        embA[k + 2] * embB[k + 2] +
-                        embA[k + 3] * embB[k + 3]
-                    k += 4
+                val centB = centroidArr[j]
+                if (centB.size != dim) continue
+                val centroidDot = FaceCentroidCalculator.fastDot(centA, centB)
+                var effectiveDot = centroidDot
+                if (centroidDot < minDot && centroidDot >= protoGateDot) {
+                    val protosB = protosArr[j]
+                    if (protosA.size > 1 || protosB.size > 1) {
+                        var bestProtoDot = centroidDot
+                        for (pa in protosA) {
+                            for (pb in protosB) {
+                                val d = FaceCentroidCalculator.fastDot(pa, pb)
+                                if (d > bestProtoDot) bestProtoDot = d
+                            }
+                        }
+                        // Slight margin on prototype-only matches avoids false merges while catching pose/age splits
+                        effectiveDot = max(centroidDot, bestProtoDot - PROTO_MATCH_MARGIN)
+                    }
                 }
-                while (k < dim) {
-                    dot += embA[k] * embB[k]
-                    k++
-                }
-                if (dot >= minDot) {
+                if (effectiveDot >= minDot) {
                     val idB = idArr[j]
                     if (hasDismissed) {
                         val key = if (idA <= idB) "$idA\u0000$idB" else "$idB\u0000$idA"
                         if (key in dismissed) continue
                     }
                     val pB = personArr[j]
-                    val dist = (1f - dot).coerceAtLeast(0f)
+                    val dist = (1f - effectiveDot).coerceAtLeast(0f)
                     val (source, target) = when {
                         pA.isNamed && !pB.isNamed -> pB to pA
                         !pA.isNamed && pB.isNamed -> pA to pB
@@ -178,15 +187,20 @@ internal class FaceMergeSuggestionsFinder(
             }
         }
         val seenKeys = HashSet<String>(suggestions.size * 2)
-        val sorted = suggestions
+        val sortedAll = suggestions
             .sortedBy { it.distance }
             .filter { seenKeys.add("${it.target.id}\u0000${it.source.id}") }
-            .take(cap)
+        val result = if (limit in 1 until Int.MAX_VALUE) sortedAll.take(limit) else sortedAll
 
         if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
-            persistence.persistMergeSuggestions(engineId, minFaces, maxDistBits, sorted)
-            cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, sorted)
+            persistence.persistMergeSuggestions(engineId, minFaces, maxDistBits, result)
+            cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, result)
         }
-        return sorted
+        return result
+    }
+
+    companion object {
+        private const val PROTO_CENTROID_GATE_SLACK = 0.16f
+        private const val PROTO_MATCH_MARGIN = 0.03f
     }
 }

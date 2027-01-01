@@ -773,4 +773,68 @@ class FaceClusterStoreFeaturesTest {
         val warmedReview = store.getCachedReviewSuggestionsForPerson(people.first().id, engineId)
         assertNotNull(warmedReview)
     }
+
+    @Test
+    fun mergePeoplePairsBatch_collapsesTransitiveChainsAndPreservesAllFaces() {
+        val embA = unitVec(1f, 0f, 0f)
+        val embB = unitVec(0f, 1f, 0f)
+        val embC = unitVec(0f, 0f, 1f)
+        store.replaceFacesForMedia("content://chain/a1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)), 1000L, engineId)
+        store.replaceFacesForMedia("content://chain/a2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)), 2000L, engineId)
+        store.replaceFacesForMedia("content://chain/b1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 3000L, engineId)
+        store.replaceFacesForMedia("content://chain/b2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 4000L, engineId)
+        store.replaceFacesForMedia("content://chain/c1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embC)), 5000L, engineId)
+        store.replaceFacesForMedia("content://chain/c2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embC)), 6000L, engineId)
+        store.reclusterAll(distanceThreshold = 0.20, engineId = engineId)
+
+        val people = store.loadVisiblePeopleCached(engineId)
+        assertEquals(3, people.size)
+        val pA = people[0].id
+        val pB = people[1].id
+        val pC = people[2].id
+
+        // Transitive chain A -> B and B -> C must collapse atomically into C without losing A's faces
+        store.mergePeoplePairsBatch(listOf(pA to pB, pB to pC))
+        val after = store.loadVisiblePeopleCached(engineId)
+        assertEquals(1, after.size)
+        assertEquals(pC, after.first().id)
+        assertEquals(6, after.first().faceCount)
+    }
+
+    @Test
+    fun coverPinMePetEdits_updateCacheInPlaceWithoutWipingPrecomputedSuggestions() {
+        val embA = unitVec(1f, 0f)
+        val embB = unitVec(0.97f, 0.24f)
+        store.replaceFacesForMedia("content://inplace/a1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)), 1000L, engineId)
+        store.replaceFacesForMedia("content://inplace/a2", listOf(RawFaceDetection(0.2f, 0.2f, 0.5f, 0.5f, 0.95f, embedding = embA)), 2000L, engineId)
+        store.replaceFacesForMedia("content://inplace/b1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 3000L, engineId)
+        store.replaceFacesForMedia("content://inplace/b2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 4000L, engineId)
+        store.reclusterAll(distanceThreshold = 0.02, engineId = engineId)
+
+        store.precomputeAllSuggestions(engineId)
+        assertTrue(store.hasPersistedMergeSuggestions(engineId))
+        assertTrue(store.hasPersistedReviewSuggestions(engineId))
+
+        val pA = store.loadVisiblePeopleCached(engineId).first()
+        store.setPersonCoverFace(pA.id, "content://inplace/a2", 0)
+        assertTrue(store.isVisiblePeopleCacheFresh(engineId))
+        assertTrue(store.hasPersistedMergeSuggestions(engineId))
+        assertTrue(store.hasPersistedReviewSuggestions(engineId))
+        assertEquals("content://inplace/a2", store.getCachedVisiblePeople(engineId)!!.first { it.id == pA.id }.portraitUri)
+
+        store.setPersonPinned(pA.id, true)
+        assertTrue(store.isVisiblePeopleCacheFresh(engineId))
+        assertTrue(store.hasPersistedMergeSuggestions(engineId))
+        assertTrue(store.getCachedVisiblePeople(engineId)!!.first { it.id == pA.id }.isPinned)
+
+        store.setPersonAsMe(pA.id, true)
+        assertTrue(store.isVisiblePeopleCacheFresh(engineId))
+        assertTrue(store.hasPersistedMergeSuggestions(engineId))
+        assertTrue(store.getCachedVisiblePeople(engineId)!!.first { it.id == pA.id }.isMe)
+
+        store.setPersonIsPet(pA.id, true)
+        assertTrue(store.isVisiblePeopleCacheFresh(engineId))
+        assertTrue(store.hasPersistedMergeSuggestions(engineId))
+        assertTrue(store.getCachedVisiblePeople(engineId)!!.first { it.id == pA.id }.isPet)
+    }
 }

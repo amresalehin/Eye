@@ -13,6 +13,7 @@ interface FaceClusterMutationContract : FaceClusterStoreContext {
     fun setPersonCoverFace(personId: String, mediaUri: String, faceIndex: Int)
     fun mergePeople(sourcePersonId: String, targetPersonId: String)
     fun mergePeopleBatch(sourcePersonIds: List<String>, targetPersonId: String)
+    fun mergePeoplePairsBatch(pairs: List<Pair<String, String>>)
     fun removeFaceFromPerson(
         mediaUri: String,
         faceIndex: Int,
@@ -63,6 +64,7 @@ internal class FaceClusterMutationAdapter(
     override fun setPersonCoverFace(personId: String, mediaUri: String, faceIndex: Int) = mutationDao.setPersonCoverFace(personId, mediaUri, faceIndex)
     override fun mergePeople(sourcePersonId: String, targetPersonId: String) = mutationDao.mergePeople(sourcePersonId, targetPersonId)
     override fun mergePeopleBatch(sourcePersonIds: List<String>, targetPersonId: String) = mutationDao.mergePeopleBatch(sourcePersonIds, targetPersonId)
+    override fun mergePeoplePairsBatch(pairs: List<Pair<String, String>>) = mutationDao.mergePeoplePairsBatch(pairs)
     override fun removeFaceFromPerson(
         mediaUri: String,
         faceIndex: Int,

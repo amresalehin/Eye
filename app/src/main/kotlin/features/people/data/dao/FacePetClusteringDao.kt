@@ -28,8 +28,9 @@ internal class FacePetClusteringDao(
             "person_id = ?",
             arrayOf(personId)
         )
-        cache.invalidateCaches(engineId)
-        FaceStoreEvents.notifyPeopleUpdated()
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        cache.applyPersonPetUpdatedInPlace(engineId, personId, isPet, nextVersion)
+        FaceStoreEvents.publishPeopleUpdated(nextVersion)
     }
 
     @Synchronized

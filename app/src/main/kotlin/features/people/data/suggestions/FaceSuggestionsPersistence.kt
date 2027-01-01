@@ -9,7 +9,6 @@ import com.amresalehin.emre.people.data.MergeSuggestion
 import com.amresalehin.emre.people.data.MergeSuggestionsCacheEntry
 import com.amresalehin.emre.people.data.PersonReviewSuggestion
 import com.amresalehin.emre.people.data.PersonSummary
-import com.amresalehin.emre.people.data.ReviewSuggestionsCacheEntry
 import com.amresalehin.emre.people.data.StoredFace
 import com.amresalehin.emre.people.data.faceKey
 import com.amresalehin.emre.people.data.getFaceMeta
@@ -18,7 +17,8 @@ import com.amresalehin.emre.people.data.setFaceMeta
 
 /**
  * SQLite persistence, cache warming, and dismissal handling for precomputed Merge and Review
- * face suggestions.
+ * face suggestions. Stores and serves all results without artificial caps while loading
+ * per-person review suggestions lazily from indexed SQLite to keep RAM usage minimal.
  */
 internal class FaceSuggestionsPersistence(
     private val readableDb: () -> SQLiteDatabase,
@@ -44,7 +44,6 @@ internal class FaceSuggestionsPersistence(
         return runCatching {
             val visible = queryDao.loadVisiblePeopleCached(engineId)
                 .filter { it.entityType != "pet" }
-                .take(MAX_BATCH_PRECOMPUTE_PEOPLE)
             if (visible.isEmpty()) return@runCatching true
             val readyIds = HashSet<String>()
             readableDb().rawQuery(
@@ -59,6 +58,11 @@ internal class FaceSuggestionsPersistence(
         }.getOrDefault(false)
     }
 
+    /**
+     * Warms engine-wide merge suggestions and only the top recently visible people's review
+     * suggestions into the bounded LRU cache. All remaining people stay on disk in indexed
+     * SQLite (`idx_precomputed_review_person_dist`) and load lazily in <2ms on tap.
+     */
     fun warmPersistedSuggestionsIntoMemory(
         engineId: String,
         minFaces: Int,
@@ -66,12 +70,12 @@ internal class FaceSuggestionsPersistence(
         reviewDistBits: Long
     ) {
         val v = FaceStoreEvents.currentVersion()
+        val visible = runCatching { queryDao.loadVisiblePeopleCached(engineId) }.getOrDefault(emptyList())
         runCatching {
             val expectedMerge = "$minFaces|$mergeDistBits"
             if (cache.mergeSuggestionsCacheByEngine[engineId]?.version != v &&
                 getFaceMeta(readableDb(), metaKey(engineId, META_MERGE_SUGGESTIONS)) == expectedMerge
             ) {
-                val visible = queryDao.loadVisiblePeopleCached(engineId)
                 val byId = visible.associateBy { it.id }
                 val persistedMerges = readPersistedMergeSuggestions(engineId, minFaces, mergeDistBits, byId)
                 if (persistedMerges != null && FaceStoreEvents.currentVersion() == v) {
@@ -81,91 +85,21 @@ internal class FaceSuggestionsPersistence(
             }
         }
         runCatching {
-            val db = readableDb()
-            val readyPeople = HashSet<String>()
-            db.rawQuery(
-                "SELECT person_id FROM precomputed_review_meta WHERE engine_id = ? AND max_distance_bits = ?",
-                arrayOf(engineId, reviewDistBits.toString())
-            ).use { c ->
-                while (c.moveToNext()) {
-                    c.getString(0)?.let { readyPeople.add(it) }
-                }
-            }
-            if (readyPeople.isEmpty()) return@runCatching
-            val grouped = HashMap<String, ArrayList<PersonReviewSuggestion>>(readyPeople.size)
-            for (pid in readyPeople) {
-                grouped[pid] = ArrayList()
-            }
-            val seenKeys = HashSet<String>()
-            db.rawQuery(
-                """
-                SELECT
-                    person_id,
-                    media_uri,
-                    face_index,
-                    cluster_id,
-                    source_person_id,
-                    source_person_name,
-                    source_person_face_count,
-                    box_left,
-                    box_top,
-                    box_right,
-                    box_bottom,
-                    score,
-                    blur,
-                    is_sideways,
-                    model_version,
-                    distance
-                FROM precomputed_review_suggestions
-                WHERE engine_id = ?
-                ORDER BY person_id ASC, distance ASC
-                """.trimIndent(),
-                arrayOf(engineId)
-            ).use { c ->
-                while (c.moveToNext()) {
-                    val pid = c.getString(0) ?: continue
-                    val list = grouped[pid] ?: continue
-                    if (list.size >= MAX_REVIEW_SUGGESTIONS_PER_PERSON) continue
-                    val mediaUri = c.getString(1) ?: continue
-                    val faceIndex = c.getInt(2)
-                    if (!seenKeys.add("$pid|$mediaUri#$faceIndex")) continue
-                    val clusterId = c.getString(3).orEmpty()
-                    val sourcePid = if (c.isNull(4)) null else c.getString(4)
-                    val sourceName = c.getString(5).orEmpty()
-                    val sourceFaceCount = c.getInt(6).coerceAtLeast(1)
-                    val storedFace = StoredFace(
-                        mediaUri = mediaUri,
-                        faceIndex = faceIndex,
-                        clusterId = clusterId,
-                        embedding = EMPTY_EMBEDDING,
-                        personId = sourcePid,
-                        boxLeft = c.getFloat(7),
-                        boxTop = c.getFloat(8),
-                        boxRight = c.getFloat(9),
-                        boxBottom = c.getFloat(10),
-                        confidence = c.getFloat(11),
-                        blurValue = c.getFloat(12),
-                        isSideways = c.getInt(13) != 0,
-                        engineId = engineId,
-                        modelVersion = c.getString(14).orEmpty()
-                    )
-                    list.add(
-                        PersonReviewSuggestion(
-                            personId = pid,
-                            face = storedFace,
-                            sourcePersonId = sourcePid,
-                            sourcePersonName = sourceName,
-                            sourcePersonFaceCount = sourceFaceCount,
-                            distance = c.getFloat(15).coerceAtLeast(0f)
-                        )
-                    )
-                }
-            }
-            if (FaceStoreEvents.currentVersion() == v) {
-                for ((pid, items) in grouped) {
-                    val key = "$engineId|$pid"
+            val topHumanIds = visible
+                .asSequence()
+                .filter { it.entityType != "pet" }
+                .take(WARM_TOP_REVIEW_PEOPLE)
+                .map { it.id }
+                .toList()
+            for (pid in topHumanIds) {
+                if (FaceStoreEvents.currentVersion() != v) break
+                val key = "$engineId|$pid"
+                val existing = cache.reviewSuggestionsCacheByPerson[key]
+                if (existing != null && existing.version == v && existing.maxDistanceBits == reviewDistBits) continue
+                val persisted = readPersistedReviewSuggestions(engineId, pid, reviewDistBits) ?: continue
+                if (FaceStoreEvents.currentVersion() == v) {
                     cache.reviewSuggestionsCacheByPerson[key] =
-                        ReviewSuggestionsCacheEntry(v, engineId, reviewDistBits, items)
+                        com.amresalehin.emre.people.data.ReviewSuggestionsCacheEntry(v, engineId, reviewDistBits, persisted)
                 }
             }
         }
@@ -190,7 +124,6 @@ internal class FaceSuggestionsPersistence(
             FROM precomputed_merge_suggestions
             WHERE engine_id = ? AND min_faces = ? AND max_distance_bits = ?
             ORDER BY distance ASC
-            LIMIT $MAX_PERSISTED_MERGE_SUGGESTIONS
             """.trimIndent(),
             arrayOf(engineId, minFaces.toString(), maxDistBits.toString())
         ).use { c ->
@@ -222,22 +155,27 @@ internal class FaceSuggestionsPersistence(
             db.beginTransaction()
             try {
                 db.delete("precomputed_merge_suggestions", "engine_id = ?", arrayOf(engineId))
-                val toSave = suggestions.take(MAX_PERSISTED_MERGE_SUGGESTIONS)
-                for (s in toSave) {
-                    db.insertWithOnConflict(
-                        "precomputed_merge_suggestions",
-                        null,
-                        ContentValues().apply {
-                            put("engine_id", engineId)
-                            put("source_person_id", s.source.id)
-                            put("target_person_id", s.target.id)
-                            put("distance", s.distance.toDouble())
-                            put("min_faces", minFaces)
-                            put("max_distance_bits", maxDistBits)
-                            put("updated_at", now)
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
+                val insertStmt = db.compileStatement(
+                    """
+                    INSERT OR REPLACE INTO precomputed_merge_suggestions (
+                        engine_id, source_person_id, target_person_id, distance, min_faces, max_distance_bits, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """.trimIndent()
+                )
+                try {
+                    for (s in suggestions) {
+                        insertStmt.clearBindings()
+                        insertStmt.bindString(1, engineId)
+                        insertStmt.bindString(2, s.source.id)
+                        insertStmt.bindString(3, s.target.id)
+                        insertStmt.bindDouble(4, s.distance.toDouble())
+                        insertStmt.bindLong(5, minFaces.toLong())
+                        insertStmt.bindLong(6, maxDistBits)
+                        insertStmt.bindLong(7, now)
+                        insertStmt.executeInsert()
+                    }
+                } finally {
+                    insertStmt.close()
                 }
                 setFaceMeta(db, metaKey(engineId, META_MERGE_SUGGESTIONS), "$minFaces|$maxDistBits")
                 db.setTransactionSuccessful()
@@ -319,7 +257,6 @@ internal class FaceSuggestionsPersistence(
             FROM precomputed_review_suggestions
             WHERE engine_id = ? AND person_id = ?
             ORDER BY distance ASC
-            LIMIT $MAX_REVIEW_SUGGESTIONS_PER_PERSON
             """.trimIndent(),
             arrayOf(engineId, personId)
         ).use { c ->
@@ -369,61 +306,94 @@ internal class FaceSuggestionsPersistence(
         maxDistBits: Long,
         suggestions: List<PersonReviewSuggestion>
     ) {
+        persistReviewSuggestionsBatch(
+            engineId = engineId,
+            maxDistBits = maxDistBits,
+            suggestionsByPerson = mapOf(personId to suggestions)
+        )
+    }
+
+    fun persistReviewSuggestionsBatch(
+        engineId: String,
+        maxDistBits: Long,
+        suggestionsByPerson: Map<String, List<PersonReviewSuggestion>>
+    ) {
+        if (suggestionsByPerson.isEmpty()) return
         runCatching {
             val db = writableDb()
             val now = System.currentTimeMillis()
-            db.beginTransaction()
-            try {
-                db.delete(
-                    "precomputed_review_suggestions",
-                    "engine_id = ? AND person_id = ?",
-                    arrayOf(engineId, personId)
-                )
-                val toSave = suggestions.take(MAX_REVIEW_SUGGESTIONS_PER_PERSON)
-                for (s in toSave) {
-                    val f = s.face
-                    val fid = faceKey(engineId, f.mediaUri, f.faceIndex)
-                    db.insertWithOnConflict(
-                        "precomputed_review_suggestions",
-                        null,
-                        ContentValues().apply {
-                            put("engine_id", engineId)
-                            put("person_id", personId)
-                            put("face_id", fid)
-                            put("media_uri", f.mediaUri)
-                            put("face_index", f.faceIndex)
-                            put("cluster_id", f.clusterId)
-                            if (s.sourcePersonId != null) put("source_person_id", s.sourcePersonId) else putNull("source_person_id")
-                            put("source_person_name", s.sourcePersonName)
-                            put("source_person_face_count", s.sourcePersonFaceCount)
-                            put("box_left", f.boxLeft.toDouble())
-                            put("box_top", f.boxTop.toDouble())
-                            put("box_right", f.boxRight.toDouble())
-                            put("box_bottom", f.boxBottom.toDouble())
-                            put("score", f.confidence.toDouble())
-                            put("blur", f.blurValue.toDouble())
-                            put("is_sideways", if (f.isSideways) 1 else 0)
-                            put("model_version", f.modelVersion)
-                            put("distance", s.distance.toDouble())
-                            put("updated_at", now)
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
+            val entries = suggestionsByPerson.entries.toList()
+            for (batch in entries.chunked(PERSIST_BATCH_PEOPLE)) {
+                db.beginTransaction()
+                try {
+                    val insertSuggestion = db.compileStatement(
+                        """
+                        INSERT OR REPLACE INTO precomputed_review_suggestions (
+                            engine_id, person_id, face_id, media_uri, face_index, cluster_id,
+                            source_person_id, source_person_name, source_person_face_count,
+                            box_left, box_top, box_right, box_bottom,
+                            score, blur, is_sideways, model_version, distance, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """.trimIndent()
                     )
+                    val insertMeta = db.compileStatement(
+                        """
+                        INSERT OR REPLACE INTO precomputed_review_meta (
+                            engine_id, person_id, max_distance_bits, updated_at
+                        ) VALUES (?, ?, ?, ?)
+                        """.trimIndent()
+                    )
+                    try {
+                        for ((personId, suggestions) in batch) {
+                            db.delete(
+                                "precomputed_review_suggestions",
+                                "engine_id = ? AND person_id = ?",
+                                arrayOf(engineId, personId)
+                            )
+                            for (s in suggestions) {
+                                val f = s.face
+                                val fid = faceKey(engineId, f.mediaUri, f.faceIndex)
+                                insertSuggestion.clearBindings()
+                                insertSuggestion.bindString(1, engineId)
+                                insertSuggestion.bindString(2, personId)
+                                insertSuggestion.bindString(3, fid)
+                                insertSuggestion.bindString(4, f.mediaUri)
+                                insertSuggestion.bindLong(5, f.faceIndex.toLong())
+                                insertSuggestion.bindString(6, f.clusterId)
+                                if (s.sourcePersonId != null) {
+                                    insertSuggestion.bindString(7, s.sourcePersonId)
+                                } else {
+                                    insertSuggestion.bindNull(7)
+                                }
+                                insertSuggestion.bindString(8, s.sourcePersonName)
+                                insertSuggestion.bindLong(9, s.sourcePersonFaceCount.toLong())
+                                insertSuggestion.bindDouble(10, f.boxLeft.toDouble())
+                                insertSuggestion.bindDouble(11, f.boxTop.toDouble())
+                                insertSuggestion.bindDouble(12, f.boxRight.toDouble())
+                                insertSuggestion.bindDouble(13, f.boxBottom.toDouble())
+                                insertSuggestion.bindDouble(14, f.confidence.toDouble())
+                                insertSuggestion.bindDouble(15, f.blurValue.toDouble())
+                                insertSuggestion.bindLong(16, if (f.isSideways) 1L else 0L)
+                                insertSuggestion.bindString(17, f.modelVersion)
+                                insertSuggestion.bindDouble(18, s.distance.toDouble())
+                                insertSuggestion.bindLong(19, now)
+                                insertSuggestion.executeInsert()
+                            }
+                            insertMeta.clearBindings()
+                            insertMeta.bindString(1, engineId)
+                            insertMeta.bindString(2, personId)
+                            insertMeta.bindLong(3, maxDistBits)
+                            insertMeta.bindLong(4, now)
+                            insertMeta.executeInsert()
+                        }
+                    } finally {
+                        insertSuggestion.close()
+                        insertMeta.close()
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
                 }
-                db.insertWithOnConflict(
-                    "precomputed_review_meta",
-                    null,
-                    ContentValues().apply {
-                        put("engine_id", engineId)
-                        put("person_id", personId)
-                        put("max_distance_bits", maxDistBits)
-                        put("updated_at", now)
-                    },
-                    SQLiteDatabase.CONFLICT_REPLACE
-                )
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
             }
         }
     }
@@ -486,9 +456,8 @@ internal class FaceSuggestionsPersistence(
 
     companion object {
         const val META_MERGE_SUGGESTIONS = "merge_suggestions_meta"
-        const val MAX_PERSISTED_MERGE_SUGGESTIONS = 500
-        const val MAX_REVIEW_SUGGESTIONS_PER_PERSON = 120
-        const val MAX_BATCH_PRECOMPUTE_PEOPLE = 500
+        private const val PERSIST_BATCH_PEOPLE = 50
+        private const val WARM_TOP_REVIEW_PEOPLE = 8
         val EMPTY_EMBEDDING = FloatArray(0)
     }
 }

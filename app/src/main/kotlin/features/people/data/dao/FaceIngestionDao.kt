@@ -213,14 +213,41 @@ internal class FaceIngestionDao(
 
     // ---- Clustering (Incremental Linear & Complete-Linkage) ----
 
+    /**
+     * Low-RAM incremental clustering: decodes embeddings ONLY for unassigned faces and seeds
+     * existing clusters from precomputed `cluster_summary` rows + lightweight media/time/GPS metadata.
+     */
     fun runIncrementalClustering(
         distanceThreshold: Double = FaceClustering.RECOMMENDED_DISTANCE_THRESHOLD,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): Int {
-        val nodes = loadFaceNodes(engineId)
-        if (nodes.isEmpty()) return 0
-        val prevMeans = loadClusterMeans(engineId)
-        val result = FaceClustering.clusterIncrementally(nodes, distanceThreshold, prevMeans)
+        val db = readableDb()
+        val hasUnassigned = db.rawQuery(
+            "SELECT 1 FROM faces f LEFT JOIN face_clusters fc ON f.face_id = fc.face_id WHERE f.engine_id = ? AND fc.face_id IS NULL LIMIT 1",
+            arrayOf(engineId)
+        ).use { it.moveToFirst() }
+        if (!hasUnassigned) {
+            setFaceMeta(writableDb(), metaKey(engineId, FACE_KEY_GROUPING_DIRTY), "0")
+            cache.groupingRequiredCacheByEngine.remove(engineId)
+            return personCount(engineId)
+        }
+
+        val cachedLocations = runCatching {
+            PhotoMapLocationCache.getInstance(appContext).loadAll()
+        }.getOrDefault(emptyMap())
+        val unassignedNodes = loadUnassignedFaceNodes(engineId, cachedLocations)
+        if (unassignedNodes.isEmpty()) {
+            setFaceMeta(writableDb(), metaKey(engineId, FACE_KEY_GROUPING_DIRTY), "0")
+            cache.groupingRequiredCacheByEngine.remove(engineId)
+            return personCount(engineId)
+        }
+
+        val existingSeeds = loadExistingClusterSeeds(engineId, cachedLocations)
+        val result = FaceClustering.clusterIncrementallyFromSeeds(
+            unassignedFaces = unassignedNodes,
+            existingSeeds = existingSeeds,
+            distanceThreshold = distanceThreshold
+        )
         persistClusteringResult(result, engineId, clearExisting = false)
         return personCount(engineId)
     }
@@ -358,9 +385,6 @@ internal class FaceIngestionDao(
         FaceStoreEvents.notifyAllUpdated()
     }
 
-    // ---- Person Management (Name, Merge, Split/Remove, Hide, Pin, Cover, Manual Tag) ----
-
-
     fun getFailedMedia(engineId: String = YoloFaceConstants.ENGINE_ID): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>()
         readableDb().rawQuery(
@@ -387,9 +411,6 @@ internal class FaceIngestionDao(
         val failed = getFailedMedia(engineId).map { it.first }.toHashSet()
         return if (uris.isEmpty()) failed.size else uris.count { it in failed }
     }
-
-    // ---- Queries & Caching ----
-
 
     fun getIndexedMediaUris(engineId: String = YoloFaceConstants.ENGINE_ID): Set<String> {
         val set = HashSet<String>()
@@ -567,6 +588,153 @@ internal class FaceIngestionDao(
         setFaceMeta(writableDb(), metaKey(engineId, FACE_KEY_GROUPING_ERROR), error)
     }
 
+    private fun loadUnassignedFaceNodes(
+        engineId: String,
+        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>
+    ): List<FaceClustering.FaceNode> {
+        val db = readableDb()
+        val rejected = HashMap<String, MutableSet<String>>()
+        db.rawQuery(
+            """
+            SELECT npf.face_id, npf.cluster_id
+            FROM not_person_feedback npf
+            JOIN faces f ON npf.face_id = f.face_id
+            LEFT JOIN face_clusters fc ON f.face_id = fc.face_id
+            WHERE f.engine_id = ? AND fc.face_id IS NULL
+            """.trimIndent(),
+            arrayOf(engineId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                rejected.getOrPut(c.getString(0)) { HashSet() }.add(c.getString(1))
+            }
+        }
+        val nodes = ArrayList<FaceClustering.FaceNode>()
+        val sql = """
+            SELECT f.face_id, f.embedding, f.creation_time, f.score, f.blur, f.is_sideways,
+                   f.media_uri, f.box_left, f.box_top, f.box_right, f.box_bottom
+            FROM faces f
+            LEFT JOIN face_clusters fc ON f.face_id = fc.face_id
+            WHERE f.engine_id = ? AND fc.face_id IS NULL
+        """.trimIndent()
+        db.rawQuery(sql, arrayOf(engineId)).use { c ->
+            while (c.moveToNext()) {
+                val fid = c.getString(0)
+                val emb = FaceClusterStore.decodeFloatArray(c.getBlob(1))
+                if (emb.isEmpty()) continue
+                val time = c.getLong(2)
+                val score = c.getFloat(3)
+                val blur = c.getFloat(4)
+                val sideways = c.getInt(5) != 0
+                val mediaUri = c.getString(6)
+                val boxW = (c.getFloat(9) - c.getFloat(7)).coerceAtLeast(0f)
+                val boxH = (c.getFloat(10) - c.getFloat(8)).coerceAtLeast(0f)
+                val bad = blur < YoloFaceConstants.LAPLACIAN_HARD_THRESHOLD ||
+                    score < YoloFaceConstants.MIN_QUALITY_FACE_SCORE ||
+                    sideways
+                val quality = YoloFacePipeline.computeContinuousQuality(
+                    score = score,
+                    blurValue = blur,
+                    isSideways = sideways,
+                    boxWidthNorm = boxW,
+                    boxHeightNorm = boxH
+                )
+                val isVideo = !mediaUri.isNullOrBlank() && queryDao.looksLikeVideoUriString(mediaUri)
+                val locPoint = if (!mediaUri.isNullOrBlank()) cachedLocations[mediaUri]?.point else null
+                nodes.add(
+                    FaceClustering.FaceNode(
+                        faceId = fid,
+                        embedding = emb,
+                        creationTime = time,
+                        clusterId = null,
+                        bad = bad,
+                        rejectedClusterIds = rejected[fid].orEmpty(),
+                        mediaUri = mediaUri,
+                        quality = quality,
+                        isVideo = isVideo,
+                        latitude = locPoint?.latitude,
+                        longitude = locPoint?.longitude
+                    )
+                )
+            }
+        }
+        return nodes
+    }
+
+    private fun loadExistingClusterSeeds(
+        engineId: String,
+        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>
+    ): List<FaceClustering.ExistingClusterSeed> {
+        val db = readableDb()
+        val means = loadClusterMeans(engineId)
+        if (means.isEmpty()) return emptyList()
+
+        val lockedByCluster = HashMap<String, String>()
+        db.rawQuery(
+            """
+            SELECT cp.cluster_id, cp.person_id
+            FROM cluster_person cp
+            JOIN people p ON cp.person_id = p.person_id AND p.engine_id = cp.engine_id
+            WHERE cp.engine_id = ?
+              AND (COALESCE(p.display_name, '') != '' OR COALESCE(p.is_hidden, 0) = 1
+                   OR COALESCE(p.is_pinned, 0) = 1 OR COALESCE(p.is_me, 0) = 1)
+            """.trimIndent(),
+            arrayOf(engineId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val cid = c.getString(0) ?: continue
+                val pid = c.getString(1) ?: continue
+                lockedByCluster[cid] = pid
+            }
+        }
+
+        val mediaUrisByCluster = HashMap<String, HashSet<String>>(means.size * 2)
+        val timesByCluster = HashMap<String, ArrayList<Long>>(means.size * 2)
+        val locsByCluster = HashMap<String, ArrayList<Pair<Double, Double>>>(means.size * 2)
+        db.rawQuery(
+            """
+            SELECT fc.cluster_id, f.media_uri, f.creation_time
+            FROM face_clusters fc
+            JOIN faces f ON fc.face_id = f.face_id AND f.engine_id = fc.engine_id
+            WHERE fc.engine_id = ?
+            """.trimIndent(),
+            arrayOf(engineId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val cid = c.getString(0) ?: continue
+                if (cid !in means) continue
+                val uri = c.getString(1)
+                if (!uri.isNullOrBlank()) {
+                    if (!queryDao.looksLikeVideoUriString(uri)) {
+                        mediaUrisByCluster.getOrPut(cid) { HashSet() }.add(uri)
+                    }
+                    val loc = cachedLocations[uri]?.point
+                    if (loc != null) {
+                        locsByCluster.getOrPut(cid) { ArrayList() }.add(loc.latitude to loc.longitude)
+                    }
+                }
+                val ts = c.getLong(2)
+                if (ts > 0L) {
+                    timesByCluster.getOrPut(cid) { ArrayList() }.add(ts)
+                }
+            }
+        }
+
+        val seeds = ArrayList<FaceClustering.ExistingClusterSeed>(means.size)
+        for ((cid, cm) in means) {
+            seeds.add(
+                FaceClustering.ExistingClusterSeed(
+                    clusterId = cid,
+                    mean = cm.mean,
+                    count = cm.count,
+                    lockedPersonId = lockedByCluster[cid],
+                    mediaUris = mediaUrisByCluster[cid].orEmpty(),
+                    captureTimesMillis = timesByCluster[cid].orEmpty(),
+                    locations = locsByCluster[cid].orEmpty()
+                )
+            )
+        }
+        return seeds
+    }
 
     private fun loadFaceNodes(engineId: String): List<FaceClustering.FaceNode> {
         val rejected = HashMap<String, MutableSet<String>>()
@@ -625,6 +793,7 @@ internal class FaceIngestionDao(
                     boxWidthNorm = boxW,
                     boxHeightNorm = boxH
                 )
+                val isVideo = !mediaUri.isNullOrBlank() && queryDao.looksLikeVideoUriString(mediaUri)
                 val locPoint = if (!mediaUri.isNullOrBlank()) cachedLocations[mediaUri]?.point else null
                 nodes.add(
                     FaceClustering.FaceNode(
@@ -638,6 +807,7 @@ internal class FaceIngestionDao(
                         quality = quality,
                         lockedPersonId = if (priorPersonId != null && priorPersonId in lockedPeople) priorPersonId else null,
                         priorPersonId = priorPersonId,
+                        isVideo = isVideo,
                         latitude = locPoint?.latitude,
                         longitude = locPoint?.longitude
                     )
@@ -662,5 +832,4 @@ internal class FaceIngestionDao(
         }
         return map
     }
-
 }

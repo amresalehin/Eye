@@ -44,12 +44,21 @@ internal class FaceSocialGraphDao(
         } finally {
             db.endTransaction()
         }
-        cache.invalidateCaches(engineId)
-        FaceStoreEvents.notifyPeopleUpdated()
+        val nextVersion = FaceStoreEvents.allocateNextVersion()
+        cache.applyPersonMeUpdatedInPlace(engineId, personId, isMe, nextVersion)
+        FaceStoreEvents.publishPeopleUpdated(nextVersion)
     }
 
-    fun getMePerson(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): PersonSummary? =
-        queryDao.loadAllPeople(engineId).firstOrNull { it.isMe }
+    fun getMePerson(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): PersonSummary? {
+        cache.getCachedVisiblePeople(engineId)?.firstOrNull { it.isMe }?.let { return it }
+        val db = readableDb()
+        val meId = querySingleString(
+            db,
+            "SELECT person_id FROM people WHERE engine_id = ? AND is_me = 1 LIMIT 1",
+            arrayOf(engineId)
+        ) ?: return null
+        return queryDao.loadAllPeople(engineId).firstOrNull { it.id == meId }
+    }
 
     fun upsertPersonRelation(
         fromPersonId: String,
@@ -110,30 +119,41 @@ internal class FaceSocialGraphDao(
     fun relationsForPerson(personId: String): List<PersonRelation> {
         val db = readableDb()
         val engineId = queryDao.resolvePersonEngineId(db, personId)
-        val peopleById = queryDao.loadAllPeople(engineId).associateBy { it.id }
-        val out = ArrayList<PersonRelation>()
+        data class RawRel(val id: Long, val fromId: String, val toId: String, val type: String, val label: String)
+        val raw = ArrayList<RawRel>()
         db.rawQuery(
             "SELECT id, from_person_id, to_person_id, relation_type, label FROM person_relations WHERE engine_id = ? AND from_person_id = ? ORDER BY updated_at DESC",
             arrayOf(engineId, personId)
         ).use { c ->
             while (c.moveToNext()) {
-                val toId = c.getString(2)
-                val other = peopleById[toId]
-                out.add(
-                    PersonRelation(
-                        id = c.getLong(0),
-                        fromPersonId = c.getString(1),
-                        toPersonId = toId,
-                        relationType = c.getString(3),
-                        label = c.getString(4),
-                        otherPersonName = other?.displayName?.ifBlank { if (other.isMe) "Me" else "Unnamed" } ?: "Unnamed",
-                        otherPortraitUri = other?.portraitUri,
-                        otherPortraitFaceIndex = other?.portraitFaceIndex,
-                        otherPortraitBounds = other?.portraitBounds,
-                        engineId = engineId
-                    )
-                )
+                raw.add(RawRel(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
             }
+        }
+        if (raw.isEmpty()) return emptyList()
+        val cachedById = cache.getCachedVisiblePeople(engineId)?.associateBy { it.id }.orEmpty()
+        val missingIds = raw.map { it.toId }.distinct().filter { it !in cachedById }
+        val peopleById = if (missingIds.isEmpty()) {
+            cachedById
+        } else {
+            queryDao.loadAllPeople(engineId).associateBy { it.id }
+        }
+        val out = ArrayList<PersonRelation>(raw.size)
+        for (r in raw) {
+            val other = peopleById[r.toId]
+            out.add(
+                PersonRelation(
+                    id = r.id,
+                    fromPersonId = r.fromId,
+                    toPersonId = r.toId,
+                    relationType = r.type,
+                    label = r.label,
+                    otherPersonName = other?.displayName?.ifBlank { if (other.isMe) "Me" else "Unnamed" } ?: "Unnamed",
+                    otherPortraitUri = other?.portraitUri,
+                    otherPortraitFaceIndex = other?.portraitFaceIndex,
+                    otherPortraitBounds = other?.portraitBounds,
+                    engineId = engineId
+                )
+            )
         }
         return out
     }

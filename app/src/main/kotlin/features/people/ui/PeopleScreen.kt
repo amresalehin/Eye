@@ -364,22 +364,90 @@ fun PeopleScreen(
 
     fun optimisticallyRenamePerson(personId: String, newName: String) {
         val trimmed = newName.trim()
+        val named = trimmed.isNotEmpty()
+        val now = System.currentTimeMillis()
         visiblePeople = visiblePeople.map { p ->
-            if (p.id == personId) p.copy(displayName = trimmed) else p
+            if (p.id == personId) p.copy(displayName = trimmed, isNamed = named, updatedAt = now) else p
         }
         hiddenPeople = hiddenPeople.map { p ->
-            if (p.id == personId) p.copy(displayName = trimmed) else p
+            if (p.id == personId) p.copy(displayName = trimmed, isNamed = named, updatedAt = now) else p
         }
         mergeSuggestions = mergeSuggestions.map { s ->
             when {
-                s.source.id == personId -> s.copy(source = s.source.copy(displayName = trimmed))
-                s.target.id == personId -> s.copy(target = s.target.copy(displayName = trimmed))
+                s.source.id == personId -> s.copy(source = s.source.copy(displayName = trimmed, isNamed = named))
+                s.target.id == personId -> s.copy(target = s.target.copy(displayName = trimmed, isNamed = named))
                 else -> s
             }
         }
         personReviewSuggestions = personReviewSuggestions.map { r ->
             if (r.sourcePersonId == personId) r.copy(sourcePersonName = trimmed) else r
         }
+    }
+
+    fun optimisticallySetCover(personId: String, face: StoredFace) {
+        val bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom)
+        val now = System.currentTimeMillis()
+        fun apply(p: PersonSummary): PersonSummary =
+            if (p.id == personId) {
+                p.copy(
+                    portraitUri = face.mediaUri,
+                    portraitFaceIndex = face.faceIndex,
+                    portraitBounds = bounds,
+                    updatedAt = now
+                )
+            } else p
+        visiblePeople = visiblePeople.map(::apply)
+        hiddenPeople = hiddenPeople.map(::apply)
+        mergeSuggestions = mergeSuggestions.map { s ->
+            when {
+                s.source.id == personId -> s.copy(source = apply(s.source))
+                s.target.id == personId -> s.copy(target = apply(s.target))
+                else -> s
+            }
+        }
+    }
+
+    fun optimisticallySetPinned(personIds: Collection<String>, pinned: Boolean) {
+        val idSet = personIds.toHashSet()
+        if (idSet.isEmpty()) return
+        val now = System.currentTimeMillis()
+        visiblePeople = visiblePeople.map { p -> if (p.id in idSet) p.copy(isPinned = pinned, updatedAt = now) else p }
+        hiddenPeople = hiddenPeople.map { p -> if (p.id in idSet) p.copy(isPinned = pinned, updatedAt = now) else p }
+    }
+
+    fun optimisticallySetHidden(personIds: Collection<String>, hidden: Boolean) {
+        val idSet = personIds.toHashSet()
+        if (idSet.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (hidden) {
+            val moving = visiblePeople.filter { it.id in idSet }.map { it.copy(isHidden = true, updatedAt = now) }
+            visiblePeople = visiblePeople.filterNot { it.id in idSet }
+            hiddenPeople = (moving + hiddenPeople.filterNot { it.id in idSet }).distinctBy { it.id }
+            mergeSuggestions = mergeSuggestions.filterNot { it.source.id in idSet || it.target.id in idSet }
+        } else {
+            val moving = hiddenPeople.filter { it.id in idSet }.map { it.copy(isHidden = false, updatedAt = now) }
+            hiddenPeople = hiddenPeople.filterNot { it.id in idSet }
+            visiblePeople = (visiblePeople.filterNot { it.id in idSet } + moving).distinctBy { it.id }
+        }
+    }
+
+    fun optimisticallySetMe(personId: String, isMe: Boolean) {
+        val now = System.currentTimeMillis()
+        fun apply(p: PersonSummary): PersonSummary = when {
+            p.id == personId -> p.copy(isMe = isMe, isPet = if (isMe) false else p.isPet, updatedAt = now)
+            isMe && p.isMe -> p.copy(isMe = false, updatedAt = now)
+            else -> p
+        }
+        visiblePeople = visiblePeople.map(::apply)
+        hiddenPeople = hiddenPeople.map(::apply)
+    }
+
+    fun optimisticallySetPet(personId: String, isPet: Boolean) {
+        val now = System.currentTimeMillis()
+        fun apply(p: PersonSummary): PersonSummary =
+            if (p.id == personId) p.copy(isPet = isPet, isMe = if (isPet) false else p.isMe, updatedAt = now) else p
+        visiblePeople = visiblePeople.map(::apply)
+        hiddenPeople = hiddenPeople.map(::apply)
     }
 
     fun optimisticallyRemoveFaces(
@@ -464,6 +532,8 @@ fun PeopleScreen(
         }
     }
 
+    var hasAnyCorrections by remember { mutableStateOf(false) }
+
     LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId) {
         if (!isVisible) return@LaunchedEffect
         // Stage 1: render visible people immediately (0ms from RAM cache or 1-row SQLite snapshot)
@@ -477,35 +547,32 @@ fun PeopleScreen(
         if (visiblePeople != vis) {
             visiblePeople = vis
         }
-        // Stage 2: lightweight hidden people + uncapped recent corrections (batched indexed queries)
-        val (hid, history) = withContext(Dispatchers.IO) {
+        // Stage 2: lightweight hidden people + O(1) indexed undo-availability check
+        val (hid, hasHist) = withContext(Dispatchers.IO) {
             val h = runCatching { store.loadHiddenPeople(activeEngineId) }.getOrDefault(emptyList())
-            val rec = runCatching { store.getRecentCorrections(activeEngineId) }.getOrDefault(emptyList())
-            h to rec
+            val latestId = runCatching { store.latestCorrectionId(activeEngineId) }.getOrNull()
+            h to (latestId != null)
         }
         hiddenPeople = hid
-        recentCorrections = history
+        hasAnyCorrections = hasHist
     }
 
-    // Background-prewarm face lists for the top 16 visible people so tapping any opens in 0ms
+    // Load full correction history lazily only when the History tab is open
+    LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
+        if (!isVisible || activeTab != PeopleTab.HISTORY) return@LaunchedEffect
+        recentCorrections = withContext(Dispatchers.IO) {
+            runCatching { store.getRecentCorrections(activeEngineId) }.getOrDefault(emptyList())
+        }
+    }
+
+    // Background-prewarm face lists for the top 8 visible people (bounded LRU in store) so opening is instant
     LaunchedEffect(visiblePeople, activeEngineId, isVisible, selectedPersonId) {
         if (!isVisible || selectedPersonId != null || visiblePeople.isEmpty()) return@LaunchedEffect
         delay(180L)
-        val topIds = visiblePeople.take(16).map { it.id }
+        val topIds = visiblePeople.take(8).map { it.id }
         withContext(Dispatchers.IO) {
             runCatching { store.prewarmFacesForPeople(topIds) }
         }
-    }
-
-    // Cooperatively warm visible people avatars in the background (uncapped, scroll-idle-aware, cancellable)
-    LaunchedEffect(visiblePeople, activeEngineId, isVisible) {
-        if (!isVisible || visiblePeople.isEmpty()) return@LaunchedEffect
-        delay(250L)
-        com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
-            context = context,
-            people = visiblePeople,
-            fallbackEngineId = activeEngineId
-        )
     }
 
     // Immediately warm persisted merge + review suggestions from SQLite into memory on open,
@@ -680,7 +747,7 @@ fun PeopleScreen(
         }
     }
 
-    val allPeople = remember(visiblePeople, hiddenPeople) { visiblePeople + hiddenPeople }
+    val allPeople = remember(visiblePeople, hiddenPeople) { (visiblePeople + hiddenPeople).distinctBy { it.id } }
     val selectedPerson = remember(selectedPersonId, allPeople) {
         allPeople.firstOrNull { it.id == selectedPersonId }
     }
@@ -730,6 +797,7 @@ fun PeopleScreen(
         ) {
             AnimatedContent(
                 targetState = selectedPerson,
+                contentKey = { it?.id },
                 transitionSpec = {
                     if (targetState != null && initialState == null) {
                         (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
@@ -756,7 +824,7 @@ fun PeopleScreen(
                     groupMediaUris = groupMediaUris,
                     reviewSuggestions = personReviewSuggestions,
                     isLoadingReviewSuggestions = isLoadingPersonReviewSuggestions,
-                    hasUndoHistory = hasUndoHistory,
+                    hasUndoHistory = hasUndoHistory || hasAnyCorrections,
                     photoByUri = photoByUri,
                     gridColumns = gridColumns.coerceIn(2, 5),
                     gridStyle = gridStyle,
@@ -767,7 +835,7 @@ fun PeopleScreen(
                             coAppearancesLoadedFor = pid
                             scope.launch {
                                 val loaded = withContext(Dispatchers.IO) {
-                                    runCatching { store.coAppearancesForPerson(pid, limit = 16) }.getOrDefault(emptyList())
+                                    runCatching { store.coAppearancesForPerson(pid, limit = Int.MAX_VALUE) }.getOrDefault(emptyList())
                                 }
                                 if (selectedPersonId == pid) {
                                     personCoAppearances = loaded
@@ -802,13 +870,17 @@ fun PeopleScreen(
                     onRename = { renamingPerson = currentSelectedPerson },
                     onMerge = { mergingPerson = currentSelectedPerson },
                     onToggleMe = {
+                        val nextMe = !currentSelectedPerson.isMe
+                        optimisticallySetMe(currentSelectedPerson.id, nextMe)
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonAsMe(currentSelectedPerson.id, !currentSelectedPerson.isMe)
+                            store.setPersonAsMe(currentSelectedPerson.id, nextMe)
                         }
                     },
                     onTogglePet = {
+                        val nextPet = !currentSelectedPerson.isPet
+                        optimisticallySetPet(currentSelectedPerson.id, nextPet)
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonIsPet(currentSelectedPerson.id, !currentSelectedPerson.isPet)
+                            store.setPersonIsPet(currentSelectedPerson.id, nextPet)
                         }
                     },
                     onManageRelations = { editingRelationsFor = currentSelectedPerson },
@@ -820,16 +892,21 @@ fun PeopleScreen(
                         }
                     },
                     onTogglePin = {
+                        val nextPinned = !currentSelectedPerson.isPinned
+                        optimisticallySetPinned(listOf(currentSelectedPerson.id), nextPinned)
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonPinned(currentSelectedPerson.id, !currentSelectedPerson.isPinned)
+                            store.setPersonPinned(currentSelectedPerson.id, nextPinned)
                         }
                     },
                     onToggleHidden = {
+                        val nextHidden = !currentSelectedPerson.isHidden
+                        optimisticallySetHidden(listOf(currentSelectedPerson.id), nextHidden)
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonHidden(currentSelectedPerson.id, !currentSelectedPerson.isHidden)
+                            store.setPersonHidden(currentSelectedPerson.id, nextHidden)
                         }
                     },
                     onSetCover = { face ->
+                        optimisticallySetCover(currentSelectedPerson.id, face)
                         scope.launch(Dispatchers.IO) {
                             store.setPersonCoverFace(currentSelectedPerson.id, face.mediaUri, face.faceIndex)
                         }
@@ -947,6 +1024,40 @@ fun PeopleScreen(
                             }
                         }
                     },
+                    onAcceptMergeBatch = { suggestions ->
+                        if (suggestions.isNotEmpty()) {
+                            val pairs = suggestions.map { it.source.id to it.target.id }
+                            // Apply optimistic merges in transitive-collapsed groups
+                            val parent = LinkedHashMap<String, String>()
+                            fun findRoot(id: String): String {
+                                var cur = id
+                                val seen = HashSet<String>()
+                                while (true) {
+                                    val next = parent[cur] ?: return cur
+                                    if (!seen.add(cur)) return cur
+                                    cur = next
+                                }
+                            }
+                            for ((src, tgt) in pairs) {
+                                val rs = findRoot(src)
+                                val rt = findRoot(tgt)
+                                if (rs != rt) parent[rs] = rt
+                            }
+                            val grouped = LinkedHashMap<String, MutableList<String>>()
+                            for (src in parent.keys) {
+                                val root = findRoot(src)
+                                if (src != root) grouped.getOrPut(root) { ArrayList() }.add(src)
+                            }
+                            for ((targetId, sourceIds) in grouped) {
+                                optimisticallyMergePeople(sourceIds, targetId)
+                            }
+                            showMutationSnackbar("Merged ${suggestions.size} pair(s)", undoable = true) {
+                                withContext(Dispatchers.IO) {
+                                    store.mergePeoplePairsBatch(pairs)
+                                }
+                            }
+                        }
+                    },
                     onDismissSuggestion = { suggestion ->
                         mergeSuggestions = mergeSuggestions.filterNot {
                             (it.source.id == suggestion.source.id && it.target.id == suggestion.target.id) ||
@@ -960,6 +1071,7 @@ fun PeopleScreen(
                     onOpenIndexStatus = onOpenIndexStatus,
                     onOpenPerson = { selectedPersonId = it.id },
                     onBulkPinPeople = { ids, pinned ->
+                        optimisticallySetPinned(ids, pinned)
                         showMutationSnackbar(if (pinned) "Pinned ${ids.size}" else "Unpinned ${ids.size}") {
                             withContext(Dispatchers.IO) {
                                 store.setPeoplePinnedBatch(ids, pinned)
@@ -967,6 +1079,7 @@ fun PeopleScreen(
                         }
                     },
                     onBulkHidePeople = { ids, hidden ->
+                        optimisticallySetHidden(ids, hidden)
                         showMutationSnackbar(if (hidden) "Hidden ${ids.size}" else "Unhidden ${ids.size}") {
                             withContext(Dispatchers.IO) {
                                 store.setPeopleHiddenBatch(ids, hidden)
@@ -1150,6 +1263,7 @@ private fun PeopleGridView(
     onRefreshMergeSuggestions: () -> Unit,
     onUndoCorrection: (CorrectionEntry) -> Unit,
     onAcceptMerge: (MergeSuggestion) -> Unit,
+    onAcceptMergeBatch: (List<MergeSuggestion>) -> Unit,
     onDismissSuggestion: (MergeSuggestion) -> Unit,
     onBack: () -> Unit,
     onOpenIndexStatus: () -> Unit,
@@ -1616,7 +1730,7 @@ private fun PeopleGridView(
                                         onClick = {
                                             val targets = safeMergeSuggestions.filter { "${it.target.id}_${it.source.id}" in selectedMergeKeys }
                                             selectedMergeKeys = emptySet()
-                                            targets.forEach(onAcceptMerge)
+                                            onAcceptMergeBatch(targets)
                                         }
                                     ),
                                     CatalogueSelectionAction(
@@ -1831,9 +1945,10 @@ private fun PeopleGridView(
                         .collectLatest { lastVisible ->
                             val start = (lastVisible + 1).coerceAtLeast(0)
                             if (start < filtered.size) {
+                                val end = (start + 24).coerceAtMost(filtered.size)
                                 com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
                                     context = appCtx,
-                                    people = filtered.subList(start, filtered.size)
+                                    people = filtered.subList(start, end)
                                 )
                             }
                         }
@@ -2774,17 +2889,7 @@ private fun PersonDetailView(
                         }
                     )
                 }
-                // Warm all face crops for this person cooperatively in the background (uncapped, idle-aware, cancellable)
-                val appCtx = LocalContext.current.applicationContext
-                LaunchedEffect(person.id, orderedFaces) {
-                    if (orderedFaces.isNotEmpty()) {
-                        delay(250L)
-                        com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmFaceThumbnailsAsync(
-                            context = appCtx,
-                            faces = orderedFaces
-                        )
-                    }
-                }
+
                 val (detailSections, detailFastScrollSections) = remember(orderedItems, detailGroupBy, detailTab) {
                     val fastOut = ArrayList<FastScrollSection>()
                     if (detailGroupBy == "none") {

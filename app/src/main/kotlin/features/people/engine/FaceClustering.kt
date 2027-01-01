@@ -13,22 +13,25 @@ import kotlin.math.sqrt
  *
  * Uses cosine distance `1.0 - dot(a, b)` on L2-normalized embeddings with:
  * - Chronological ordering (oldest -> newest) for deterministic identity progression
- * - Running L2-normalized cluster centroid + highest-quality representative matching
+ * - Running L2-normalized cluster centroid + diverse multi-prototype exemplar matching
  * - Continuous quality-scaled matching threshold (never silently dropping non-ideal faces)
  * - Same-photo mutual exclusion for still images
  * - Ambiguity margin guard between close candidate people
  * - Bounded temporal/GPS contextual assist via [RecognitionContextScorer] (hard visual gate)
  * - Negative feedback (`rejectedClusterIds`) and locked-person preservation across re-clustering
+ * - Uncapped post-pass centroid merging for unlocked clusters
  */
 object FaceClustering {
 
-    const val STRATEGY_VERSION = "emre_clustering_v2"
+    const val STRATEGY_VERSION = "emre_clustering_v3"
     const val RECOMMENDED_DISTANCE_THRESHOLD = 0.55
     const val CONSERVATIVE_DISTANCE_THRESHOLD = 0.44
     const val CONSERVATIVE_DISTANCE_DELTA = RECOMMENDED_DISTANCE_THRESHOLD - CONSERVATIVE_DISTANCE_THRESHOLD
     const val AMBIGUITY_MARGIN = 0.055
-    const val COMPLETE_CLUSTERING_FACE_LIMIT = 5_000
 
+    private const val MAX_CLUSTER_PROTOTYPES = 4
+    private const val PROTOTYPE_DIVERSITY_THRESHOLD = 0.22
+    private const val PROTOTYPE_MIN_QUALITY = 0.50f
     private const val CLUSTER_ID_PREFIX = "cluster_"
     private const val CLUSTER_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     private const val CLUSTER_ID_LENGTH = 22
@@ -55,6 +58,20 @@ object FaceClustering {
         val count: Int
     )
 
+    /**
+     * Lightweight seed representing an already-clustered group for O(U * K) low-RAM incremental
+     * clustering without decoding embeddings for previously clustered faces.
+     */
+    data class ExistingClusterSeed(
+        val clusterId: String,
+        val mean: FloatArray,
+        val count: Int,
+        val lockedPersonId: String? = null,
+        val mediaUris: Set<String> = emptySet(),
+        val captureTimesMillis: List<Long> = emptyList(),
+        val locations: List<Pair<Double, Double>> = emptyList()
+    )
+
     data class ClusteringResult(
         val assignments: Map<String, String>,
         val means: Map<String, ClusterMean>,
@@ -69,6 +86,7 @@ object FaceClustering {
         var representative: FloatArray,
         var maxQuality: Float,
         var count: Int,
+        val prototypes: ArrayList<FloatArray> = ArrayList(MAX_CLUSTER_PROTOTYPES),
         val mediaUris: HashSet<String> = HashSet(),
         val captureTimesMillis: MutableList<Long> = ArrayList(),
         val locations: MutableList<Pair<Double, Double>> = ArrayList(),
@@ -97,6 +115,67 @@ object FaceClustering {
         return sb.toString()
     }
 
+    /**
+     * Low-RAM incremental clustering that seeds existing clusters directly from precomputed
+     * [ExistingClusterSeed] summaries and metadata, decoding embeddings ONLY for [unassignedFaces].
+     */
+    fun clusterIncrementallyFromSeeds(
+        unassignedFaces: List<FaceNode>,
+        existingSeeds: List<ExistingClusterSeed>,
+        distanceThreshold: Double = RECOMMENDED_DISTANCE_THRESHOLD
+    ): ClusteringResult {
+        val sortedUnassigned = unassignedFaces
+            .filter { it.embedding.isNotEmpty() }
+            .sortedWith(
+                compareBy<FaceNode> { it.creationTime == null }
+                    .thenBy { it.creationTime ?: Long.MAX_VALUE }
+                    .thenBy { it.faceId }
+            )
+        if (sortedUnassigned.isEmpty()) return ClusteringResult(emptyMap(), emptyMap())
+
+        val workingList = ArrayList<WorkingCluster>(existingSeeds.size + sortedUnassigned.size)
+        for (seed in existingSeeds) {
+            if (seed.mean.isEmpty()) continue
+            val norm = normalize(seed.mean.copyOf())
+            val count = max(1, seed.count)
+            val wc = WorkingCluster(
+                clusterId = seed.clusterId,
+                lockedPersonId = seed.lockedPersonId,
+                centroidSum = scale(norm.copyOf(), count.toDouble()),
+                centroid = norm,
+                representative = norm,
+                maxQuality = 0.75f,
+                count = count
+            )
+            wc.prototypes.add(norm)
+            if (seed.mediaUris.isNotEmpty()) wc.mediaUris.addAll(seed.mediaUris)
+            if (seed.captureTimesMillis.isNotEmpty()) wc.captureTimesMillis.addAll(seed.captureTimesMillis)
+            for (loc in seed.locations) {
+                val key = quantizeLocationKey(loc.first, loc.second)
+                if (wc.locationKeys.add(key)) wc.locations.add(loc)
+            }
+            workingList.add(wc)
+        }
+
+        val assignments = LinkedHashMap<String, String>(sortedUnassigned.size)
+        val touchedClusterIds = LinkedHashSet<String>()
+
+        for (face in sortedUnassigned) {
+            val assigned = assignFaceToWorkingClusters(face, workingList, distanceThreshold)
+            assignments[face.faceId] = assigned.clusterId
+            touchedClusterIds.add(assigned.clusterId)
+        }
+
+        val byId = HashMap<String, WorkingCluster>(workingList.size * 2)
+        for (wc in workingList) byId[wc.clusterId] = wc
+        val updatedMeans = LinkedHashMap<String, ClusterMean>(touchedClusterIds.size)
+        for (cid in touchedClusterIds) {
+            val wc = byId[cid] ?: continue
+            updatedMeans[cid] = ClusterMean(wc.centroid.copyOf(), wc.count)
+        }
+        return ClusteringResult(assignments, updatedMeans)
+    }
+
     fun clusterIncrementally(
         faces: List<FaceNode>,
         distanceThreshold: Double = RECOMMENDED_DISTANCE_THRESHOLD,
@@ -115,8 +194,7 @@ object FaceClustering {
 
         if (unassignedFaces.isEmpty()) return ClusteringResult(emptyMap(), emptyMap())
 
-        // Seed working clusters from all already-assigned faces so we have accurate centroids,
-        // highest-quality representatives, same-photo sets, and temporal/GPS context.
+        // Seed working clusters from all already-assigned faces without per-face centroid re-allocation.
         for (face in existingFaces) {
             val cid = face.clusterId!!
             val norm = normalize(face.embedding.copyOf())
@@ -128,26 +206,33 @@ object FaceClustering {
                     lockedPersonId = face.lockedPersonId,
                     centroidSum = norm.copyOf(),
                     centroid = norm.copyOf(),
-                    representative = norm.copyOf(),
+                    representative = norm,
                     maxQuality = q,
                     count = 1
                 )
+                wc.prototypes.add(norm)
                 addFaceMetadata(wc, face)
                 clustersById[cid] = wc
             } else {
                 if (existing.centroidSum.size == norm.size) {
-                    addScaled(existing.centroidSum, norm, 1.0)
+                    addInPlace(existing.centroidSum, norm)
                     existing.count++
-                    existing.centroid = normalize(existing.centroidSum.copyOf())
                     if (q > existing.maxQuality) {
-                        existing.representative = norm.copyOf()
+                        existing.representative = norm
                         existing.maxQuality = q
                     }
+                    maybeAddPrototype(existing, norm, q)
                 }
                 if (existing.lockedPersonId == null && face.lockedPersonId != null) {
                     existing.lockedPersonId = face.lockedPersonId
                 }
                 addFaceMetadata(existing, face)
+            }
+        }
+        // Normalize each seeded cluster centroid ONCE after accumulating all existing faces.
+        for (wc in clustersById.values) {
+            if (wc.count > 1) {
+                normalizeInto(wc.centroidSum, wc.centroid)
             }
         }
 
@@ -156,14 +241,16 @@ object FaceClustering {
             if (cid !in clustersById && prev.mean.isNotEmpty()) {
                 val norm = normalize(prev.mean.copyOf())
                 val count = max(1, prev.count)
-                clustersById[cid] = WorkingCluster(
+                val wc = WorkingCluster(
                     clusterId = cid,
                     centroidSum = scale(norm.copyOf(), count.toDouble()),
-                    centroid = norm.copyOf(),
-                    representative = norm.copyOf(),
+                    centroid = norm,
+                    representative = norm,
                     maxQuality = 0.75f,
                     count = count
                 )
+                wc.prototypes.add(norm)
+                clustersById[cid] = wc
             }
         }
 
@@ -177,9 +264,11 @@ object FaceClustering {
             touchedClusterIds.add(assigned.clusterId)
         }
 
+        val byId = HashMap<String, WorkingCluster>(workingList.size * 2)
+        for (wc in workingList) byId[wc.clusterId] = wc
         val updatedMeans = LinkedHashMap<String, ClusterMean>(touchedClusterIds.size)
         for (cid in touchedClusterIds) {
-            val wc = workingList.firstOrNull { it.clusterId == cid } ?: continue
+            val wc = byId[cid] ?: continue
             updatedMeans[cid] = ClusterMean(wc.centroid.copyOf(), wc.count)
         }
         return ClusteringResult(assignments, updatedMeans)
@@ -218,45 +307,47 @@ object FaceClustering {
             var bestRep = normalize(group.first().embedding.copyOf())
             var bestQual = -1f
             var count = 0
-            for (f in group) {
-                if (f.embedding.size != dim) continue
-                val norm = normalize(f.embedding.copyOf())
-                addScaled(sum, norm, 1.0)
-                count++
-                val q = normalizedQuality(f)
-                if (q > bestQual) {
-                    bestQual = q
-                    bestRep = norm.copyOf()
-                }
-            }
             val wc = WorkingCluster(
                 clusterId = preferredCid,
                 lockedPersonId = personId,
                 centroidSum = sum,
-                centroid = normalize(sum.copyOf()),
+                centroid = FloatArray(dim),
                 representative = bestRep,
-                maxQuality = max(0f, bestQual),
-                count = max(1, count)
+                maxQuality = 0f,
+                count = 0
             )
             for (f in group) {
+                if (f.embedding.size != dim) continue
+                val norm = normalize(f.embedding.copyOf())
+                addInPlace(sum, norm)
+                count++
+                val q = normalizedQuality(f)
+                if (q > bestQual) {
+                    bestQual = q
+                    bestRep = norm
+                }
+                maybeAddPrototype(wc, norm, q)
                 addFaceMetadata(wc, f)
                 wc.faceIds.add(f.faceId)
             }
+            normalizeInto(sum, wc.centroid)
+            wc.representative = bestRep
+            wc.maxQuality = max(0f, bestQual)
+            wc.count = max(1, count)
+            if (wc.prototypes.isEmpty()) wc.prototypes.add(bestRep)
             workingList.add(wc)
         }
 
-        // 2. Assign all fluid faces chronologically against cluster centroids + representatives
+        // 2. Assign all fluid faces chronologically against cluster centroids + diverse prototypes
         //    with quality scaling, same-photo mutual exclusion, ambiguity guard, and context scoring.
         for (face in fluidFaces) {
             assignFaceToWorkingClusters(face, workingList, distanceThreshold)
         }
 
-        // 3. Safe post-pass centroid merge for unlocked clusters (reunites fragmented groups
+        // 3. Uncapped safe post-pass centroid merge for unlocked clusters (reunites fragmented groups
         //    without violating same-photo exclusion, negative feedback, or locked identities).
-        if (workingList.size <= COMPLETE_CLUSTERING_FACE_LIMIT) {
-            val mergeLimit = distanceThreshold * 0.92
-            mergeCompatibleUnlockedClusters(workingList, mergeLimit)
-        }
+        val mergeLimit = distanceThreshold * 0.92
+        mergeCompatibleUnlockedClusters(workingList, mergeLimit)
 
         // 4. Preserve prior clusterId & personId for unlocked clusters by majority overlap.
         val usedPersonIds = HashSet<String>()
@@ -285,6 +376,19 @@ object FaceClustering {
         return ClusteringResult(assignments, means, clusterToPersonId)
     }
 
+    private fun maybeAddPrototype(wc: WorkingCluster, norm: FloatArray, quality: Float) {
+        if (wc.prototypes.size >= MAX_CLUSTER_PROTOTYPES) return
+        if (wc.prototypes.isEmpty()) {
+            wc.prototypes.add(norm)
+            return
+        }
+        if (quality < PROTOTYPE_MIN_QUALITY) return
+        for (p in wc.prototypes) {
+            if (cosineDistance(norm, p) < PROTOTYPE_DIVERSITY_THRESHOLD) return
+        }
+        wc.prototypes.add(norm)
+    }
+
     private fun assignFaceToWorkingClusters(
         face: FaceNode,
         workingList: MutableList<WorkingCluster>,
@@ -309,11 +413,19 @@ object FaceClustering {
             if (hasRejected && wc.clusterId in face.rejectedClusterIds) continue
             if (checkStillMedia && faceMediaUri in wc.mediaUris) continue
 
-            val distCentroid = cosineDistance(norm, wc.centroid)
-            val visualDist = if (wc.count <= 1 || wc.representative === wc.centroid) {
-                distCentroid
-            } else {
-                min(distCentroid, cosineDistance(norm, wc.representative))
+            var visualDist = cosineDistance(norm, wc.centroid)
+            if (wc.count > 1) {
+                if (wc.representative !== wc.centroid) {
+                    val repDist = cosineDistance(norm, wc.representative)
+                    if (repDist < visualDist) visualDist = repDist
+                }
+                val protos = wc.prototypes
+                for (pi in 0 until protos.size) {
+                    val p = protos[pi]
+                    if (p === wc.centroid || p === wc.representative) continue
+                    val pDist = cosineDistance(norm, p)
+                    if (pDist < visualDist) visualDist = pDist
+                }
             }
 
             val candidateDist = if (obsCtx != null && visualDist <= visualCeiling) {
@@ -360,6 +472,7 @@ object FaceClustering {
                 bestCluster.representative = norm
                 bestCluster.maxQuality = quality
             }
+            maybeAddPrototype(bestCluster, norm, quality)
             addFaceMetadata(bestCluster, face)
             bestCluster.faceIds.add(face.faceId)
             bestCluster
@@ -374,6 +487,7 @@ object FaceClustering {
                 maxQuality = quality,
                 count = 1
             )
+            newCluster.prototypes.add(centroidCopy)
             addFaceMetadata(newCluster, face)
             newCluster.faceIds.add(face.faceId)
             workingList.add(newCluster)
@@ -410,7 +524,7 @@ object FaceClustering {
         val versions = IntArray(n)
         val heap = PriorityQueue<MergeCandidate>(min(unlockedCount * 4, 4096).coerceAtLeast(16))
 
-        // Single initial pairwise scan: check fast float dot-product distance BEFORE hash-set checks.
+        // Single initial pairwise scan: check fast 4x unrolled float dot-product distance BEFORE hash-set checks.
         for (ui in 0 until unlockedCount) {
             val a = unlockedIndices[ui]
             val ga = groups[a]
@@ -450,6 +564,9 @@ object FaceClustering {
             if (absorbed.maxQuality > kept.maxQuality) {
                 kept.representative = absorbed.representative
                 kept.maxQuality = absorbed.maxQuality
+            }
+            for (p in absorbed.prototypes) {
+                maybeAddPrototype(kept, p, absorbed.maxQuality)
             }
             kept.mediaUris.addAll(absorbed.mediaUris)
             kept.captureTimesMillis.addAll(absorbed.captureTimesMillis)
@@ -591,11 +708,6 @@ object FaceClustering {
         }
         val inv = 1f / norm
         for (i in dst.indices) dst[i] = src[i] * inv
-    }
-
-    private fun addScaled(target: FloatArray, vec: FloatArray, scale: Double) {
-        val s = scale.toFloat()
-        for (i in target.indices) target[i] += vec[i] * s
     }
 
     private fun scale(vec: FloatArray, factor: Double): FloatArray {

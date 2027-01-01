@@ -2,10 +2,17 @@ package com.amresalehin.emre.people.data.suggestions
 
 import android.database.sqlite.SQLiteDatabase
 import com.amresalehin.emre.people.data.FaceClusterStore
+import kotlin.math.sqrt
+
+internal data class PersonPrototypes(
+    val centroid: FloatArray,
+    val prototypes: List<FloatArray>
+)
 
 /**
- * Computes L2-normalized per-person centroids from precomputed `cluster_summary` rows,
- * backfilling any missing people via chunked queries over `faces` without full-table scans.
+ * Computes L2-normalized per-person centroids and diverse multi-prototype vectors from
+ * precomputed `cluster_summary` rows, backfilling any missing people via chunked queries
+ * over `faces` without full-table scans.
  */
 internal class FaceCentroidCalculator(
     private val readableDb: () -> SQLiteDatabase
@@ -14,8 +21,26 @@ internal class FaceCentroidCalculator(
         engineId: String,
         targetPersonIds: Set<String>
     ): Map<String, FloatArray> {
+        val protos = computePersonPrototypes(engineId, targetPersonIds, maxPrototypesPerPerson = 1)
+        val out = HashMap<String, FloatArray>(protos.size * 2)
+        for ((pid, p) in protos) {
+            out[pid] = p.centroid
+        }
+        return out
+    }
+
+    fun computePersonPrototypes(
+        engineId: String,
+        targetPersonIds: Set<String>,
+        maxPrototypesPerPerson: Int = DEFAULT_MAX_PROTOTYPES
+    ): Map<String, PersonPrototypes> {
         if (targetPersonIds.isEmpty()) return emptyMap()
         val sums = HashMap<String, FloatArray>(targetPersonIds.size * 2)
+        val clusterVectorsByPerson = if (maxPrototypesPerPerson > 1) {
+            HashMap<String, ArrayList<Pair<Int, FloatArray>>>(targetPersonIds.size * 2)
+        } else {
+            null
+        }
         val summarySql = """
             SELECT cp.person_id, cs.avg, cs.count
             FROM cluster_person cp
@@ -29,11 +54,15 @@ internal class FaceCentroidCalculator(
                 val vec = runCatching { FaceClusterStore.decodeFloatArray(c.getBlob(1)) }.getOrNull() ?: continue
                 val weight = c.getInt(2).coerceAtLeast(1)
                 if (vec.isEmpty()) continue
+                val normVec = FaceClusterStore.normalize(vec)
                 val acc = sums[pid]
                 if (acc == null) {
-                    sums[pid] = FloatArray(vec.size) { i -> vec[i] * weight }
-                } else if (acc.size == vec.size) {
-                    for (i in acc.indices) acc[i] += vec[i] * weight
+                    sums[pid] = FloatArray(normVec.size) { i -> normVec[i] * weight }
+                } else if (acc.size == normVec.size) {
+                    for (i in acc.indices) acc[i] += normVec[i] * weight
+                }
+                if (clusterVectorsByPerson != null) {
+                    clusterVectorsByPerson.getOrPut(pid) { ArrayList() }.add(weight to normVec)
                 }
             }
         }
@@ -68,23 +97,95 @@ internal class FaceCentroidCalculator(
             }
         }
 
-        val normalized = HashMap<String, FloatArray>(sums.size * 2)
+        val result = HashMap<String, PersonPrototypes>(sums.size * 2)
         for ((pid, vec) in sums) {
             var sumSq = 0.0
             for (k in vec.indices) {
                 val x = vec[k].toDouble()
                 sumSq += x * x
             }
-            val norm = kotlin.math.sqrt(sumSq).toFloat()
-            if (norm > 1e-6f) {
-                for (k in vec.indices) vec[k] /= norm
-                normalized[pid] = vec
+            val norm = sqrt(sumSq).toFloat()
+            if (norm <= 1e-6f) continue
+            for (k in vec.indices) vec[k] /= norm
+
+            val protos = if (clusterVectorsByPerson == null || maxPrototypesPerPerson <= 1) {
+                listOf(vec)
+            } else {
+                selectDiversePrototypes(
+                    centroid = vec,
+                    candidates = clusterVectorsByPerson[pid].orEmpty(),
+                    maxCount = maxPrototypesPerPerson
+                )
             }
+            result[pid] = PersonPrototypes(centroid = vec, prototypes = protos)
         }
-        return normalized
+        return result
+    }
+
+    /**
+     * Selects up to [maxCount] diverse normalized cluster vectors via greedy farthest-point
+     * sampling starting from the global centroid, capturing distinct poses/lighting/ages without
+     * diluting the global centroid.
+     */
+    private fun selectDiversePrototypes(
+        centroid: FloatArray,
+        candidates: List<Pair<Int, FloatArray>>,
+        maxCount: Int
+    ): List<FloatArray> {
+        if (candidates.size <= 1 || maxCount <= 1) return listOf(centroid)
+        val dim = centroid.size
+        val selected = ArrayList<FloatArray>(maxCount)
+        selected.add(centroid)
+
+        // Prefer stronger clusters first when distances are tied
+        val sorted = candidates
+            .filter { it.second.size == dim }
+            .sortedByDescending { it.first }
+        if (sorted.isEmpty()) return selected
+
+        while (selected.size < maxCount) {
+            var bestVec: FloatArray? = null
+            var bestMinDist = MIN_PROTOTYPE_SEPARATION
+            for ((_, cand) in sorted) {
+                var minDistToSelected = Float.POSITIVE_INFINITY
+                for (s in selected) {
+                    val d = 1f - fastDot(s, cand)
+                    if (d < minDistToSelected) minDistToSelected = d
+                }
+                if (minDistToSelected > bestMinDist) {
+                    bestMinDist = minDistToSelected
+                    bestVec = cand
+                }
+            }
+            if (bestVec == null) break
+            selected.add(bestVec)
+        }
+        return selected
     }
 
     companion object {
         const val SQL_CHUNK_SIZE = 100
+        const val DEFAULT_MAX_PROTOTYPES = 4
+        private const val MIN_PROTOTYPE_SEPARATION = 0.16f
+
+        fun fastDot(a: FloatArray, b: FloatArray): Float {
+            val dim = a.size
+            if (b.size != dim) return -1f
+            var dot = 0f
+            var k = 0
+            val limit4 = dim - 3
+            while (k < limit4) {
+                dot += a[k] * b[k] +
+                    a[k + 1] * b[k + 1] +
+                    a[k + 2] * b[k + 2] +
+                    a[k + 3] * b[k + 3]
+                k += 4
+            }
+            while (k < dim) {
+                dot += a[k] * b[k]
+                k++
+            }
+            return dot
+        }
     }
 }

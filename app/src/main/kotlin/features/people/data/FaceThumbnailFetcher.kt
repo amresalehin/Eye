@@ -69,13 +69,6 @@ class FaceThumbnailFetcher(
 
     override suspend fun fetch(): FetchResult? {
         val cacheKey = buildCacheKey(request.mediaUri, request.faceIndex, request.engineId, request.bounds, request.cropExpansion, request.squareCrop)
-        avatarMemoryCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { memBmp ->
-            return DrawableResult(
-                drawable = BitmapDrawable(context.resources, memBmp),
-                isSampled = true,
-                dataSource = DataSource.MEMORY
-            )
-        }
 
         val cacheFile = diskCacheFile(context, cacheKey)
         if (cacheFile.exists() && cacheFile.length() > 0L) {
@@ -87,11 +80,9 @@ class FaceThumbnailFetcher(
                     }
                 )
             } catch (_: Throwable) {
-                avatarMemoryCache.evictAll()
                 null
             }
             if (cached != null && !cached.isRecycled) {
-                avatarMemoryCache.put(cacheKey, cached)
                 return DrawableResult(
                     drawable = BitmapDrawable(context.resources, cached),
                     isSampled = true,
@@ -114,7 +105,6 @@ class FaceThumbnailFetcher(
                     FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 1024)
                 }
             } catch (_: Throwable) {
-                avatarMemoryCache.evictAll()
                 null
             }
         } ?: return null
@@ -125,15 +115,11 @@ class FaceThumbnailFetcher(
         val cropped = try {
             cropSquareFace(decoded.bitmap, normBox, request.cropExpansion, CROP_SIZE)
         } catch (_: Throwable) {
-            avatarMemoryCache.evictAll()
             null
         } finally {
             if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
         } ?: return null
 
-        if (!cropped.isRecycled) {
-            avatarMemoryCache.put(cacheKey, cropped)
-        }
         runCatching {
             cacheFile.parentFile?.mkdirs()
             val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
@@ -161,9 +147,6 @@ class FaceThumbnailFetcher(
         private val decodeSemaphore = Semaphore(permits = 3)
         private val prewarmSemaphore = Semaphore(permits = 2)
         private val boundsCache = LruCache<String, RectF>(512)
-        private val avatarMemoryCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
-            override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
-        }
 
         fun buildCacheKey(
             uriString: String,
@@ -183,19 +166,16 @@ class FaceThumbnailFetcher(
 
         fun clearMetadataCache() {
             boundsCache.evictAll()
-            avatarMemoryCache.evictAll()
         }
 
         fun trimMemory(level: Int) {
             if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
                 boundsCache.evictAll()
-            avatarMemoryCache.evictAll()
             }
         }
 
         fun clearAll(context: Context) {
             boundsCache.evictAll()
-            avatarMemoryCache.evictAll()
             File(context.noBackupFilesDir, CACHE_DIR_NAME).deleteRecursively()
             File(context.cacheDir, CACHE_DIR_NAME).deleteRecursively()
         }

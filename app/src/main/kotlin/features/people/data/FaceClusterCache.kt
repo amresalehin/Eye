@@ -23,6 +23,47 @@ internal data class ReviewSuggestionsCacheEntry(
 )
 
 /**
+ * Thread-safe bounded LRU map used for RAM-resident per-person caches so visiting many
+ * people never leaks memory, without capping the number of faces or suggestions inside any person.
+ */
+internal class BoundedLruMap<K, V>(private val maxEntries: Int) {
+    private val map = object : LinkedHashMap<K, V>(maxEntries + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
+            size > maxEntries
+    }
+
+    @Synchronized
+    operator fun get(key: K): V? = map[key]
+
+    @Synchronized
+    operator fun set(key: K, value: V) {
+        map[key] = value
+    }
+
+    @Synchronized
+    fun remove(key: K): V? = map.remove(key)
+
+    @Synchronized
+    fun containsKey(key: K): Boolean = map.containsKey(key)
+
+    @Synchronized
+    fun clear() {
+        map.clear()
+    }
+
+    @Synchronized
+    fun keysSnapshot(): List<K> = ArrayList(map.keys)
+
+    @Synchronized
+    fun removeIf(predicate: (Map.Entry<K, V>) -> Boolean) {
+        val it = map.entries.iterator()
+        while (it.hasNext()) {
+            if (predicate(it.next())) it.remove()
+        }
+    }
+}
+
+/**
  * Thread-safe in-memory and SQLite snapshot cache for visible people, per-person faces,
  * merge suggestions, and individual person review suggestions.
  */
@@ -33,16 +74,29 @@ internal class FaceClusterCache(
 ) {
     val visibleCacheByEngine = ConcurrentHashMap<String, Triple<Long, Int, List<PersonSummary>>>()
     val mergeSuggestionsCacheByEngine = ConcurrentHashMap<String, MergeSuggestionsCacheEntry>()
-    val reviewSuggestionsCacheByPerson = ConcurrentHashMap<String, ReviewSuggestionsCacheEntry>()
-    val personFacesCache = ConcurrentHashMap<String, List<StoredFace>>()
+    val reviewSuggestionsCacheByPerson = BoundedLruMap<String, ReviewSuggestionsCacheEntry>(MAX_CACHED_REVIEW_PEOPLE)
+    val personFacesCache = BoundedLruMap<String, List<StoredFace>>(MAX_CACHED_PERSON_FACE_LISTS)
     val recentCorrectionsCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<CorrectionEntry>>>()
     val groupingRequiredCacheByEngine = ConcurrentHashMap<String, Pair<Long, Boolean>>()
     val mediaFacesCache = ConcurrentHashMap<String, Pair<Long, List<DetectedMediaFace>>>()
     val mediaIndexedInfoCache = ConcurrentHashMap<String, Pair<Long, FaceClusterStore.MediaIndexedInfo?>>()
 
+    private val visiblePeopleComparator = compareByDescending<PersonSummary> { it.isMe }
+        .thenByDescending { it.isPinned }
+        .thenBy { if (it.isNamed) 0 else 1 }
+        .thenByDescending { it.faceCount }
+
     fun trimMediaCachesIfNeeded() {
         if (mediaFacesCache.size > 256) mediaFacesCache.clear()
         if (mediaIndexedInfoCache.size > 256) mediaIndexedInfoCache.clear()
+    }
+
+    fun invalidateVisiblePeopleOnly(engineId: String) {
+        val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
+        visibleCacheByEngine.remove(engine)
+        runCatching {
+            writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engine))
+        }
     }
 
     fun invalidateCaches(engineId: String? = null) {
@@ -65,7 +119,7 @@ internal class FaceClusterCache(
         } else {
             visibleCacheByEngine.remove(engineId)
             mergeSuggestionsCacheByEngine.remove(engineId)
-            reviewSuggestionsCacheByPerson.entries.removeIf { it.value.engineId == engineId }
+            reviewSuggestionsCacheByPerson.removeIf { it.value.engineId == engineId }
             recentCorrectionsCacheByEngine.remove(engineId)
             groupingRequiredCacheByEngine.remove(engineId)
             mediaFacesCache.keys.removeIf { it.startsWith("$engineId|") }
@@ -80,6 +134,232 @@ internal class FaceClusterCache(
             }
         }
         personFacesCache.clear()
+    }
+
+    private fun bumpSuggestionVersionsForEngine(engine: String, newVersion: Long) {
+        mergeSuggestionsCacheByEngine[engine]?.let { entry ->
+            mergeSuggestionsCacheByEngine[engine] = entry.copy(version = newVersion)
+        }
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
+            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
+            if (entry.engineId == engine) {
+                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
+            }
+        }
+    }
+
+    /**
+     * Updates RAM caches and visible-people snapshot in-place after changing a person's cover
+     * face so cover edits are instant and never wipe precomputed merge/review suggestions.
+     */
+    fun applyPersonCoverUpdatedInPlace(
+        engineId: String,
+        personId: String,
+        mediaUri: String,
+        faceIndex: Int,
+        bounds: RectF?,
+        newVersion: Long
+    ) {
+        val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
+        val now = System.currentTimeMillis()
+        var updatedSummary: PersonSummary? = null
+
+        val visEntry = visibleCacheByEngine[engine]
+        if (visEntry != null) {
+            if (visEntry.third.any { it.id == personId }) {
+                val updatedList = visEntry.third.map { p ->
+                    if (p.id == personId) {
+                        p.copy(
+                            portraitUri = mediaUri,
+                            portraitFaceIndex = faceIndex,
+                            portraitBounds = bounds,
+                            updatedAt = now
+                        ).also { updatedSummary = it }
+                    } else p
+                }
+                visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
+                writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
+            } else {
+                visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, visEntry.third)
+            }
+        }
+
+        val mergeEntry = mergeSuggestionsCacheByEngine[engine]
+        if (mergeEntry != null) {
+            val updated = mergeEntry.items.map { s ->
+                val us = updatedSummary
+                when {
+                    s.target.id == personId -> s.copy(
+                        target = us ?: s.target.copy(
+                            portraitUri = mediaUri,
+                            portraitFaceIndex = faceIndex,
+                            portraitBounds = bounds,
+                            updatedAt = now
+                        )
+                    )
+                    s.source.id == personId -> s.copy(
+                        source = us ?: s.source.copy(
+                            portraitUri = mediaUri,
+                            portraitFaceIndex = faceIndex,
+                            portraitBounds = bounds,
+                            updatedAt = now
+                        )
+                    )
+                    else -> s
+                }
+            }
+            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = updated)
+        }
+
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
+            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
+            if (entry.engineId == engine) {
+                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
+            }
+        }
+    }
+
+    /**
+     * Updates RAM caches in-place after pinning or unpinning one or more people.
+     */
+    fun applyPeoplePinnedInPlace(
+        engineId: String,
+        personIds: Collection<String>,
+        pinned: Boolean,
+        newVersion: Long
+    ) {
+        val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
+        val idSet = personIds.toHashSet()
+        if (idSet.isEmpty()) return
+        val now = System.currentTimeMillis()
+
+        val visEntry = visibleCacheByEngine[engine]
+        if (visEntry != null) {
+            val updatedList = visEntry.third.map { p ->
+                if (p.id in idSet) p.copy(isPinned = pinned, updatedAt = now) else p
+            }.sortedWith(visiblePeopleComparator)
+            visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
+            writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
+        }
+
+        val mergeEntry = mergeSuggestionsCacheByEngine[engine]
+        if (mergeEntry != null) {
+            val updated = mergeEntry.items.map { s ->
+                val newTarget = if (s.target.id in idSet) s.target.copy(isPinned = pinned, updatedAt = now) else s.target
+                val newSource = if (s.source.id in idSet) s.source.copy(isPinned = pinned, updatedAt = now) else s.source
+                if (newTarget !== s.target || newSource !== s.source) s.copy(source = newSource, target = newTarget) else s
+            }
+            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = updated)
+        }
+
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
+            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
+            if (entry.engineId == engine) {
+                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
+            }
+        }
+    }
+
+    /**
+     * Updates RAM caches in-place after hiding or unhiding one or more people without
+     * wiping per-person review suggestions.
+     */
+    fun applyPeopleHiddenInPlace(
+        engineId: String,
+        personIds: Collection<String>,
+        hidden: Boolean,
+        newVersion: Long
+    ) {
+        val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
+        val idSet = personIds.toHashSet()
+        if (idSet.isEmpty()) return
+
+        if (hidden) {
+            val visEntry = visibleCacheByEngine[engine]
+            if (visEntry != null) {
+                val updatedList = visEntry.third.filterNot { it.id in idSet }
+                visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
+                writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
+            }
+            val mergeEntry = mergeSuggestionsCacheByEngine[engine]
+            if (mergeEntry != null) {
+                val pruned = mergeEntry.items.filterNot { it.source.id in idSet || it.target.id in idSet }
+                mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = pruned)
+            }
+        } else {
+            // Unhiding brings people back into the visible list; refresh visible list cleanly on next read
+            invalidateVisiblePeopleOnly(engine)
+            mergeSuggestionsCacheByEngine.remove(engine)
+        }
+
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
+            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
+            if (entry.engineId == engine) {
+                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
+            }
+        }
+    }
+
+    /**
+     * Updates RAM caches in-place after toggling the "Me" flag on a person.
+     */
+    fun applyPersonMeUpdatedInPlace(
+        engineId: String,
+        personId: String,
+        isMe: Boolean,
+        newVersion: Long
+    ) {
+        val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
+        val now = System.currentTimeMillis()
+
+        val visEntry = visibleCacheByEngine[engine]
+        if (visEntry != null) {
+            val updatedList = visEntry.third.map { p ->
+                when {
+                    p.id == personId -> p.copy(
+                        isMe = isMe,
+                        isPet = if (isMe) false else p.isPet,
+                        updatedAt = now
+                    )
+                    isMe && p.isMe -> p.copy(isMe = false, updatedAt = now)
+                    else -> p
+                }
+            }.sortedWith(visiblePeopleComparator)
+            visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
+            writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
+        }
+
+        bumpSuggestionVersionsForEngine(engine, newVersion)
+    }
+
+    /**
+     * Updates RAM caches in-place after toggling the "Pet" flag on a person.
+     */
+    fun applyPersonPetUpdatedInPlace(
+        engineId: String,
+        personId: String,
+        isPet: Boolean,
+        newVersion: Long
+    ) {
+        val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
+        val now = System.currentTimeMillis()
+
+        val visEntry = visibleCacheByEngine[engine]
+        if (visEntry != null) {
+            val updatedList = visEntry.third.map { p ->
+                if (p.id == personId) {
+                    p.copy(
+                        isPet = isPet,
+                        isMe = if (isPet) false else p.isMe,
+                        updatedAt = now
+                    )
+                } else p
+            }.sortedWith(visiblePeopleComparator)
+            visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
+            writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
+        }
+
+        bumpSuggestionVersionsForEngine(engine, newVersion)
     }
 
     /**
@@ -116,18 +396,12 @@ internal class FaceClusterCache(
                 val updatedList = currentList
                     .filterNot { it.id in sourceSet }
                     .map { if (it.id == targetPersonId) updatedTarget else it }
-                    .sortedWith(
-                        compareByDescending<PersonSummary> { it.isMe }
-                            .thenByDescending { it.isPinned }
-                            .thenBy { if (it.isNamed) 0 else 1 }
-                            .thenByDescending { it.faceCount }
-                    )
+                    .sortedWith(visiblePeopleComparator)
                 visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
                 writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
             } else {
                 // Target wasn't in visible cache (e.g. hidden or below minFaces); let next IO refresh it
-                visibleCacheByEngine.remove(engine)
-                runCatching { writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engine)) }
+                invalidateVisiblePeopleOnly(engine)
             }
         } else {
             runCatching { writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engine)) }
@@ -136,6 +410,7 @@ internal class FaceClusterCache(
         // 2. Prune merged sources from cached merge suggestions in-place (keeps cache fresh at newVersion)
         val mergeEntry = mergeSuggestionsCacheByEngine[engine]
         if (mergeEntry != null) {
+            val seen = HashSet<String>()
             val filtered = mergeEntry.items
                 .filterNot { it.source.id in sourceSet || it.target.id in sourceSet }
                 .map { s ->
@@ -146,6 +421,7 @@ internal class FaceClusterCache(
                         else -> s
                     }
                 }
+                .filter { seen.add("${it.target.id}\u0000${it.source.id}") }
             mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = filtered)
         }
 
@@ -154,8 +430,7 @@ internal class FaceClusterCache(
             reviewSuggestionsCacheByPerson.remove("$engine|$srcId")
         }
         reviewSuggestionsCacheByPerson.remove("$engine|$targetPersonId")
-        val reviewKeys = reviewSuggestionsCacheByPerson.keys.toList()
-        for (key in reviewKeys) {
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
             val entry = reviewSuggestionsCacheByPerson[key] ?: continue
             if (entry.engineId != engine) continue
             val pruned = entry.items.filterNot { it.sourcePersonId in sourceSet }
@@ -182,8 +457,7 @@ internal class FaceClusterCache(
         val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
 
         // 1. Prune confirmed face from cached review suggestions
-        val reviewKeys = reviewSuggestionsCacheByPerson.keys.toList()
-        for (key in reviewKeys) {
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
             val entry = reviewSuggestionsCacheByPerson[key] ?: continue
             if (entry.engineId != engine) continue
             val filtered = entry.items.filterNot {
@@ -218,8 +492,7 @@ internal class FaceClusterCache(
                 visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
                 writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
             } else {
-                visibleCacheByEngine.remove(engine)
-                runCatching { writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engine)) }
+                invalidateVisiblePeopleOnly(engine)
             }
         }
 
@@ -252,18 +525,12 @@ internal class FaceClusterCache(
                     if (p.id == personId) {
                         p.copy(displayName = clean, isNamed = isNamed, updatedAt = now).also { updatedSummary = it }
                     } else p
-                }.sortedWith(
-                    compareByDescending<PersonSummary> { it.isMe }
-                        .thenByDescending { it.isPinned }
-                        .thenBy { if (it.isNamed) 0 else 1 }
-                        .thenByDescending { it.faceCount }
-                )
+                }.sortedWith(visiblePeopleComparator)
                 visibleCacheByEngine[engine] = Triple(newVersion, visEntry.second, updatedList)
                 writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
             } else {
                 // Person might have crossed the unnamed->named visibility threshold; let next IO load include it
-                visibleCacheByEngine.remove(engine)
-                runCatching { writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engine)) }
+                invalidateVisiblePeopleOnly(engine)
             }
         }
 
@@ -280,8 +547,7 @@ internal class FaceClusterCache(
             mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = updated)
         }
 
-        val reviewKeys = reviewSuggestionsCacheByPerson.keys.toList()
-        for (key in reviewKeys) {
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
             val entry = reviewSuggestionsCacheByPerson[key] ?: continue
             if (entry.engineId != engine) continue
             val updated = entry.items.map { item ->
@@ -340,8 +606,7 @@ internal class FaceClusterCache(
                 writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
             } else {
                 // Newly split person may now be visible (e.g. named or >= minFaces); refresh visible list cleanly
-                visibleCacheByEngine.remove(engine)
-                runCatching { writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engine)) }
+                invalidateVisiblePeopleOnly(engine)
             }
         }
 
@@ -350,8 +615,7 @@ internal class FaceClusterCache(
         if (mergeEntry != null) {
             mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion)
         }
-        val reviewKeys = reviewSuggestionsCacheByPerson.keys.toList()
-        for (key in reviewKeys) {
+        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
             val entry = reviewSuggestionsCacheByPerson[key] ?: continue
             if (entry.engineId != engine) continue
             val pruned = entry.items.filterNot { (it.face.mediaUri to it.face.faceIndex) in movedSet }
@@ -472,5 +736,10 @@ internal class FaceClusterCache(
             }
             writableDb().insertWithOnConflict("people_summary_snapshot", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         }
+    }
+
+    companion object {
+        private const val MAX_CACHED_PERSON_FACE_LISTS = 24
+        private const val MAX_CACHED_REVIEW_PEOPLE = 24
     }
 }

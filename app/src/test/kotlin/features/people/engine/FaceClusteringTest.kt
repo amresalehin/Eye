@@ -128,4 +128,37 @@ class FaceClusteringTest {
         assertEquals(aliceCluster, result.assignments["fluid_f2"])
         assertNotEquals(aliceCluster, result.assignments["rejected_f3"])
     }
+
+    @Test
+    fun clusterIncrementallyFromSeeds_matchesExistingSeedsWithoutExistingFaceEmbeddings() {
+        val seedMean = unitVec(hotIndex = 2)
+        val seeds = listOf(
+            FaceClustering.ExistingClusterSeed(
+                clusterId = "cluster_existing_a",
+                mean = seedMean,
+                count = 5,
+                mediaUris = setOf("content://img/old1")
+            )
+        )
+        val unassigned = listOf(
+            FaceClustering.FaceNode("new_match", unitVec(hotIndex = 2, noise = 0.04f), creationTime = 500L, mediaUri = "content://img/new1"),
+            FaceClustering.FaceNode("new_other", unitVec(hotIndex = 30), creationTime = 600L, mediaUri = "content://img/new2")
+        )
+        val res = FaceClustering.clusterIncrementallyFromSeeds(unassigned, seeds, distanceThreshold = 0.55)
+        assertEquals("cluster_existing_a", res.assignments["new_match"])
+        assertNotEquals("cluster_existing_a", res.assignments["new_other"])
+        assertEquals(6, res.means["cluster_existing_a"]?.count)
+    }
+
+    @Test
+    fun clustering_allowsSameVideoUriFacesToGroupTogether() {
+        val v1 = unitVec(hotIndex = 4, noise = 0.00f)
+        val v2 = unitVec(hotIndex = 4, noise = 0.04f)
+        val nodes = listOf(
+            FaceClustering.FaceNode("vid_0", v1, creationTime = 1000L, mediaUri = "content://media/external/video/media/42", isVideo = true),
+            FaceClustering.FaceNode("vid_1", v2, creationTime = 1000L, mediaUri = "content://media/external/video/media/42", isVideo = true)
+        )
+        val res = FaceClustering.recluster(nodes, distanceThreshold = 0.55)
+        assertEquals("Video keyframes of the same person must merge", res.assignments["vid_0"], res.assignments["vid_1"])
+    }
 }

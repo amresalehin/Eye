@@ -144,21 +144,25 @@ fun AlbumsScreen(
     // visible people summary list off-thread without scanning the full media library or personMediaIndex.
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
-        suspend fun prewarmPeopleAvatarsAsync(people: List<PersonSummary>) {
-            com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
-                context = context,
-                people = people,
-                fallbackEngineId = selectedEngineId
-            )
+        fun launchStripAvatarPrewarm(scope: kotlinx.coroutines.CoroutineScope, people: List<PersonSummary>) {
+            val strip = people.take(16)
+            if (strip.isEmpty()) return
+            scope.launch {
+                com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
+                    context = context,
+                    people = strip,
+                    fallbackEngineId = selectedEngineId
+                )
+            }
         }
-        suspend fun refreshPeople() {
+        suspend fun refreshPeople(prewarmScope: kotlinx.coroutines.CoroutineScope) {
             val v = FaceStoreEvents.currentVersion()
             val resolved = withContext(Dispatchers.IO) {
                 faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
             }
             detectedPeople = resolved
-            prewarmPeopleAvatarsAsync(resolved)
             lastAppliedFaceVersion = v
+            launchStripAvatarPrewarm(prewarmScope, resolved)
         }
         val currentVersion = FaceStoreEvents.currentVersion()
         val cachedPeople = faceStore.getCachedVisiblePeople(selectedEngineId)
@@ -166,25 +170,27 @@ fun AlbumsScreen(
             if (detectedPeople != cachedPeople) {
                 detectedPeople = cachedPeople
             }
-            prewarmPeopleAvatarsAsync(cachedPeople)
             if (faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
                 lastAppliedFaceVersion = currentVersion
             }
         }
         kotlinx.coroutines.coroutineScope {
+            if (cachedPeople != null) {
+                launchStripAvatarPrewarm(this, cachedPeople)
+            }
             launch {
                 FaceStoreEvents.versionFlow
                     .debounce(150L)
                     .collectLatest { version ->
                         if (version != lastAppliedFaceVersion) {
-                            refreshPeople()
+                            refreshPeople(this)
                         }
                     }
             }
             if (lastAppliedFaceVersion != currentVersion ||
                 !faceStore.isVisiblePeopleCacheFresh(selectedEngineId)
             ) {
-                refreshPeople()
+                refreshPeople(this)
             }
         }
     }

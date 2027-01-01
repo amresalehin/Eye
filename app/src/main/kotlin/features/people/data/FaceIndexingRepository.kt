@@ -132,7 +132,9 @@ class FaceIndexingRepository(
                         clusteringStage = StageProgress(StageState.RUNNING, 0, totalFaces, 0)
                     )
                 )
-                val peopleCount = activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
+                activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
+                runCatching { activeStore.runMissingFacesRefinementPass(recognitionDistance.toDouble(), engineId) }
+                val peopleCount = activeStore.personCount(engineId)
                 activeStore.ensurePersonCovers(engineId)
                 activeStore.markGroupingCompleted(engineId, strategyVersion = FaceClustering.STRATEGY_VERSION, peopleCount = peopleCount, faceCount = totalFaces)
                 FaceStoreEvents.notifyAllUpdated()
@@ -423,7 +425,9 @@ class FaceIndexingRepository(
                         clusteringStage = StageProgress(StageState.RUNNING, 0, totalFaces, 0)
                     )
                 )
-                val peopleCount = activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
+                activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
+                runCatching { activeStore.runMissingFacesRefinementPass(recognitionDistance.toDouble(), engineId) }
+                val peopleCount = activeStore.personCount(engineId)
                 activeStore.ensurePersonCovers(engineId)
                 activeStore.markGroupingCompleted(
                     engineId = engineId,

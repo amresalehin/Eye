@@ -161,4 +161,117 @@ class FaceClusteringTest {
         val res = FaceClustering.recluster(nodes, distanceThreshold = 0.55)
         assertEquals("Video keyframes of the same person must merge", res.assignments["vid_0"], res.assignments["vid_1"])
     }
+
+    @Test
+    fun corePointGating_borderFaceAttachesWithoutDriftingCoreCentroid() {
+        val coreVec = unitVec(hotIndex = 10)
+        // Within conservative border threshold (cos ~ 0.72 -> dist ~ 0.28)
+        val blurryOffset = blendVec(idxA = 10, weightA = 0.72f, idxB = 11, weightB = 0.694f)
+        val nodes = listOf(
+            FaceClustering.FaceNode("core_1", coreVec, creationTime = 100L, bad = false, quality = 0.95f, mediaUri = "content://img/c1"),
+            FaceClustering.FaceNode("border_1", blurryOffset, creationTime = 200L, bad = true, quality = 0.35f, mediaUri = "content://img/b1")
+        )
+
+        val res = FaceClustering.recluster(nodes, distanceThreshold = 0.55)
+        val cid = res.assignments["core_1"]!!
+        assertEquals("Border face within threshold should attach to core cluster", cid, res.assignments["border_1"])
+        val mean = res.means[cid]!!.mean
+        assertTrue(
+            "Core centroid must remain anchored to core face without drifting toward blurry face",
+            FaceClustering.cosineDistance(mean, coreVec) < 1e-5
+        )
+    }
+
+    @Test
+    fun qualityWeightedCentroid_favorsHighQualityCoreFaceOverSofterCoreFace() {
+        val sharpVec = unitVec(hotIndex = 0)
+        val softVec = blendVec(idxA = 0, weightA = 0.80f, idxB = 1, weightB = 0.60f)
+        val nodes = listOf(
+            FaceClustering.FaceNode("sharp", sharpVec, creationTime = 100L, bad = false, quality = 1.0f, mediaUri = "content://img/s1"),
+            FaceClustering.FaceNode("soft", softVec, creationTime = 200L, bad = false, quality = 0.58f, mediaUri = "content://img/s2")
+        )
+
+        val res = FaceClustering.recluster(nodes, distanceThreshold = 0.55)
+        val cid = res.assignments["sharp"]!!
+        assertEquals(cid, res.assignments["soft"])
+        val mean = res.means[cid]!!.mean
+        val distToSharp = FaceClustering.cosineDistance(mean, sharpVec)
+        val distToSoft = FaceClustering.cosineDistance(mean, softVec)
+        assertTrue(
+            "Quality-weighted centroid must be closer to sharp face (dist=$distToSharp) than soft face (dist=$distToSoft)",
+            distToSharp < distToSoft
+        )
+    }
+
+    @Test
+    fun twoPassCoreFirst_earlyBlurryFaceDoesNotSeedOrShiftLaterCoreCluster() {
+        val coreVec = unitVec(hotIndex = 20)
+        val earlyBlurry = blendVec(idxA = 20, weightA = 0.72f, idxB = 21, weightB = 0.694f)
+        val nodes = listOf(
+            // Earlier timestamp, but blurry/non-core!
+            FaceClustering.FaceNode("early_blur", earlyBlurry, creationTime = 10L, bad = true, quality = 0.30f, mediaUri = "content://img/e1"),
+            FaceClustering.FaceNode("later_core", coreVec, creationTime = 100L, bad = false, quality = 0.95f, mediaUri = "content://img/l1")
+        )
+
+        val res = FaceClustering.clusterIncrementally(nodes, distanceThreshold = 0.55)
+        val cid = res.assignments["later_core"]!!
+        assertEquals("Later core face should absorb nearby earlier blurry face", cid, res.assignments["early_blur"])
+        val mean = res.means[cid]!!.mean
+        assertTrue(
+            "Two-pass core-first clustering must anchor centroid to core face despite earlier blurry timestamp",
+            FaceClustering.cosineDistance(mean, coreVec) < 1e-5
+        )
+    }
+
+    @Test
+    fun incrementalSeeds_nonCoreOutlierSeedBlocksBlurryChaining() {
+        val seedVec = unitVec(hotIndex = 30)
+        // Distance ~ 0.35 (within normal 0.55 threshold, but above conservative border threshold ~0.33 for bad face)
+        val blurryCandidate = blendVec(idxA = 30, weightA = 0.65f, idxB = 31, weightB = 0.76f)
+        val seeds = listOf(
+            FaceClustering.ExistingClusterSeed(
+                clusterId = "cluster_outlier_1",
+                mean = seedVec,
+                count = 1,
+                isCore = false
+            )
+        )
+        val unassigned = listOf(
+            FaceClustering.FaceNode("blur_chain", blurryCandidate, creationTime = 500L, bad = true, quality = 0.35f, mediaUri = "content://img/chain1")
+        )
+        val res = FaceClustering.clusterIncrementallyFromSeeds(unassigned, seeds, distanceThreshold = 0.55)
+        assertNotEquals(
+            "Non-core 1-face outlier seed must not chain moderately distant blurry faces",
+            "cluster_outlier_1",
+            res.assignments["blur_chain"]
+        )
+    }
+
+    @Test
+    fun matchOrphansToEstablishedSeeds_rescuesMatchingOrphansAndLeavesUnrelatedUntouched() {
+        val aliceVec = unitVec(hotIndex = 12)
+        val blurryAlice = blendVec(idxA = 12, weightA = 0.74f, idxB = 13, weightB = 0.6726f)
+        val strangerVec = unitVec(hotIndex = 77)
+        val established = listOf(
+            FaceClustering.ExistingClusterSeed(
+                clusterId = "cluster_alice",
+                mean = aliceVec,
+                count = 10,
+                lockedPersonId = "person_alice",
+                isCore = true
+            )
+        )
+        val orphans = listOf(
+            FaceClustering.FaceNode("orphan_alice_blur", blurryAlice, creationTime = 100L, bad = true, quality = 0.35f, mediaUri = "content://img/o1"),
+            FaceClustering.FaceNode("orphan_stranger", strangerVec, creationTime = 200L, bad = false, quality = 0.90f, mediaUri = "content://img/o2")
+        )
+        val res = FaceClustering.matchOrphansToEstablishedSeeds(orphans, established, distanceThreshold = 0.55)
+        assertEquals("cluster_alice", res.assignments["orphan_alice_blur"])
+        assertTrue("Unmatched stranger orphan must not be reassigned", "orphan_stranger" !in res.assignments)
+        assertEquals(11, res.means["cluster_alice"]?.count)
+        assertTrue(
+            "Rescuing a blurry orphan must not drift Alice's established core centroid",
+            FaceClustering.cosineDistance(res.means["cluster_alice"]!!.mean, aliceVec) < 1e-5
+        )
+    }
 }

@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
+import com.amresalehin.emre.people.data.suggestions.FaceCentroidCalculator
 import com.amresalehin.emre.people.engine.FaceClustering
 import com.amresalehin.emre.people.engine.YoloFaceConstants
 import java.util.UUID
@@ -424,11 +425,13 @@ internal class FacePersonMutationDao(
     ) {
         for (cid in clusterIds) {
             if (cid.isBlank()) continue
-            var sum: FloatArray? = null
+            var coreSum: FloatArray? = null
+            var fallbackSum: FloatArray? = null
+            var coreCount = 0
             var count = 0
             db.rawQuery(
                 """
-                SELECT f.embedding
+                SELECT f.embedding, f.score, f.blur, f.is_sideways
                 FROM face_clusters fc
                 JOIN faces f ON fc.face_id = f.face_id AND f.engine_id = fc.engine_id
                 WHERE fc.engine_id = ? AND fc.cluster_id = ?
@@ -438,18 +441,34 @@ internal class FacePersonMutationDao(
                 while (c.moveToNext()) {
                     val raw = runCatching { FaceClusterStore.decodeFloatArray(c.getBlob(0)) }.getOrNull() ?: continue
                     if (raw.isEmpty()) continue
+                    val score = c.getFloat(1)
+                    val blur = c.getDouble(2)
+                    val isSideways = c.getInt(3) != 0
+                    val isCore = !isSideways &&
+                        blur >= YoloFaceConstants.LAPLACIAN_HARD_THRESHOLD &&
+                        score >= YoloFaceConstants.MIN_QUALITY_FACE_SCORE
+                    val weight = FaceCentroidCalculator.computeFaceQualityWeight(score, blur, isSideways)
                     val norm = FaceClusterStore.normalize(raw)
-                    val acc = sum
-                    if (acc == null) {
-                        sum = norm.copyOf()
-                        count = 1
-                    } else if (acc.size == norm.size) {
-                        for (i in acc.indices) acc[i] += norm[i]
-                        count++
+                    count++
+                    if (isCore) {
+                        coreCount++
+                        val acc = coreSum
+                        if (acc == null) {
+                            coreSum = FloatArray(norm.size) { i -> norm[i] * weight }
+                        } else if (acc.size == norm.size) {
+                            for (i in acc.indices) acc[i] += norm[i] * weight
+                        }
+                    } else {
+                        val acc = fallbackSum
+                        if (acc == null) {
+                            fallbackSum = FloatArray(norm.size) { i -> norm[i] * weight }
+                        } else if (acc.size == norm.size) {
+                            for (i in acc.indices) acc[i] += norm[i] * weight
+                        }
                     }
                 }
             }
-            val finalSum = sum
+            val finalSum = if (coreCount > 0) coreSum else fallbackSum
             if (finalSum == null || count <= 0) {
                 db.delete("cluster_summary", "cluster_id = ? AND engine_id = ?", arrayOf(cid, engineId))
             } else {

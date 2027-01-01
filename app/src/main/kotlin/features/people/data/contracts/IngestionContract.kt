@@ -29,6 +29,10 @@ interface FaceClusterIngestionContract {
         distanceThreshold: Double = FaceClustering.RECOMMENDED_DISTANCE_THRESHOLD,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ) : Int
+    fun runMissingFacesRefinementPass(
+        distanceThreshold: Double = FaceClustering.RECOMMENDED_DISTANCE_THRESHOLD,
+        engineId: String = YoloFaceConstants.ENGINE_ID
+    ) : Int
     fun reclusterAll(
         distanceThreshold: Double = FaceClustering.RECOMMENDED_DISTANCE_THRESHOLD,
         engineId: String = YoloFaceConstants.ENGINE_ID
@@ -121,6 +125,9 @@ internal class FaceClusterIngestionAdapter(
     override fun runIncrementalClustering(
         distanceThreshold: Double,
         engineId: String) : Int = ingestionDao.runIncrementalClustering(distanceThreshold, engineId)
+    override fun runMissingFacesRefinementPass(
+        distanceThreshold: Double,
+        engineId: String) : Int = ingestionDao.runMissingFacesRefinementPass(distanceThreshold, engineId)
     override fun reclusterAll(
         distanceThreshold: Double,
         engineId: String) : Int = ingestionDao.reclusterAll(distanceThreshold, engineId)

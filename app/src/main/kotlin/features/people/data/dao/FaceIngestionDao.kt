@@ -252,6 +252,113 @@ internal class FaceIngestionDao(
         return personCount(engineId)
     }
 
+    /**
+     * Immich-style MISSING / orphan refinement pass: sweeps faces stranded in small unnamed,
+     * unlocked clusters (`count < minGroupFaces`) against already-established people (`cluster_summary`)
+     * without decoding embeddings for established people or resetting any named/edited groups.
+     * Returns the number of orphan faces rescued into established clusters.
+     */
+    fun runMissingFacesRefinementPass(
+        distanceThreshold: Double = FaceClustering.RECOMMENDED_DISTANCE_THRESHOLD,
+        engineId: String = YoloFaceConstants.ENGINE_ID
+    ): Int {
+        val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId)
+        if (minFaces <= 1) return 0
+
+        val cachedLocations = runCatching {
+            PhotoMapLocationCache.getInstance(appContext).loadAll()
+        }.getOrDefault(emptyMap())
+
+        val (orphanNodes, orphanClusterIds) = loadOrphanClusterFaceNodes(engineId, minFaces, cachedLocations)
+        if (orphanNodes.isEmpty()) return 0
+
+        val allSeeds = loadExistingClusterSeeds(engineId, cachedLocations)
+        val establishedSeeds = allSeeds.filter { it.clusterId !in orphanClusterIds && it.isCore }
+        if (establishedSeeds.isEmpty()) return 0
+
+        val result = FaceClustering.matchOrphansToEstablishedSeeds(
+            orphanFaces = orphanNodes,
+            establishedSeeds = establishedSeeds,
+            distanceThreshold = distanceThreshold
+        )
+        if (result.assignments.isEmpty()) return 0
+
+        val db = writableDb()
+        db.beginTransaction()
+        try {
+            val updateFaceCluster = db.compileStatement(
+                "INSERT OR REPLACE INTO face_clusters (face_id, cluster_id, engine_id) VALUES (?, ?, ?)"
+            )
+            try {
+                for ((faceId, clusterId) in result.assignments) {
+                    updateFaceCluster.clearBindings()
+                    updateFaceCluster.bindString(1, faceId)
+                    updateFaceCluster.bindString(2, clusterId)
+                    updateFaceCluster.bindString(3, engineId)
+                    updateFaceCluster.executeInsert()
+                }
+            } finally {
+                updateFaceCluster.close()
+            }
+
+            val updateSummary = db.compileStatement(
+                "INSERT OR REPLACE INTO cluster_summary (cluster_id, engine_id, avg, count) VALUES (?, ?, ?, ?)"
+            )
+            try {
+                for ((clusterId, mean) in result.means) {
+                    updateSummary.clearBindings()
+                    updateSummary.bindString(1, clusterId)
+                    updateSummary.bindString(2, engineId)
+                    updateSummary.bindBlob(3, FaceClusterStore.encodeFloatArray(mean.mean))
+                    updateSummary.bindLong(4, mean.count.toLong())
+                    updateSummary.executeInsert()
+                }
+            } finally {
+                updateSummary.close()
+            }
+
+            // Clean up any orphan clusters/people that became empty after rescuing their faces.
+            db.execSQL(
+                """
+                DELETE FROM cluster_summary
+                WHERE engine_id = ? AND cluster_id NOT IN (
+                    SELECT DISTINCT cluster_id FROM face_clusters WHERE engine_id = ?
+                )
+                """.trimIndent(),
+                arrayOf(engineId, engineId)
+            )
+            db.execSQL(
+                """
+                DELETE FROM cluster_person
+                WHERE engine_id = ? AND cluster_id NOT IN (
+                    SELECT DISTINCT cluster_id FROM face_clusters WHERE engine_id = ?
+                )
+                """.trimIndent(),
+                arrayOf(engineId, engineId)
+            )
+            db.execSQL(
+                """
+                DELETE FROM people
+                WHERE engine_id = ?
+                  AND COALESCE(display_name, '') = ''
+                  AND COALESCE(is_hidden, 0) = 0
+                  AND COALESCE(is_pinned, 0) = 0
+                  AND COALESCE(is_me, 0) = 0
+                  AND person_id NOT IN (
+                      SELECT DISTINCT person_id FROM cluster_person WHERE engine_id = ?
+                  )
+                """.trimIndent(),
+                arrayOf(engineId, engineId)
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        cache.invalidateCaches(engineId)
+        FaceStoreEvents.notifyFaceMembershipUpdated()
+        return result.assignments.size
+    }
+
     fun reclusterAll(
         distanceThreshold: Double = FaceClustering.RECOMMENDED_DISTANCE_THRESHOLD,
         engineId: String = YoloFaceConstants.ENGINE_ID
@@ -660,6 +767,106 @@ internal class FaceIngestionDao(
         return nodes
     }
 
+    private fun loadOrphanClusterFaceNodes(
+        engineId: String,
+        minFaces: Int,
+        cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>
+    ): Pair<List<FaceClustering.FaceNode>, Set<String>> {
+        val db = readableDb()
+        val orphanClusters = HashSet<String>()
+        db.rawQuery(
+            """
+            SELECT cs.cluster_id
+            FROM cluster_summary cs
+            JOIN cluster_person cp ON cs.cluster_id = cp.cluster_id AND cp.engine_id = cs.engine_id
+            JOIN people p ON cp.person_id = p.person_id AND p.engine_id = cp.engine_id
+            WHERE cs.engine_id = ?
+              AND cs.count < ?
+              AND COALESCE(p.display_name, '') = ''
+              AND COALESCE(p.is_hidden, 0) = 0
+              AND COALESCE(p.is_pinned, 0) = 0
+              AND COALESCE(p.is_me, 0) = 0
+            """.trimIndent(),
+            arrayOf(engineId, minFaces.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                c.getString(0)?.let { orphanClusters.add(it) }
+            }
+        }
+        if (orphanClusters.isEmpty()) return emptyList<FaceClustering.FaceNode>() to emptySet()
+
+        val rejected = HashMap<String, MutableSet<String>>()
+        db.rawQuery(
+            """
+            SELECT npf.face_id, npf.cluster_id
+            FROM not_person_feedback npf
+            JOIN faces f ON npf.face_id = f.face_id
+            WHERE f.engine_id = ?
+            """.trimIndent(),
+            arrayOf(engineId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                rejected.getOrPut(c.getString(0)) { HashSet() }.add(c.getString(1))
+            }
+        }
+
+        val nodes = ArrayList<FaceClustering.FaceNode>()
+        for (chunk in orphanClusters.chunked(100)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            val sql = """
+                SELECT f.face_id, f.embedding, f.creation_time, f.score, f.blur, f.is_sideways,
+                       f.media_uri, f.box_left, f.box_top, f.box_right, f.box_bottom, fc.cluster_id
+                FROM face_clusters fc
+                JOIN faces f ON fc.face_id = f.face_id AND f.engine_id = fc.engine_id
+                WHERE fc.engine_id = ? AND fc.cluster_id IN ($placeholders)
+            """.trimIndent()
+            val args = Array(chunk.size + 1) { idx -> if (idx == 0) engineId else chunk[idx - 1] }
+            db.rawQuery(sql, args).use { c ->
+                while (c.moveToNext()) {
+                    val fid = c.getString(0)
+                    val emb = FaceClusterStore.decodeFloatArray(c.getBlob(1))
+                    if (emb.isEmpty()) continue
+                    val time = c.getLong(2)
+                    val score = c.getFloat(3)
+                    val blur = c.getFloat(4)
+                    val sideways = c.getInt(5) != 0
+                    val mediaUri = c.getString(6)
+                    val boxW = (c.getFloat(9) - c.getFloat(7)).coerceAtLeast(0f)
+                    val boxH = (c.getFloat(10) - c.getFloat(8)).coerceAtLeast(0f)
+                    val cid = c.getString(11)
+                    val bad = blur < YoloFaceConstants.LAPLACIAN_HARD_THRESHOLD ||
+                        score < YoloFaceConstants.MIN_QUALITY_FACE_SCORE ||
+                        sideways
+                    val quality = YoloFacePipeline.computeContinuousQuality(
+                        score = score,
+                        blurValue = blur,
+                        isSideways = sideways,
+                        boxWidthNorm = boxW,
+                        boxHeightNorm = boxH
+                    )
+                    val isVideo = !mediaUri.isNullOrBlank() && queryDao.looksLikeVideoUriString(mediaUri)
+                    val locPoint = if (!mediaUri.isNullOrBlank()) cachedLocations[mediaUri]?.point else null
+                    nodes.add(
+                        FaceClustering.FaceNode(
+                            faceId = fid,
+                            embedding = emb,
+                            creationTime = time,
+                            clusterId = cid,
+                            bad = bad,
+                            rejectedClusterIds = rejected[fid].orEmpty(),
+                            mediaUri = mediaUri,
+                            quality = quality,
+                            isVideo = isVideo,
+                            latitude = locPoint?.latitude,
+                            longitude = locPoint?.longitude
+                        )
+                    )
+                }
+            }
+        }
+        return nodes to orphanClusters
+    }
+
     private fun loadExistingClusterSeeds(
         engineId: String,
         cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>
@@ -719,17 +926,20 @@ internal class FaceIngestionDao(
             }
         }
 
+        val minCoreFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId).coerceAtLeast(2)
         val seeds = ArrayList<FaceClustering.ExistingClusterSeed>(means.size)
         for ((cid, cm) in means) {
+            val lockedPid = lockedByCluster[cid]
             seeds.add(
                 FaceClustering.ExistingClusterSeed(
                     clusterId = cid,
                     mean = cm.mean,
                     count = cm.count,
-                    lockedPersonId = lockedByCluster[cid],
+                    lockedPersonId = lockedPid,
                     mediaUris = mediaUrisByCluster[cid].orEmpty(),
                     captureTimesMillis = timesByCluster[cid].orEmpty(),
-                    locations = locsByCluster[cid].orEmpty()
+                    locations = locsByCluster[cid].orEmpty(),
+                    isCore = cm.count >= minCoreFaces || lockedPid != null
                 )
             )
         }

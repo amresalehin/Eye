@@ -2,6 +2,8 @@ package com.amresalehin.emre.people.data.suggestions
 
 import android.database.sqlite.SQLiteDatabase
 import com.amresalehin.emre.people.data.FaceClusterStore
+import kotlin.math.ln
+import kotlin.math.min
 import kotlin.math.sqrt
 
 internal data class PersonPrototypes(
@@ -11,8 +13,9 @@ internal data class PersonPrototypes(
 
 /**
  * Computes L2-normalized per-person centroids and diverse multi-prototype vectors from
- * precomputed `cluster_summary` rows, backfilling any missing people via chunked queries
- * over `faces` without full-table scans.
+ * precomputed `cluster_summary` rows, backfilling any missing people via chunked,
+ * quality-weighted queries over `faces` (Ente-style frontal/sharpness weighting)
+ * without full-table scans or schema migrations.
  */
 internal class FaceCentroidCalculator(
     private val readableDb: () -> SQLiteDatabase
@@ -73,7 +76,7 @@ internal class FaceCentroidCalculator(
             for (chunk in missingIds.chunked(SQL_CHUNK_SIZE)) {
                 val placeholders = chunk.joinToString(",") { "?" }
                 val faceSql = """
-                    SELECT cp.person_id, f.embedding
+                    SELECT cp.person_id, f.embedding, f.score, f.blur, f.is_sideways
                     FROM cluster_person cp
                     JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id AND fc.engine_id = cp.engine_id
                     JOIN faces f ON fc.face_id = f.face_id AND f.engine_id = cp.engine_id
@@ -85,12 +88,16 @@ internal class FaceCentroidCalculator(
                         val pid = c.getString(0) ?: continue
                         val rawVec = runCatching { FaceClusterStore.decodeFloatArray(c.getBlob(1)) }.getOrNull() ?: continue
                         if (rawVec.isEmpty()) continue
+                        val score = c.getFloat(2)
+                        val blur = c.getDouble(3)
+                        val isSideways = c.getInt(4) != 0
+                        val qWeight = computeFaceQualityWeight(score, blur, isSideways)
                         val normVec = FaceClusterStore.normalize(rawVec)
                         val acc = sums[pid]
                         if (acc == null) {
-                            sums[pid] = normVec.copyOf()
+                            sums[pid] = FloatArray(normVec.size) { i -> normVec[i] * qWeight }
                         } else if (acc.size == normVec.size) {
-                            for (i in acc.indices) acc[i] += normVec[i]
+                            for (i in acc.indices) acc[i] += normVec[i] * qWeight
                         }
                     }
                 }
@@ -124,8 +131,8 @@ internal class FaceCentroidCalculator(
 
     /**
      * Selects up to [maxCount] diverse normalized cluster vectors via greedy farthest-point
-     * sampling starting from the global centroid, capturing distinct poses/lighting/ages without
-     * diluting the global centroid.
+     * sampling starting from the global centroid, applying a mild density bonus so stronger
+     * multi-face pose/lighting clusters rank ahead of isolated outlier clusters.
      */
     private fun selectDiversePrototypes(
         centroid: FloatArray,
@@ -137,7 +144,7 @@ internal class FaceCentroidCalculator(
         val selected = ArrayList<FloatArray>(maxCount)
         selected.add(centroid)
 
-        // Prefer stronger clusters first when distances are tied
+        // Prefer stronger clusters first when distances are comparable
         val sorted = candidates
             .filter { it.second.size == dim }
             .sortedByDescending { it.first }
@@ -145,15 +152,19 @@ internal class FaceCentroidCalculator(
 
         while (selected.size < maxCount) {
             var bestVec: FloatArray? = null
-            var bestMinDist = MIN_PROTOTYPE_SEPARATION
-            for ((_, cand) in sorted) {
+            var bestScore = MIN_PROTOTYPE_SEPARATION
+            for ((weight, cand) in sorted) {
                 var minDistToSelected = Float.POSITIVE_INFINITY
                 for (s in selected) {
                     val d = 1f - fastDot(s, cand)
                     if (d < minDistToSelected) minDistToSelected = d
                 }
-                if (minDistToSelected > bestMinDist) {
-                    bestMinDist = minDistToSelected
+                if (minDistToSelected <= MIN_PROTOTYPE_SEPARATION) continue
+                // Mild density boost capped at 1.15x so strong multi-face clusters beat 1-face outliers.
+                val sizeBoost = min(1.15f, 1f + 0.03f * ln(1.0 + weight.coerceAtLeast(1)).toFloat())
+                val score = minDistToSelected * sizeBoost
+                if (score > bestScore) {
+                    bestScore = score
                     bestVec = cand
                 }
             }
@@ -167,6 +178,22 @@ internal class FaceCentroidCalculator(
         const val SQL_CHUNK_SIZE = 100
         const val DEFAULT_MAX_PROTOTYPES = 4
         private const val MIN_PROTOTYPE_SEPARATION = 0.16f
+
+        /**
+         * Quality weight for raw face embeddings (Ente-style): favors frontal (`!isSideways`),
+         * high detection `score`, and sharp `blur` (Laplacian variance).
+         */
+        fun computeFaceQualityWeight(score: Float, blur: Double, isSideways: Boolean): Float {
+            val safeScore = if (score.isFinite()) score.coerceIn(0.20f, 1.0f) else 0.70f
+            val orientationFactor = if (isSideways) 0.45f else 1.0f
+            val sharpnessFactor = when {
+                !blur.isFinite() || blur <= 0.0 -> 0.50f
+                blur >= 150.0 -> 1.0f
+                blur >= 60.0 -> 0.75f
+                else -> 0.45f
+            }
+            return (safeScore * orientationFactor * sharpnessFactor).coerceIn(0.08f, 1.0f)
+        }
 
         fun fastDot(a: FloatArray, b: FloatArray): Float {
             val dim = a.size

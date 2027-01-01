@@ -65,6 +65,7 @@ internal class FaceReviewSuggestionsFinder(
         val visible = if (maxPeople in 1 until Int.MAX_VALUE) allVisible.take(maxPeople) else allVisible
         if (visible.isEmpty()) return
 
+        val startVersion = FaceStoreEvents.currentFaceMembershipVersion()
         val maxDistance = defaultReviewMaxDistance(engineId)
         val maxDistBits = maxDistance.toBits()
         val db = readableDb()
@@ -350,6 +351,16 @@ internal class FaceReviewSuggestionsFinder(
             resultsToPersist[pid] = sorted
         }
         persistence.persistReviewSuggestionsBatch(engineId, maxDistBits, resultsToPersist)
+        if (FaceStoreEvents.currentFaceMembershipVersion() == startVersion) {
+            // Warm the heap-aware LRU in reverse prominence order so the most prominent people
+            // stay hottest in RAM without exceeding the LRU memory budget.
+            for (i in activeIds.indices.reversed()) {
+                val pid = activeIds[i]
+                val sorted = resultsToPersist[pid] ?: continue
+                cache.reviewSuggestionsCacheByPerson["$engineId|$pid"] =
+                    ReviewSuggestionsCacheEntry(startVersion, engineId, maxDistBits, sorted)
+            }
+        }
     }
 
     fun findReviewSuggestionsForPerson(

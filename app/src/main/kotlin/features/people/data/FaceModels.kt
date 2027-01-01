@@ -282,6 +282,19 @@ object FaceStoreEvents {
         publishPeopleUpdated(allocateNextVersion())
     }
 
+    fun publishFaceMembershipUpdated(version: Long) {
+        if (version > _versionFlow.value) {
+            _versionFlow.value = version
+        }
+        advanceFlow(peopleVersionCounter, _peopleVersionFlow, version)
+        advanceFlow(faceMembershipVersionCounter, _faceMembershipVersionFlow, version)
+        _peopleUpdates.tryEmit(version)
+    }
+
+    fun notifyFaceMembershipUpdated() {
+        publishFaceMembershipUpdated(allocateNextVersion())
+    }
+
     fun notifyMediaUpdated(mediaUri: String = "") {
         val v = versionCounter.incrementAndGet()
         if (v > _versionFlow.value) {

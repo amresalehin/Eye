@@ -33,18 +33,19 @@ data class FaceFindingState(
     val processed: Int = 0,
     val successfulCount: Int = 0,
     val totalDetected: Int = 0,
+    val peopleCount: Int = 0,
     val failedCount: Int = 0,
     val isRunning: Boolean = false,
     val isPaused: Boolean = false,
     val itemsPerMinute: Int = 0,
     val detectionConfidence: Float = 0.60f,
+    val minGroupFaces: Int = 3,
+    val recognitionDistance: Float = BuffaloLFaceEngine.DEFAULT_RECOGNITION_DISTANCE,
     val currentItemName: String = "",
     val currentItemStatus: String = "",
-    val groupingStatus: String = "",
     val activeEngineId: String = YoloFaceConstants.ENGINE_ID,
     val detectionStage: StageProgress = StageProgress(),
     val embeddingStage: StageProgress = StageProgress(),
-    val clusteringStage: StageProgress = StageProgress(),
     val failedItems: List<Pair<String, String>> = emptyList(),
     val error: String? = null,
     val isAllFolders: Boolean = true,
@@ -70,14 +71,6 @@ data class ModelDownloadState(
     val etaSeconds: Long = 0L,
     val engineId: String = YoloFaceConstants.ENGINE_ID,
     val error: String? = null
-)
-
-data class FaceClusteringState(
-    val summaries: List<FaceClusterSummary> = emptyList(),
-    val minGroupFaces: Int = 3,
-    val clusterDistance: Float = 0.50f,
-    val isClusteringRunning: Boolean = false,
-    val statusMessage: String? = null
 )
 
 data class EngineState(
@@ -166,10 +159,11 @@ data class IndexingStatusUiState(
     val faceFinding: FaceFindingState = FaceFindingState(),
     val location: LocationIndexingState = LocationIndexingState(),
     val modelDownload: ModelDownloadState = ModelDownloadState(),
-    val clustering: FaceClusteringState = FaceClusteringState(),
-    val yoloFaceFinding: FaceFindingState = FaceFindingState(detectionConfidence = YoloFaceConstants.DEFAULT_DETECTION_CONFIDENCE),
+    val yoloFaceFinding: FaceFindingState = FaceFindingState(
+        detectionConfidence = YoloFaceConstants.DEFAULT_DETECTION_CONFIDENCE,
+        recognitionDistance = YoloFaceConstants.DEFAULT_RECOGNITION_DISTANCE
+    ),
     val yoloModelDownload: ModelDownloadState = ModelDownloadState(),
-    val yoloClustering: FaceClusteringState = FaceClusteringState(clusterDistance = YoloFaceConstants.DEFAULT_RECOGNITION_DISTANCE),
     val engine: EngineState = EngineState()
 )
 

@@ -105,13 +105,11 @@ internal class IndexingStatusRuntimeState(
                 totalDetected = cached?.buffaloDetected ?: 0,
                 failedCount = cached?.buffaloFailedCount ?: 0,
                 detectionConfidence = FaceRecognitionSettings.detectionConfidence(appContext, BuffaloLFaceEngine.ENGINE_ID),
+                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, BuffaloLFaceEngine.ENGINE_ID),
+                recognitionDistance = FaceRecognitionSettings.recognitionDistance(appContext, BuffaloLFaceEngine.ENGINE_ID),
                 isAllFolders = FaceRecognitionSettings.isIndexAllFolders(appContext),
                 selectedFolders = FaceRecognitionSettings.getSelectedFolders(appContext),
                 scopedTotalPhotos = cached?.faceScopedTotal ?: 0
-            ),
-            clustering = FaceClusteringState(
-                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, BuffaloLFaceEngine.ENGINE_ID),
-                clusterDistance = FaceRecognitionSettings.recognitionDistance(appContext, BuffaloLFaceEngine.ENGINE_ID)
             ),
             yoloFaceFinding = FaceFindingState(
                 processed = cached?.yoloProcessed ?: 0,
@@ -119,13 +117,11 @@ internal class IndexingStatusRuntimeState(
                 totalDetected = cached?.yoloDetected ?: 0,
                 failedCount = cached?.yoloFailedCount ?: 0,
                 detectionConfidence = FaceRecognitionSettings.detectionConfidence(appContext, YoloFaceConstants.ENGINE_ID),
+                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, YoloFaceConstants.ENGINE_ID),
+                recognitionDistance = FaceRecognitionSettings.recognitionDistance(appContext, YoloFaceConstants.ENGINE_ID),
                 isAllFolders = FaceRecognitionSettings.isIndexAllFolders(appContext),
                 selectedFolders = FaceRecognitionSettings.getSelectedFolders(appContext),
                 scopedTotalPhotos = cached?.faceScopedTotal ?: 0
-            ),
-            yoloClustering = FaceClusteringState(
-                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, YoloFaceConstants.ENGINE_ID),
-                clusterDistance = FaceRecognitionSettings.recognitionDistance(appContext, YoloFaceConstants.ENGINE_ID)
             ),
             location = LocationIndexingState(
                 processed = cached?.locProcessed ?: 0,

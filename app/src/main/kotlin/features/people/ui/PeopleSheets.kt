@@ -1345,7 +1345,7 @@ internal fun PeopleViewOptionsBottomSheet(
                 PeopleSheetActionRow(
                     icon = Icons.Outlined.Refresh,
                     label = "Refresh suggestions",
-                    subtitle = "Re-scan clusters for new merge pairs",
+                    subtitle = "Re-scan people for new merge pairs",
                     onClick = {
                         applyChanges()
                         onRefreshMergeSuggestions()

@@ -256,18 +256,12 @@ class IndexingStatusWiringTest {
                 s.yoloFaceFinding.totalDetected == 2
         }
 
-        // Cluster faces via ViewModel
-        viewModel.runFaceClustering(threshold = 0.50f, engineId = engineId)
-        waitUntil(message = { "Expected 1 cluster summary, got ${viewModel.uiState.value.yoloClustering}" }) {
-            val c = viewModel.uiState.value.yoloClustering
-            !c.isClusteringRunning && c.summaries.size == 1
-        }
-
-        // Reset clusters via ViewModel -> clusters cleared, faces kept
-        viewModel.resetFaceClusters(engineId)
-        waitUntil(message = { "Expected empty summaries after reset, got ${viewModel.uiState.value.yoloClustering}" }) {
-            val c = viewModel.uiState.value.yoloClustering
-            !c.isClusteringRunning && c.summaries.isEmpty() && countFaceRows(faceStore, engineId) == 2
+        // Update tuning parameters directly on single-pass FaceFindingState
+        viewModel.updateMinGroupFaces(2, engineId)
+        viewModel.updateClusterDistance(0.52f, engineId)
+        waitUntil(message = { "Expected updated face tuning on yoloFaceFinding, got ${viewModel.uiState.value.yoloFaceFinding}" }) {
+            val f = viewModel.uiState.value.yoloFaceFinding
+            f.minGroupFaces == 2 && kotlin.math.abs(f.recognitionDistance - 0.52f) < 0.001f
         }
 
         // Clear OCR cache via ViewModel
@@ -282,17 +276,6 @@ class IndexingStatusWiringTest {
         waitUntil(message = { "Expected 0 semantic embeddings after clear, got db=${semanticStore.getTotalIndexedCount(semanticProfile.visionModelId)}, ui=${viewModel.uiState.value.semantic.processed}" }) {
             semanticStore.getTotalIndexedCount(semanticProfile.visionModelId) == 0 &&
                 viewModel.uiState.value.semantic.processed == 0
-        }
-    }
-
-    @Test
-    fun viewModel_runFaceClusteringWithZeroFacesReportsCleanMessage() {
-        val viewModel = createViewModel()
-        viewModel.runFaceClustering(threshold = 0.50f, engineId = engineId)
-
-        waitUntil(message = { "Expected clean zero-face message, got ${viewModel.uiState.value.yoloClustering}" }) {
-            val c = viewModel.uiState.value.yoloClustering
-            !c.isClusteringRunning && c.statusMessage == "No detected faces to cluster yet."
         }
     }
 

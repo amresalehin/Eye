@@ -42,10 +42,8 @@ data class FaceIndexProgress(
     val failed: Int,
     val currentItemName: String = "",
     val currentItemStatus: String = "",
-    val groupingStatus: String = "",
     val detectionStage: StageProgress = StageProgress(),
-    val embeddingStage: StageProgress = StageProgress(),
-    val clusteringStage: StageProgress = StageProgress()
+    val embeddingStage: StageProgress = StageProgress()
 )
 
 /**
@@ -117,45 +115,17 @@ class FaceIndexingRepository(
         var facesFound = 0
         var photosWithFaces = activeStore.mediaWithFacesCount(candidates.map { it.uri }, engineId)
         var failed = 0
-        var finalGroupingStatus = ""
-        var finalClusteringStage = StageProgress(StageState.COMPLETED, 0, 0, 100)
 
         if (pending.isEmpty()) {
             val unassigned = activeStore.unassignedFaceCount(engineId)
             if (unassigned > 0 || activeStore.isGroupingRequired(engineId)) {
                 val totalFaces = activeStore.indexedFaceCount(engineId)
-                onProgress(
-                    FaceIndexProgress(
-                        processed = processed,
-                        total = candidates.size,
-                        facesFound = 0,
-                        photosWithFaces = photosWithFaces,
-                        failed = 0,
-                        groupingStatus = "Grouping people…",
-                        detectionStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-                        embeddingStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-                        clusteringStage = StageProgress(StageState.RUNNING, 0, totalFaces, 0)
-                    )
-                )
                 activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
                 runCatching { activeStore.runMissingFacesRefinementPass(recognitionDistance.toDouble(), engineId) }
                 val peopleCount = activeStore.personCount(engineId)
                 activeStore.ensurePersonCovers(engineId)
                 activeStore.markGroupingCompleted(engineId, strategyVersion = FaceClustering.STRATEGY_VERSION, peopleCount = peopleCount, faceCount = totalFaces)
                 FaceStoreEvents.notifyAllUpdated()
-                val result = FaceIndexProgress(
-                    processed = processed,
-                    total = candidates.size,
-                    facesFound = 0,
-                    photosWithFaces = photosWithFaces,
-                    failed = 0,
-                    groupingStatus = "Grouping complete · $peopleCount people",
-                    detectionStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-                    embeddingStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-                    clusteringStage = StageProgress(StageState.COMPLETED, totalFaces, totalFaces, 100)
-                )
-                onProgress(result)
-                return@withContext result
             }
             val result = FaceIndexProgress(
                 processed = processed,
@@ -412,11 +382,8 @@ class FaceIndexingRepository(
                                     failed = failed,
                                     currentItemName = itemName,
                                     currentItemStatus = "$processed / ${candidates.size}",
-                                    // Keep clusteringStage PENDING during live inline scanning so the UI
-                                    // shows active scan % + Pause/Stop instead of locking on "Clustering…".
                                     detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                                    embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                                    clusteringStage = StageProgress(StageState.PENDING, runningTotalFaces, runningTotalFaces, scanPct)
+                                    embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct)
                                 )
                             )
                         }
@@ -433,7 +400,6 @@ class FaceIndexingRepository(
             }
 
             val currentTotalFaces = activeStore.indexedFaceCount(engineId)
-            finalClusteringStage = StageProgress(StageState.COMPLETED, currentTotalFaces, currentTotalFaces, 100)
             if (deferredBorderFaces > 0 || activeStore.unassignedFaceCount(engineId) > 0) {
                 runCatching { activeStore.runDeferredBorderRescuePass(inlineAssigner, engineId) }
             }
@@ -450,8 +416,6 @@ class FaceIndexingRepository(
                 )
                 runCatching { activeStore.precomputeAllSuggestions(engineId) }
                 FaceStoreEvents.notifyAllUpdated()
-                finalGroupingStatus = "Grouped live · $peopleCount people"
-                finalClusteringStage = StageProgress(StageState.COMPLETED, totalFaces, totalFaces, 100)
             }
 
             if (FaceRecognitionSettings.isPetRecognitionEnabled(appContext)) {
@@ -475,10 +439,8 @@ class FaceIndexingRepository(
             facesFound = facesFound,
             photosWithFaces = photosWithFaces,
             failed = failed,
-            groupingStatus = finalGroupingStatus,
             detectionStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-            embeddingStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-            clusteringStage = finalClusteringStage
+            embeddingStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100)
         )
         onProgress(finalProgress)
         finalProgress

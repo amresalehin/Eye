@@ -81,16 +81,12 @@ object IndexingStateStore {
         engineId: String? = null,
         currentItemName: String? = null,
         currentItemStatus: String? = null,
-        groupingStatus: String? = null,
         detectionState: String? = null,
         detectionProcessed: Int? = null,
         detectionTotal: Int? = null,
         embeddingState: String? = null,
         embeddingProcessed: Int? = null,
         embeddingTotal: Int? = null,
-        clusteringState: String? = null,
-        clusteringProcessed: Int? = null,
-        clusteringTotal: Int? = null,
         photosWithFaces: Int? = null,
         located: Int? = null,
         error: String? = KEEP_ERROR
@@ -122,16 +118,12 @@ object IndexingStateStore {
                     engineId = engineId ?: prev.engineId,
                     currentItemName = currentItemName ?: prev.currentItemName,
                     currentItemStatus = currentItemStatus ?: prev.currentItemStatus,
-                    groupingStatus = groupingStatus ?: prev.groupingStatus,
                     detectionState = detectionState ?: prev.detectionState,
                     detectionProcessed = detectionProcessed ?: prev.detectionProcessed,
                     detectionTotal = detectionTotal ?: prev.detectionTotal,
                     embeddingState = embeddingState ?: prev.embeddingState,
                     embeddingProcessed = embeddingProcessed ?: prev.embeddingProcessed,
                     embeddingTotal = embeddingTotal ?: prev.embeddingTotal,
-                    clusteringState = clusteringState ?: prev.clusteringState,
-                    clusteringProcessed = clusteringProcessed ?: prev.clusteringProcessed,
-                    clusteringTotal = clusteringTotal ?: prev.clusteringTotal,
                     error = if (keepError) prev.error else error
                 )
                 nextSnapshot = updated
@@ -189,16 +181,12 @@ object IndexingStateStore {
                 if (engineId != null) putString(IndexingForegroundService.KEY_ENGINE_ID, engineId)
                 if (currentItemName != null) putString(IndexingForegroundService.KEY_CURRENT_ITEM_NAME, currentItemName)
                 if (currentItemStatus != null) putString(IndexingForegroundService.KEY_CURRENT_ITEM_STATUS, currentItemStatus)
-                if (groupingStatus != null) putString(IndexingForegroundService.KEY_GROUPING_STATUS, groupingStatus)
                 if (detectionState != null) putString(IndexingForegroundService.KEY_DETECTION_STATE, detectionState)
                 if (detectionProcessed != null) putInt(IndexingForegroundService.KEY_DETECTION_PROCESSED, detectionProcessed)
                 if (detectionTotal != null) putInt(IndexingForegroundService.KEY_DETECTION_TOTAL, detectionTotal)
                 if (embeddingState != null) putString(IndexingForegroundService.KEY_EMBEDDING_STATE, embeddingState)
                 if (embeddingProcessed != null) putInt(IndexingForegroundService.KEY_EMBEDDING_PROCESSED, embeddingProcessed)
                 if (embeddingTotal != null) putInt(IndexingForegroundService.KEY_EMBEDDING_TOTAL, embeddingTotal)
-                if (clusteringState != null) putString(IndexingForegroundService.KEY_CLUSTERING_STATE, clusteringState)
-                if (clusteringProcessed != null) putInt(IndexingForegroundService.KEY_CLUSTERING_PROCESSED, clusteringProcessed)
-                if (clusteringTotal != null) putInt(IndexingForegroundService.KEY_CLUSTERING_TOTAL, clusteringTotal)
                 if (!keepError) putString(IndexingForegroundService.KEY_ERROR, error)
                 apply()
             }

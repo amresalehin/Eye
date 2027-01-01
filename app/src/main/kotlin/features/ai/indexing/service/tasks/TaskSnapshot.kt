@@ -23,15 +23,11 @@ data class IndexingTaskSnapshot(
     val engineId: String = YoloFaceConstants.ENGINE_ID,
     val currentItemName: String = "",
     val currentItemStatus: String = "",
-    val groupingStatus: String = "",
     val detectionState: String = "PENDING",
     val detectionProcessed: Int = 0,
     val detectionTotal: Int = 0,
     val embeddingState: String = "PENDING",
     val embeddingProcessed: Int = 0,
     val embeddingTotal: Int = 0,
-    val clusteringState: String = "PENDING",
-    val clusteringProcessed: Int = 0,
-    val clusteringTotal: Int = 0,
     val error: String? = null
 )

@@ -466,27 +466,23 @@ internal class IndexingStatusCountsCoordinator(
                         processed = if (state.faceFinding.isRunning) state.faceFinding.processed else result.buffaloProcessed.coerceIn(0, scopedFaceTotal),
                         successfulCount = result.buffaloWithFaces.coerceIn(0, scopedFaceTotal),
                         totalDetected = result.buffaloDetected,
+                        peopleCount = result.buffaloSummaries.size,
                         failedCount = result.buffaloFailures,
                         failedItems = result.buffaloFailedItems,
                         isAllFolders = isAll,
                         selectedFolders = selectedFolders,
                         scopedTotalPhotos = scopedFaceTotal
                     ),
-                    clustering = state.clustering.copy(
-                        summaries = result.buffaloSummaries
-                    ),
                     yoloFaceFinding = state.yoloFaceFinding.copy(
                         processed = if (state.yoloFaceFinding.isRunning) state.yoloFaceFinding.processed else result.yoloProcessed.coerceIn(0, scopedFaceTotal),
                         successfulCount = result.yoloWithFaces.coerceIn(0, scopedFaceTotal),
                         totalDetected = result.yoloDetected,
+                        peopleCount = result.yoloSummaries.size,
                         failedCount = result.yoloFailures,
                         failedItems = result.yoloFailedItems,
                         isAllFolders = isAll,
                         selectedFolders = selectedFolders,
                         scopedTotalPhotos = scopedFaceTotal
-                    ),
-                    yoloClustering = state.yoloClustering.copy(
-                        summaries = result.yoloSummaries
                     ),
                     location = state.location.copy(
                         processed = if (state.location.isRunning) state.location.processed else result.locProcessed.coerceIn(0, totalPhotos),

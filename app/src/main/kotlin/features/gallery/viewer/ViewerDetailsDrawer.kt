@@ -397,9 +397,7 @@ fun rememberViewerDetailsState(
 private data class FaceStateSnapshot(
     val allFaces: List<DetectedMediaFace>,
     val visibleFaces: List<DetectedMediaFace>,
-    val info: FaceClusterStore.MediaIndexedInfo?,
-    val groupingRequired: Boolean,
-    val groupingError: String?
+    val info: FaceClusterStore.MediaIndexedInfo?
 )
 
 /**
@@ -491,9 +489,6 @@ fun ViewerDetailsDrawer(
     val initialCachedInfo = remember(item.uri, selectedDrawerEngineId, restoreVersion) {
         faceStore.getCachedMediaIndexedInfo(item.uri, selectedDrawerEngineId)
     }
-    val initialCachedGrouping = remember(selectedDrawerEngineId, restoreVersion) {
-        faceStore.getCachedGroupingRequired(selectedDrawerEngineId)
-    }
     var detectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
         mutableStateOf(initialCachedFaces.orEmpty())
     }
@@ -503,10 +498,6 @@ fun ViewerDetailsDrawer(
     var mediaIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
         mutableStateOf(initialCachedInfo.second)
     }
-    var groupingRequired by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
-        mutableStateOf(initialCachedGrouping ?: false)
-    }
-    var groupingError by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<String?>(null) }
     var isLoadingIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
         mutableStateOf(initialCachedFaces == null && !initialCachedInfo.first)
     }
@@ -547,13 +538,6 @@ fun ViewerDetailsDrawer(
             val snapshot = withContext(Dispatchers.IO) {
                 val allFaces = faceStore.facesForMedia(item.uri, selectedDrawerEngineId)
                 val info = faceStore.getMediaIndexedInfo(item.uri, selectedDrawerEngineId)
-                val strategy = factory.clusteringStrategy
-                val needsGrouping = strategy?.let {
-                    faceStore.isGroupingRequired(selectedDrawerEngineId, factory.modelVersion, it.strategyVersion)
-                } ?: false
-                val error = strategy?.let {
-                    faceStore.groupingFailure(selectedDrawerEngineId, factory.modelVersion, it.strategyVersion)
-                }
                 val visibleFaces = if (item.isVideo) {
                     val bestByPerson = LinkedHashMap<String, DetectedMediaFace>()
                     val unassigned = mutableListOf<DetectedMediaFace>()
@@ -575,14 +559,12 @@ fun ViewerDetailsDrawer(
                 } else {
                     allFaces
                 }
-                FaceStateSnapshot(allFaces, visibleFaces, info, needsGrouping, error)
+                FaceStateSnapshot(allFaces, visibleFaces, info)
             }
             if (request == faceRefreshGeneration.get()) {
                 allDetectedFaces = snapshot.allFaces
                 detectedFaces = snapshot.visibleFaces
                 mediaIndexInfo = snapshot.info
-                groupingRequired = snapshot.groupingRequired
-                groupingError = snapshot.groupingError
                 isLoadingIndexInfo = false
             }
         }
@@ -623,10 +605,9 @@ fun ViewerDetailsDrawer(
     }
 
     val startScan: (Boolean) -> Unit = { lowThreshold ->
-        val retryGroupingOnlyPreflight = groupingError != null || groupingRequired
         if (singleScanJob?.isActive == true || item.isVideo || FaceProcessingCoordinator.isBusy(context)) {
             // mutex: active scan or busy
-        } else if (!isModelInstalled && !retryGroupingOnlyPreflight) {
+        } else if (!isModelInstalled) {
             // missing dependencies
         } else {
             lastScanError = null
@@ -639,18 +620,16 @@ fun ViewerDetailsDrawer(
                     description = "Scanning single photo"
                 )
                 try {
-                    val retryGroupingOnly = groupingError != null || groupingRequired
                     val threshold = if (lowThreshold) FaceRecognitionSettings.LOW_DETECTION_CONFIDENCE_THRESHOLD else FaceRecognitionSettings.detectionConfidence(context, selectedDrawerEngineId)
                     val repo = FaceIndexingRepository(context.applicationContext, factory)
                     repo.indexNewMedia(
                         media = listOf(item),
                         store = faceStore,
-                        forceRescanUris = if (retryGroupingOnly) emptySet() else setOf(item.uri),
+                        forceRescanUris = setOf(item.uri),
                         targetUrisOnly = setOf(item.uri),
                         detectionThreshold = threshold,
                         onProgress = { progress ->
                             scanPhase = when {
-                                progress.clusteringStage.state == StageState.RUNNING -> "Clustering..."
                                 progress.currentItemStatus.isNotBlank() -> progress.currentItemStatus
                                 progress.embeddingStage.state == StageState.RUNNING -> "Generating embeddings..."
                                 progress.detectionStage.state == StageState.RUNNING -> "Detecting faces..."
@@ -709,11 +688,8 @@ fun ViewerDetailsDrawer(
         mediaIndexInfo,
         lastScanError,
         isLoadingIndexInfo,
-        groupingRequired,
-        groupingError,
         allDetectedFaces
     ) {
-        val detectedCount = maxOf(mediaIndexInfo?.faceCount ?: 0, allDetectedFaces.size)
         when {
             isScanning -> ViewerFaceUiState(
                 state = ViewerFaceState.IN_PROGRESS,
@@ -730,35 +706,12 @@ fun ViewerDetailsDrawer(
             detectedFaces.isNotEmpty() -> ViewerFaceUiState(
                 state = ViewerFaceState.COMPLETED_FACES_FOUND,
                 faces = detectedFaces,
-                progressPhase = if (groupingRequired) "$detectedCount faces found · waiting to be grouped" else null,
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId,
                 isModelInstalled = isModelInstalled
             )
-            mediaIndexInfo?.let { it.status == "done" && it.faceCount == 0 } == true && detectedFaces.isEmpty() -> ViewerFaceUiState(
+            mediaIndexInfo?.status == "done" && detectedFaces.isEmpty() -> ViewerFaceUiState(
                 state = ViewerFaceState.COMPLETED_NO_FACES,
-                engineName = factory.displayName,
-                engineId = selectedDrawerEngineId,
-                isModelInstalled = isModelInstalled
-            )
-            groupingError != null -> ViewerFaceUiState(
-                state = ViewerFaceState.FAILED,
-                errorMessage = "Grouping failed: $groupingError",
-                engineName = factory.displayName,
-                engineId = selectedDrawerEngineId,
-                groupingFailure = true,
-                isModelInstalled = isModelInstalled
-            )
-            groupingRequired && detectedCount > 0 -> ViewerFaceUiState(
-                state = ViewerFaceState.WAITING_FOR_GROUPING,
-                progressPhase = "$detectedCount faces found · waiting to be grouped",
-                engineName = factory.displayName,
-                engineId = selectedDrawerEngineId,
-                isModelInstalled = isModelInstalled
-            )
-            detectedCount > 0 -> ViewerFaceUiState(
-                state = ViewerFaceState.GROUPING_INCOMPLETE,
-                progressPhase = "$detectedCount faces found · waiting for a person group",
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId,
                 isModelInstalled = isModelInstalled
@@ -774,7 +727,7 @@ fun ViewerDetailsDrawer(
                 engineName = factory.displayName,
                 engineId = selectedDrawerEngineId
             )
-            lastScanError != null && detectedFaces.isEmpty() && groupingError == null -> ViewerFaceUiState(
+            lastScanError != null && detectedFaces.isEmpty() -> ViewerFaceUiState(
                 state = ViewerFaceState.FAILED,
                 errorMessage = lastScanError,
                 engineName = factory.displayName,

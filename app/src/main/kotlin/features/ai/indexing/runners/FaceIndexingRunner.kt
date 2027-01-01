@@ -72,7 +72,6 @@ internal class FaceIndexingRunner(
             val alreadyDone = if (retryFailedOnly) 0 else store.indexedMediaCount(relevantUris, engineId = engineId)
             val initialFaces = store.indexedFaceCount(engineId)
             val initialFailed = if (retryFailedOnly) 0 else store.failedMediaCount(relevantUris, engineId)
-            var lastReportedClusteringState = "PENDING"
 
             runnerContext.updateState(
                 task = TASK_FACE,
@@ -86,16 +85,12 @@ internal class FaceIndexingRunner(
                 engineId = engineId,
                 currentItemName = "Initializing ${factory.displayName}…",
                 currentItemStatus = "",
-                groupingStatus = "",
                 detectionState = "PENDING",
                 detectionProcessed = 0,
                 detectionTotal = relevantPhotos.size,
                 embeddingState = "PENDING",
                 embeddingProcessed = 0,
                 embeddingTotal = relevantPhotos.size,
-                clusteringState = "PENDING",
-                clusteringProcessed = 0,
-                clusteringTotal = relevantPhotos.size,
                 error = null
             )
             runnerContext.postProgress(
@@ -130,10 +125,7 @@ internal class FaceIndexingRunner(
                 },
                 onProgress = { p ->
                     val done = p.processed.coerceAtMost(relevantPhotos.size)
-                    val cluStateName = p.clusteringStage.state.name
-                    val clusteringChanged = cluStateName != lastReportedClusteringState || cluStateName == "RUNNING"
-                    if (done == 1 || done % 3 == 0 || done == relevantPhotos.size || clusteringChanged) {
-                        lastReportedClusteringState = cluStateName
+                    if (done == 1 || done % 3 == 0 || done == relevantPhotos.size) {
                         val faceCount = initialFaces + p.facesFound
                         runnerContext.updateState(
                             task = TASK_FACE,
@@ -145,16 +137,12 @@ internal class FaceIndexingRunner(
                             engineId = engineId,
                             currentItemName = p.currentItemName,
                             currentItemStatus = p.currentItemStatus,
-                            groupingStatus = p.groupingStatus,
                             detectionState = p.detectionStage.state.name,
                             detectionProcessed = p.detectionStage.processed,
                             detectionTotal = p.detectionStage.total,
                             embeddingState = p.embeddingStage.state.name,
                             embeddingProcessed = p.embeddingStage.processed,
-                            embeddingTotal = p.embeddingStage.total,
-                            clusteringState = p.clusteringStage.state.name,
-                            clusteringProcessed = p.clusteringStage.processed,
-                            clusteringTotal = p.clusteringStage.total
+                            embeddingTotal = p.embeddingStage.total
                         )
                         val facePart = if (faceCount > 0) " · $faceCount faces" else ""
                         runnerContext.postProgress(

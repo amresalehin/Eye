@@ -432,16 +432,14 @@ fun IndexingStatusScreen(
                 }
             )
 
-            // 2. Face Recognition (Finding & Clustering) Card
+            // 2. Face Recognition Card
             FaceRecognitionCard(
                 totalPhotos = uiState.totalPhotos,
                 faceFindingState = uiState.faceFinding,
                 engineState = uiState.engine,
                 modelDownloadState = uiState.modelDownload,
-                clusteringState = uiState.clustering,
                 yoloFaceFindingState = uiState.yoloFaceFinding,
                 yoloModelDownloadState = uiState.yoloModelDownload,
-                yoloClusteringState = uiState.yoloClustering,
                 countsReady = uiState.countsReady,
                 cardBackground = cardBackground,
                 cardBorder = cardBorder,
@@ -467,8 +465,6 @@ fun IndexingStatusScreen(
                 },
                 onCancelDownload = { eng -> viewModel.cancelModelDownload(eng) },
                 onDeleteModel = { eng -> viewModel.deleteFaceModels(eng) },
-                onClusterFaces = { threshold, eng -> viewModel.runFaceClustering(threshold, eng) },
-                onResetClusters = { eng -> viewModel.resetFaceClusters(eng) },
                 onRetryFailedFaces = { eng -> viewModel.retryFailedFaces(eng) },
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->

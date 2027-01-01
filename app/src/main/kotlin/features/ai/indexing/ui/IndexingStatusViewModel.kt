@@ -176,16 +176,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun deleteFaceModels(engineId: String = YoloFaceConstants.ENGINE_ID) =
         faceController.deleteFaceModels(engineId = engineId)
 
-    fun runFaceClustering(
-        threshold: Float,
-        engineId: String = YoloFaceConstants.ENGINE_ID,
-        force: Boolean = true
-    ) =
-        faceController.runFaceClustering(threshold = threshold, engineId = engineId, force = force)
-
-    fun resetFaceClusters(engineId: String = YoloFaceConstants.ENGINE_ID) =
-        faceController.resetFaceClusters(engineId = engineId)
-
     fun updateDetectionConfidence(confidence: Float, engineId: String = YoloFaceConstants.ENGINE_ID) =
         faceController.updateDetectionConfidence(confidence = confidence, engineId = engineId)
 

@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
 import com.amresalehin.emre.people.engine.YoloFaceConstants
 import com.amresalehin.emre.people.data.FaceRecognitionSettings
-import com.amresalehin.emre.people.data.StageState
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
@@ -47,7 +46,6 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Tune
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.ai.indexing.EngineState
-import com.amresalehin.emre.ai.indexing.FaceClusteringState
 import com.amresalehin.emre.ai.indexing.FaceFindingState
 import com.amresalehin.emre.ai.indexing.FaceFolderInfo
 import com.amresalehin.emre.ai.indexing.ModelDownloadState
@@ -58,10 +56,8 @@ fun FaceRecognitionCard(
     faceFindingState: FaceFindingState,
     engineState: EngineState,
     modelDownloadState: ModelDownloadState,
-    clusteringState: FaceClusteringState,
     yoloFaceFindingState: FaceFindingState = FaceFindingState(),
     yoloModelDownloadState: ModelDownloadState = ModelDownloadState(),
-    yoloClusteringState: FaceClusteringState = FaceClusteringState(),
     countsReady: Boolean,
     cardBackground: Color,
     cardBorder: BorderStroke,
@@ -75,8 +71,6 @@ fun FaceRecognitionCard(
     onDownloadModel: (force: Boolean, engineId: String) -> Unit,
     onCancelDownload: (String) -> Unit,
     onDeleteModel: ((String) -> Unit)? = null,
-    onClusterFaces: (Float, String) -> Unit,
-    onResetClusters: (String) -> Unit,
     onComparePipelines: (() -> Unit)? = null,
     onRetryFailedFaces: ((String) -> Unit)? = null,
     availableFolders: List<FaceFolderInfo> = emptyList(),
@@ -109,7 +103,6 @@ fun FaceRecognitionCard(
     val isYolo = selectedEngineId == YoloFaceConstants.ENGINE_ID
     val currentFindingState = if (isYolo) yoloFaceFindingState else faceFindingState
     val currentDownloadState = if (isYolo) yoloModelDownloadState else modelDownloadState
-    val currentClusteringState = if (isYolo) yoloClusteringState else clusteringState
 
     val isModelInstalled = when (selectedEngineId) {
         YoloFaceConstants.ENGINE_ID -> engineState.isYoloInstalled
@@ -118,13 +111,12 @@ fun FaceRecognitionCard(
     }
 
     val isDownloading = currentDownloadState.isDownloading
-    val isClusteringActive = currentClusteringState.isClusteringRunning || currentFindingState.clusteringStage.state == StageState.RUNNING
     var expanded by rememberSaveable { mutableStateOf(false) }
     var dismissedFaceError by remember(selectedEngineId) { mutableStateOf<String?>(null) }
     LaunchedEffect(currentFindingState.error, currentFindingState.isRunning) {
         if (currentFindingState.isRunning || currentFindingState.error.isNullOrBlank()) dismissedFaceError = null
     }
-    val isScanningRunning = currentFindingState.isRunning && !currentFindingState.isPaused && !isClusteringActive
+    val isScanningRunning = currentFindingState.isRunning && !currentFindingState.isPaused
     val isScanningPaused = currentFindingState.isRunning && currentFindingState.isPaused
 
     val downloadPercent = if (currentDownloadState.totalBytes > 0) {
@@ -146,7 +138,7 @@ fun FaceRecognitionCard(
     }
     val animatedScanProgress by animateFloatAsState(targetValue = scanProgress, label = "face_scan_progress")
 
-    val isCompleted = isModelInstalled && !currentFindingState.isRunning && !isClusteringActive && effectiveTotalPhotos > 0 && currentFindingState.processed >= effectiveTotalPhotos && currentFindingState.failedCount == 0
+    val isCompleted = isModelInstalled && !currentFindingState.isRunning && effectiveTotalPhotos > 0 && currentFindingState.processed >= effectiveTotalPhotos && currentFindingState.failedCount == 0
     val hasOnlyFailuresLeft = effectiveTotalPhotos > 0 &&
         currentFindingState.processed >= effectiveTotalPhotos &&
         currentFindingState.failedCount > 0
@@ -166,7 +158,7 @@ fun FaceRecognitionCard(
                 FaceRecognitionSettings.disableFaceRecognition(context)
             }
             "yolo" -> {
-                if (isScanningRunning || isClusteringActive) return
+                if (isScanningRunning) return
                 if (currentDownloadState.isDownloading && selectedEngineId != YoloFaceConstants.ENGINE_ID) {
                     onCancelDownload(selectedEngineId)
                 }
@@ -180,7 +172,7 @@ fun FaceRecognitionCard(
                 }
             }
             "buffalo" -> {
-                if (isScanningRunning || isClusteringActive) return
+                if (isScanningRunning) return
                 if (currentDownloadState.isDownloading && selectedEngineId != BuffaloLFaceEngine.ENGINE_ID) {
                     onCancelDownload(selectedEngineId)
                 }
@@ -208,9 +200,6 @@ fun FaceRecognitionCard(
             selectedOption == "disable" -> "Disabled"
             isDownloading -> "Downloading model · $downloadPercent%"
             !isModelInstalled -> "Model not downloaded"
-            isClusteringActive -> currentFindingState.groupingStatus.ifBlank {
-                currentClusteringState.statusMessage ?: "Regrouping faces…"
-            }
             isScanningPaused -> buildString {
                 append("Paused")
                 if (effectiveTotalPhotos > 0) {
@@ -236,9 +225,9 @@ fun FaceRecognitionCard(
                     append(numberFormat.format(currentFindingState.totalDetected))
                     append(" faces")
                 }
-                if (currentClusteringState.summaries.isNotEmpty()) {
+                if (currentFindingState.peopleCount > 0) {
                     append(" · ")
-                    append(numberFormat.format(currentClusteringState.summaries.size))
+                    append(numberFormat.format(currentFindingState.peopleCount))
                     append(" people")
                 }
                 if (currentFindingState.failedCount > 0) {
@@ -322,23 +311,22 @@ fun FaceRecognitionCard(
                                 isDownloading -> onCancelDownload(selectedEngineId)
                                 !isModelInstalled && selectedOption != "disable" -> onDownloadModel(true, selectedEngineId)
                                 isCompleted -> onRescanRequested(selectedEngineId)
-                                isClusteringActive -> { /* clustering active */ }
                                 isScanningRunning || isScanningPaused -> onToggleFaceFinding(selectedEngineId)
                                 hasOnlyFailuresLeft && onRetryFailedFaces != null -> onRetryFailedFaces(selectedEngineId)
                                 selectedOption != "disable" -> onToggleFaceFinding(selectedEngineId)
                             }
                         },
-                        enabled = selectedOption != "disable" && !isClusteringActive,
+                        enabled = selectedOption != "disable",
                         shape = RoundedCornerShape(14.dp),
                         color = when {
-                            isDownloading || isScanningRunning || isClusteringActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            isDownloading || isScanningRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                             isScanningPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                             else -> MaterialTheme.colorScheme.surfaceContainerHigh
                         },
                         border = BorderStroke(
                             1.dp,
                             when {
-                                isDownloading || isScanningRunning || isClusteringActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                isDownloading || isScanningRunning -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                                 isScanningPaused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
                                 else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             }
@@ -398,21 +386,6 @@ fun FaceRecognitionCard(
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    )
-                                }
-                                isClusteringActive -> {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(13.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "Regrouping…",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     )
                                 }
@@ -560,7 +533,7 @@ fun FaceRecognitionCard(
                 IndexingCardIssuesSection(
                     failedCount = currentFindingState.failedCount,
                     errorMessage = faceIssueError,
-                    isRunning = currentFindingState.isRunning || isClusteringActive || isDownloading,
+                    isRunning = currentFindingState.isRunning || isDownloading,
                     numberFormat = numberFormat,
                     itemWordSingular = "photo",
                     itemWordPlural = "photos",
@@ -568,7 +541,7 @@ fun FaceRecognitionCard(
                     primaryActionLabel = if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null && isModelInstalled) {
                         "Retry (${numberFormat.format(currentFindingState.failedCount)})"
                     } else null,
-                    primaryActionEnabled = !currentFindingState.isRunning && !isClusteringActive && !isDownloading,
+                    primaryActionEnabled = !currentFindingState.isRunning && !isDownloading,
                     onPrimaryAction = if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null && isModelInstalled) {
                         { onRetryFailedFaces.invoke(selectedEngineId) }
                     } else null,
@@ -612,7 +585,7 @@ fun FaceRecognitionCard(
                         .fillMaxWidth()
                         .height(44.dp)
                 ) {
-                    val engineSwitchEnabled = !isScanningRunning && !isClusteringActive
+                    val engineSwitchEnabled = !isScanningRunning
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -664,7 +637,7 @@ fun FaceRecognitionCard(
                             )
                         )
 
-                        val foldersEnabled = !isScanningRunning && !isClusteringActive && !isDownloading
+                        val foldersEnabled = !isScanningRunning && !isDownloading
                         val folderContentAlpha = if (foldersEnabled) 1f else 0.45f
                         // "All folders" toggle pill
                         Surface(
@@ -707,7 +680,7 @@ fun FaceRecognitionCard(
 
                     // Horizontally scrollable row of real device folders
                     if (availableFolders.isNotEmpty()) {
-                        val foldersEnabled = !isScanningRunning && !isClusteringActive && !isDownloading
+                        val foldersEnabled = !isScanningRunning && !isDownloading
                         CenteredScrollablePillRow(
                             rowModifier = Modifier.testTag("face_folders_horizontal_row"),
                             spacing = 8.dp
@@ -724,23 +697,6 @@ fun FaceRecognitionCard(
                             }
                         }
                     }
-                }
-
-                val faceVisibleStatus = currentClusteringState.statusMessage?.takeIf { it.isNotBlank() }
-                    ?: currentFindingState.groupingStatus.takeIf { it.isNotBlank() }
-                if (faceVisibleStatus != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = faceVisibleStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .basicMarquee(iterations = Int.MAX_VALUE)
-                            .testTag("face_status_message")
-                    )
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -769,7 +725,7 @@ fun FaceRecognitionCard(
                                 )
                             )
                         }
-                        if (isModelInstalled && !isDownloading && !currentFindingState.isRunning && !isClusteringActive && onDeleteModel != null) {
+                        if (isModelInstalled && !isDownloading && !currentFindingState.isRunning && onDeleteModel != null) {
                             add(
                                 IndexingCardAction(
                                     label = "Delete model",
@@ -796,34 +752,9 @@ fun FaceRecognitionCard(
                             IndexingCardAction(
                                 label = "Rescan",
                                 leadingIcon = Icons.Outlined.Refresh,
-                                enabled = isModelInstalled && !isDownloading && !currentFindingState.isRunning && !isClusteringActive,
+                                enabled = isModelInstalled && !isDownloading && !currentFindingState.isRunning,
                                 onClick = { onRescanRequested(selectedEngineId) },
                                 testTag = "face_action_rescan"
-                            )
-                        )
-                        add(
-                            IndexingCardAction(
-                                label = "Regroup",
-                                leadingIcon = Icons.Outlined.Face,
-                                enabled = (currentFindingState.totalDetected > 0 || currentClusteringState.summaries.isNotEmpty()) &&
-                                    !isClusteringActive && !currentFindingState.isRunning,
-                                onClick = {
-                                    onClusterFaces(
-                                        FaceRecognitionSettings.recognitionDistance(context, selectedEngineId),
-                                        selectedEngineId
-                                    )
-                                },
-                                testTag = "face_action_recluster"
-                            )
-                        )
-                        add(
-                            IndexingCardAction(
-                                label = "Reset",
-                                leadingIcon = Icons.Outlined.Restore,
-                                enabled = !isClusteringActive && !currentFindingState.isRunning,
-                                isDestructive = true,
-                                onClick = { onResetClusters(selectedEngineId) },
-                                testTag = "face_action_reset_clusters"
                             )
                         )
                         if (onComparePipelines != null) {
@@ -880,11 +811,11 @@ fun FaceRecognitionCard(
         var confDraft by remember(selectedEngineId, currentFindingState.detectionConfidence) {
             mutableFloatStateOf(currentFindingState.detectionConfidence.coerceIn(0.35f, 0.95f))
         }
-        var minGroupDraft by remember(selectedEngineId, currentClusteringState.minGroupFaces) {
-            mutableIntStateOf(currentClusteringState.minGroupFaces.coerceIn(1, 10))
+        var minGroupDraft by remember(selectedEngineId, currentFindingState.minGroupFaces) {
+            mutableIntStateOf(currentFindingState.minGroupFaces.coerceIn(1, 10))
         }
-        var distanceDraft by remember(selectedEngineId, currentClusteringState.clusterDistance) {
-            mutableFloatStateOf(currentClusteringState.clusterDistance.coerceIn(0.25f, 0.75f))
+        var distanceDraft by remember(selectedEngineId, currentFindingState.recognitionDistance) {
+            mutableFloatStateOf(currentFindingState.recognitionDistance.coerceIn(0.25f, 0.75f))
         }
         AlertDialog(
             onDismissRequest = { showTuningDialog = false },
@@ -918,7 +849,7 @@ fun FaceRecognitionCard(
                     }
                     Column {
                         Text(
-                            text = "Grouping distance threshold: ${"%.2f".format(distanceDraft)}",
+                            text = "Recognition distance threshold: ${"%.2f".format(distanceDraft)}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )

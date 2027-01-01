@@ -38,7 +38,6 @@ internal class FaceIndexingController(
         val isInstalled = if (engineId == YoloFaceConstants.ENGINE_ID) state.engine.isYoloInstalled else state.engine.isBuffaloLInstalled
         if (!isInstalled ||
             state.faceFinding.isRunning || state.yoloFaceFinding.isRunning ||
-            state.clustering.isClusteringRunning || state.yoloClustering.isClusteringRunning ||
             state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading
         ) return
         if (engineId == YoloFaceConstants.ENGINE_ID) {
@@ -89,25 +88,7 @@ internal class FaceIndexingController(
         }
 
         if (targetState.processed >= effectiveFaceTotal && effectiveFaceTotal > 0) {
-            val modelVersion = if (engineId == YoloFaceConstants.ENGINE_ID) YoloFaceConstants.MODEL_VERSION else BuffaloLFaceEngine.MODEL_VERSION
-            val strategyVersion = FaceClustering.STRATEGY_VERSION
-            // Provide immediate visual feedback while checking whether clustering or rescan is needed.
-            if (engineId == YoloFaceConstants.ENGINE_ID) {
-                runtime.uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(currentItemStatus = "Starting…", error = null)) }
-            } else {
-                runtime.uiState.update { it.copy(faceFinding = it.faceFinding.copy(currentItemStatus = "Starting…", error = null)) }
-            }
-            scope.launch {
-                val groupingRequired = withContext(Dispatchers.IO) {
-                    runtime.faceStore.isGroupingRequired(engineId, modelVersion, strategyVersion)
-                }
-                if (groupingRequired) {
-                    val dist = if (engineId == YoloFaceConstants.ENGINE_ID) runtime.uiState.value.yoloClustering.clusterDistance else runtime.uiState.value.clustering.clusterDistance
-                    runFaceClustering(dist, engineId, force = true)
-                } else {
-                    clearAndRescanFaces(onNeedsModelDownload = { onNeedsModelDownload(true) }, engineId = engineId)
-                }
-            }
+            clearAndRescanFaces(onNeedsModelDownload = { onNeedsModelDownload(true) }, engineId = engineId)
             return
         }
 
@@ -133,7 +114,6 @@ internal class FaceIndexingController(
     fun setFaceIndexingFolders(allFolders: Boolean, folders: Set<String>) {
         val state = runtime.uiState.value
         if (state.faceFinding.isRunning || state.yoloFaceFinding.isRunning ||
-            state.clustering.isClusteringRunning || state.yoloClustering.isClusteringRunning ||
             state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading
         ) return
         val effectiveFolders = if (allFolders) emptySet() else folders.mapTo(HashSet()) { FaceRecognitionSettings.normalizeFolderPath(it) }
@@ -260,8 +240,7 @@ internal class FaceIndexingController(
     fun deleteFaceModels(engineId: String = YoloFaceConstants.ENGINE_ID) {
         val state = runtime.uiState.value
         if (state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading ||
-            state.faceFinding.isRunning || state.yoloFaceFinding.isRunning ||
-            state.clustering.isClusteringRunning || state.yoloClustering.isClusteringRunning
+            state.faceFinding.isRunning || state.yoloFaceFinding.isRunning
         ) return
 
         scope.launch(Dispatchers.IO) {
@@ -286,281 +265,6 @@ internal class FaceIndexingController(
         }
     }
 
-    fun runFaceClustering(
-        threshold: Float,
-        engineId: String = YoloFaceConstants.ENGINE_ID,
-        force: Boolean = true
-    ) {
-        val state = runtime.uiState.value
-        val clusteringState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloClustering else state.clustering
-        val findingState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloFaceFinding else state.faceFinding
-        if (clusteringState.isClusteringRunning || findingState.isRunning || findingState.isPaused) return
-
-        // The foreground service owns the shared face DB. Reject a stale UI action even if
-        // its StateFlow hasn't yet reflected a newly started indexing job.
-        if (IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_FACE)) return
-
-        val modelVersion = if (engineId == YoloFaceConstants.ENGINE_ID) {
-            YoloFaceConstants.MODEL_VERSION
-        } else {
-            BuffaloLFaceEngine.MODEL_VERSION
-        }
-        val strategyVersion = FaceClustering.STRATEGY_VERSION
-
-        runtime.uiState.update {
-            if (engineId == YoloFaceConstants.ENGINE_ID) {
-                it.copy(
-                    yoloClustering = it.yoloClustering.copy(
-                        isClusteringRunning = true,
-                        statusMessage = "Grouping facial embeddings…"
-                    ),
-                    yoloFaceFinding = it.yoloFaceFinding.copy(
-                        clusteringStage = StageProgress(StageState.RUNNING, 0, it.yoloFaceFinding.totalDetected, 0),
-                        groupingStatus = "Grouping people…"
-                    )
-                )
-            } else {
-                it.copy(
-                    clustering = it.clustering.copy(
-                        isClusteringRunning = true,
-                        statusMessage = "Grouping facial embeddings…"
-                    ),
-                    faceFinding = it.faceFinding.copy(
-                        clusteringStage = StageProgress(StageState.RUNNING, 0, it.faceFinding.totalDetected, 0),
-                        groupingStatus = "Grouping people…"
-                    )
-                )
-            }
-        }
-
-        scope.launch {
-            val clusterHandle = FaceProcessingCoordinator.beginOperation(
-                operationId = "manual_clustering_$engineId",
-                type = FaceProcessingOperation.GROUPING,
-                engineId = engineId,
-                description = "Grouping similar faces"
-            )
-            try {
-                data class ClusteringResult(
-                    val grouped: Boolean,
-                    val peopleCount: Int,
-                    val faceCount: Int,
-                    val unassignedCount: Int,
-                    val summaries: List<com.amresalehin.emre.people.data.FaceClusterSummary>
-                )
-
-                val result = withContext(Dispatchers.IO) {
-                    if (!force && !runtime.faceStore.isGroupingRequired(engineId, modelVersion, strategyVersion)) {
-                        return@withContext ClusteringResult(
-                            grouped = false,
-                            peopleCount = runtime.faceStore.personCount(engineId = engineId),
-                            faceCount = runtime.faceStore.indexedFaceCount(engineId),
-                            unassignedCount = runtime.faceStore.unassignedFaceCount(engineId, modelVersion),
-                            summaries = runtime.faceStore.summaries(engineId)
-                        )
-                    }
-
-                    val availableFaces = runtime.faceStore.indexedFaceCount(engineId)
-                    if (availableFaces <= 0) {
-                        return@withContext ClusteringResult(
-                            grouped = false,
-                            peopleCount = 0,
-                            faceCount = 0,
-                            unassignedCount = 0,
-                            summaries = emptyList()
-                        )
-                    }
-                    runtime.faceStore.markGroupingPending(engineId, modelVersion, strategyVersion)
-                    val peopleCount = runtime.faceStore.reclusterAll(threshold.toDouble(), engineId)
-                    runtime.faceStore.ensurePersonCovers(engineId)
-                    val finalCount = runtime.faceStore.faceEmbeddingCount(engineId, modelVersion)
-                    runtime.faceStore.markGroupingCompleted(engineId, modelVersion, strategyVersion, peopleCount, finalCount)
-                    IndexingStatusCountsCache.clear(context)
-                    FaceStoreEvents.notifyAllUpdated()
-                    ClusteringResult(
-                        grouped = true,
-                        peopleCount = peopleCount,
-                        faceCount = runtime.faceStore.indexedFaceCount(engineId),
-                        unassignedCount = runtime.faceStore.unassignedFaceCount(engineId, modelVersion),
-                        summaries = runtime.faceStore.summaries(engineId)
-                    )
-                }
-
-                val statusMessage = when {
-                    result.faceCount <= 0 -> "No detected faces to cluster yet."
-                    result.grouped -> "Grouped ${result.faceCount} faces into ${result.peopleCount} people."
-                    else -> "People are already grouped (${result.peopleCount} people)."
-                }
-                val groupingStatus = "Grouping complete · ${result.peopleCount} people · ${result.unassignedCount} unassigned"
-                runtime.uiState.update {
-                    if (engineId == YoloFaceConstants.ENGINE_ID) {
-                        it.copy(
-                            yoloClustering = it.yoloClustering.copy(
-                                summaries = result.summaries,
-                                isClusteringRunning = false,
-                                statusMessage = statusMessage
-                            ),
-                            yoloFaceFinding = it.yoloFaceFinding.copy(
-                                totalDetected = result.faceCount,
-                                clusteringStage = StageProgress(StageState.COMPLETED, result.faceCount, result.faceCount, 100),
-                                groupingStatus = groupingStatus
-                            )
-                        )
-                    } else {
-                        it.copy(
-                            clustering = it.clustering.copy(
-                                summaries = result.summaries,
-                                isClusteringRunning = false,
-                                statusMessage = statusMessage
-                            ),
-                            faceFinding = it.faceFinding.copy(
-                                totalDetected = result.faceCount,
-                                clusteringStage = StageProgress(StageState.COMPLETED, result.faceCount, result.faceCount, 100),
-                                groupingStatus = groupingStatus
-                            )
-                        )
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val errorMsg = e.localizedMessage ?: e.message ?: "Clustering failed"
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        runtime.faceStore.markGroupingFailed(engineId, modelVersion, strategyVersion, errorMsg)
-                    }
-                }
-                FaceStoreEvents.notifyAllUpdated()
-                runtime.uiState.update {
-                    if (engineId == YoloFaceConstants.ENGINE_ID) {
-                        it.copy(
-                            yoloClustering = it.yoloClustering.copy(
-                                isClusteringRunning = false,
-                                statusMessage = "Clustering error: $errorMsg"
-                            ),
-                            yoloFaceFinding = it.yoloFaceFinding.copy(
-                                clusteringStage = StageProgress(
-                                    StageState.FAILED,
-                                    it.yoloFaceFinding.clusteringStage.processed,
-                                    it.yoloFaceFinding.clusteringStage.total,
-                                    it.yoloFaceFinding.clusteringStage.percentage
-                                ),
-                                groupingStatus = "Grouping failed: $errorMsg"
-                            )
-                        )
-                    } else {
-                        it.copy(
-                            clustering = it.clustering.copy(
-                                isClusteringRunning = false,
-                                statusMessage = "Clustering error: $errorMsg"
-                            ),
-                            faceFinding = it.faceFinding.copy(
-                                clusteringStage = StageProgress(
-                                    StageState.FAILED,
-                                    it.faceFinding.clusteringStage.processed,
-                                    it.faceFinding.clusteringStage.total,
-                                    it.faceFinding.clusteringStage.percentage
-                                ),
-                                groupingStatus = "Grouping failed: $errorMsg"
-                            )
-                        )
-                    }
-                }
-            } finally {
-                clusterHandle.close()
-                runtime.uiState.update {
-                    if (engineId == YoloFaceConstants.ENGINE_ID) {
-                        it.copy(yoloClustering = it.yoloClustering.copy(isClusteringRunning = false))
-                    } else {
-                        it.copy(clustering = it.clustering.copy(isClusteringRunning = false))
-                    }
-                }
-            }
-        }
-    }
-
-    fun resetFaceClusters(engineId: String = YoloFaceConstants.ENGINE_ID) {
-        val state = runtime.uiState.value
-        val clusteringState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloClustering else state.clustering
-        val findingState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloFaceFinding else state.faceFinding
-        if (clusteringState.isClusteringRunning || findingState.isRunning || findingState.isPaused) return
-        if (IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_FACE)) return
-
-        scope.launch {
-            val resetHandle = FaceProcessingCoordinator.beginOperation(
-                operationId = "manual_reset_clusters_$engineId",
-                type = FaceProcessingOperation.FACE_DB_MUTATION,
-                engineId = engineId,
-                description = "Resetting face groups"
-            )
-            try {
-                withContext(Dispatchers.IO) {
-                    runtime.faceStore.resetClustersOnly(engineId)
-                    IndexingStatusCountsCache.clear(context)
-                    IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_FACE)
-                }
-                runtime.uiState.update {
-                    if (engineId == YoloFaceConstants.ENGINE_ID) {
-                        it.copy(
-                            yoloClustering = it.yoloClustering.copy(
-                                summaries = emptyList(),
-                                isClusteringRunning = false,
-                                statusMessage = "Groups reset. Stored facial embeddings preserved."
-                            ),
-                            yoloFaceFinding = it.yoloFaceFinding.copy(
-                                clusteringStage = StageProgress(),
-                                groupingStatus = "Groups reset · ready to regroup"
-                            )
-                        )
-                    } else {
-                        it.copy(
-                            clustering = it.clustering.copy(
-                                summaries = emptyList(),
-                                isClusteringRunning = false,
-                                statusMessage = "Groups reset. Stored facial embeddings preserved."
-                            ),
-                            faceFinding = it.faceFinding.copy(
-                                clusteringStage = StageProgress(),
-                                groupingStatus = "Groups reset · ready to regroup"
-                            )
-                        )
-                    }
-                }
-                onRefreshCounts()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val errorMsg = e.localizedMessage ?: "Failed to reset clusters"
-                runtime.uiState.update {
-                    if (engineId == YoloFaceConstants.ENGINE_ID) {
-                        it.copy(
-                            yoloClustering = it.yoloClustering.copy(
-                                isClusteringRunning = false,
-                                statusMessage = "Reset error: $errorMsg"
-                            )
-                        )
-                    } else {
-                        it.copy(
-                            clustering = it.clustering.copy(
-                                isClusteringRunning = false,
-                                statusMessage = "Reset error: $errorMsg"
-                            )
-                        )
-                    }
-                }
-            } finally {
-                resetHandle.close()
-                runtime.uiState.update {
-                    if (engineId == YoloFaceConstants.ENGINE_ID) {
-                        it.copy(yoloClustering = it.yoloClustering.copy(isClusteringRunning = false))
-                    } else {
-                        it.copy(clustering = it.clustering.copy(isClusteringRunning = false))
-                    }
-                }
-            }
-        }
-    }
-
     fun updateDetectionConfidence(confidence: Float, engineId: String = YoloFaceConstants.ENGINE_ID) {
         val rounded = (confidence * 100).roundToInt() / 100f
         FaceRecognitionSettings.setDetectionConfidence(context, engineId, rounded)
@@ -578,9 +282,9 @@ internal class FaceIndexingController(
         FaceRecognitionSettings.setMinGroupFaces(context, engineId, coerced)
         runtime.uiState.update {
             if (engineId == YoloFaceConstants.ENGINE_ID) {
-                it.copy(yoloClustering = it.yoloClustering.copy(minGroupFaces = coerced))
+                it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(minGroupFaces = coerced))
             } else {
-                it.copy(clustering = it.clustering.copy(minGroupFaces = coerced))
+                it.copy(faceFinding = it.faceFinding.copy(minGroupFaces = coerced))
             }
         }
         FaceStoreEvents.notifyPeopleUpdated()
@@ -592,9 +296,9 @@ internal class FaceIndexingController(
         FaceRecognitionSettings.setRecognitionDistance(context, engineId, rounded)
         runtime.uiState.update {
             if (engineId == YoloFaceConstants.ENGINE_ID) {
-                it.copy(yoloClustering = it.yoloClustering.copy(clusterDistance = rounded))
+                it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(recognitionDistance = rounded))
             } else {
-                it.copy(clustering = it.clustering.copy(clusterDistance = rounded))
+                it.copy(faceFinding = it.faceFinding.copy(recognitionDistance = rounded))
             }
         }
     }

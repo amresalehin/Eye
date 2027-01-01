@@ -109,10 +109,7 @@ internal class IndexingStatusServiceMonitor(
                     return@collect
                 }
                 val s = runtime.uiState.value
-                val faceBusy = s.yoloFaceFinding.isRunning ||
-                    s.faceFinding.isRunning ||
-                    s.yoloClustering.isClusteringRunning ||
-                    s.clustering.isClusteringRunning
+                val faceBusy = s.yoloFaceFinding.isRunning || s.faceFinding.isRunning
                 if (!faceBusy) {
                     onRefreshCounts()
                 }
@@ -254,7 +251,6 @@ internal class IndexingStatusServiceMonitor(
                         if (shouldApplySnapshot(IndexingForegroundService.TASK_FACE, snap)) {
                             val detStage = parseStage(snap.detectionState, snap.detectionProcessed, snap.detectionTotal)
                             val embStage = parseStage(snap.embeddingState, snap.embeddingProcessed, snap.embeddingTotal)
-                            val cluStage = parseStage(snap.clusteringState, snap.clusteringProcessed, snap.clusteringTotal)
                             if (snap.engineId == YoloFaceConstants.ENGINE_ID) {
                                 val ipm = if (snap.running && !snap.paused) runtime.calculateRate(snap.processed - runtime.yoloFaceStartProcessed, runtime.yoloFaceStartTimeMillis) else 0
                                 newYoloFace = newYoloFace.copy(
@@ -269,11 +265,9 @@ internal class IndexingStatusServiceMonitor(
                                     itemsPerMinute = ipm,
                                     currentItemName = if (snap.running) snap.currentItemName else "",
                                     currentItemStatus = if (snap.running) snap.currentItemStatus else "",
-                                    groupingStatus = if (snap.running) snap.groupingStatus else newYoloFace.groupingStatus,
                                     activeEngineId = snap.engineId,
                                     detectionStage = if (snap.running) detStage else newYoloFace.detectionStage,
-                                    embeddingStage = if (snap.running) embStage else newYoloFace.embeddingStage,
-                                    clusteringStage = if (snap.running) cluStage else newYoloFace.clusteringStage
+                                    embeddingStage = if (snap.running) embStage else newYoloFace.embeddingStage
                                 )
                             } else {
                                 val ipm = if (snap.running && !snap.paused) runtime.calculateRate(snap.processed - runtime.faceStartProcessed, runtime.faceStartTimeMillis) else 0
@@ -289,11 +283,9 @@ internal class IndexingStatusServiceMonitor(
                                     itemsPerMinute = ipm,
                                     currentItemName = if (snap.running) snap.currentItemName else "",
                                     currentItemStatus = if (snap.running) snap.currentItemStatus else "",
-                                    groupingStatus = if (snap.running) snap.groupingStatus else newFace.groupingStatus,
                                     activeEngineId = snap.engineId,
                                     detectionStage = if (snap.running) detStage else newFace.detectionStage,
-                                    embeddingStage = if (snap.running) embStage else newFace.embeddingStage,
-                                    clusteringStage = if (snap.running) cluStage else newFace.clusteringStage
+                                    embeddingStage = if (snap.running) embStage else newFace.embeddingStage
                                 )
                             }
                         }

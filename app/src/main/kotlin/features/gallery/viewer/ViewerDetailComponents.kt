@@ -104,8 +104,6 @@ enum class DetailDrawerTab {
 enum class ViewerFaceState {
     NOT_INDEXED,
     IN_PROGRESS,
-    WAITING_FOR_GROUPING,
-    GROUPING_INCOMPLETE,
     COMPLETED_FACES_FOUND,
     COMPLETED_NO_FACES,
     MODEL_MISSING,
@@ -119,7 +117,6 @@ data class ViewerFaceUiState(
     val errorMessage: String? = null,
     val engineName: String = "",
     val engineId: String = "",
-    val groupingFailure: Boolean = false,
     val isModelInstalled: Boolean = true
 )
 
@@ -462,69 +459,6 @@ fun ViewerFaceContainer(
                 }
             }
         }
-        ViewerFaceState.WAITING_FOR_GROUPING -> {
-            DetailCard(modifier = modifier) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = faceUiState.progressPhase ?: "Faces found · waiting to be grouped",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!faceUiState.isModelInstalled) {
-                        IconButton(
-                            onClick = onInstallModel,
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("install_model_icon_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = "Download face model",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        ViewerFaceState.GROUPING_INCOMPLETE -> {
-            DetailCard(modifier = modifier) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = faceUiState.progressPhase ?: "Faces found, waiting for a person group.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!faceUiState.isModelInstalled) {
-                        IconButton(
-                            onClick = onInstallModel,
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("install_model_icon_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = "Download face model",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-        }
         ViewerFaceState.COMPLETED_FACES_FOUND -> {
             Column(
                 modifier = modifier.fillMaxWidth(),
@@ -679,7 +613,7 @@ fun ViewerFaceContainer(
                             modifier = Modifier.testTag("retry_scan_button")
                         ) {
                             Text(
-                                text = if (faceUiState.groupingFailure) "Retry grouping" else "Retry",
+                                text = "Retry",
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -1091,9 +1025,7 @@ fun OverviewTabContent(
 
         // Hide the entire People section when no faces are detected.
         val hasDetectedFaces = faceUiState.faces.isNotEmpty() ||
-            detectedFaces.isNotEmpty() ||
-            faceUiState.state == ViewerFaceState.WAITING_FOR_GROUPING ||
-            faceUiState.state == ViewerFaceState.GROUPING_INCOMPLETE
+            detectedFaces.isNotEmpty()
         if (hasDetectedFaces) {
             // 3. People Section: streamlined header controls + consistent DetailCard/pill body
             item(key = "overview_people") {

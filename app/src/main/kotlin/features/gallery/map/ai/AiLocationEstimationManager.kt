@@ -1,7 +1,9 @@
 package com.amresalehin.emre.gallery.map
 
 import android.content.Context
+import android.location.Geocoder
 import android.os.SystemClock
+import java.util.Locale
 import com.amresalehin.emre.AppNotifications
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.async
@@ -525,6 +527,155 @@ object AiLocationEstimationManager {
      * Records a user rejection ("Wrong place") so this coordinate radius is never suggested again
      * for [estimate.mediaUri].
      */
+    /**
+     * Edits an AI location estimate inline from a user-entered place name or "lat, lon" string.
+     * Runs process-scoped on [scope] so closing the sheet never cancels the lookup/update.
+     */
+    @Suppress("DEPRECATION")
+    fun editEstimateLocation(
+        context: Context,
+        mediaUri: String,
+        query: String,
+        saveToCacheDirectly: Boolean = false,
+        onError: ((String) -> Unit)? = null,
+        onCompleted: ((String) -> Unit)? = null
+    ) {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            onError?.invoke("Enter a place or lat, lon")
+            return
+        }
+        val appCtx = context.applicationContext
+        scope.launch {
+            try {
+                // 1. Direct "lat, lon" parsing
+                val parts = clean.split(",").map { it.trim() }
+                var lat: Double? = null
+                var lon: Double? = null
+                var resolvedName: String? = null
+                if (parts.size == 2) {
+                    val parsedLat = parts[0].toDoubleOrNull()
+                    val parsedLon = parts[1].toDoubleOrNull()
+                    if (parsedLat != null && parsedLon != null &&
+                        parsedLat in -90.0..90.0 && parsedLon in -180.0..180.0 &&
+                        !(parsedLat == 0.0 && parsedLon == 0.0)
+                    ) {
+                        lat = parsedLat
+                        lon = parsedLon
+                    }
+                }
+                // 2. Custom places exact/partial match
+                if (lat == null || lon == null) {
+                    val customMatch = CustomPlaceStore.getInstance(appCtx).getPlaces().firstOrNull {
+                        it.name.equals(clean, ignoreCase = true)
+                    }
+                    if (customMatch != null) {
+                        lat = customMatch.latitude
+                        lon = customMatch.longitude
+                        resolvedName = customMatch.name
+                    }
+                }
+                // 3. Android Geocoder
+                if (lat == null || lon == null) {
+                    val addr = runCatching {
+                        Geocoder(appCtx, Locale.getDefault()).getFromLocationName(clean, 1)?.firstOrNull()
+                    }.getOrNull()
+                    if (addr != null) {
+                        lat = addr.latitude
+                        lon = addr.longitude
+                        resolvedName = listOfNotNull(addr.featureName, addr.locality, addr.countryName)
+                            .distinct()
+                            .take(2)
+                            .joinToString(", ")
+                            .ifBlank { clean }
+                    }
+                }
+                // 4. Offline GeoNames fallback
+                if (lat == null || lon == null) {
+                    val geo = OfflineGeoNamesIndex.findByName(clean)
+                    if (geo != null) {
+                        lat = geo.latitude
+                        lon = geo.longitude
+                        resolvedName = geo.displayName
+                    }
+                }
+
+                if (lat == null || lon == null) {
+                    onError?.invoke("Location not found")
+                    return@launch
+                }
+
+                val finalName = resolvedName ?: runCatching {
+                    PlaceLocationResolver.resolvePlace(appCtx, mediaUri, lat, lon)
+                        ?: OfflineGeoNamesIndex.nearestPlace(lat, lon)?.displayName
+                }.getOrNull() ?: clean
+                val mgrs = GeoPhysicsVerifier.formatMgrs(lat, lon)
+
+                fun applyEdit(est: AiLocationEstimate): AiLocationEstimate = est.copy(
+                    latitude = lat,
+                    longitude = lon,
+                    placeName = finalName,
+                    cep50Meters = 15.0,
+                    cep95Meters = 30.0,
+                    verificationGrade = VerificationGrade.A_PLUS,
+                    mgrsCoordinate = mgrs,
+                    errorEllipse95 = ErrorEllipse95(
+                        semiMajorMeters = 30.0,
+                        semiMinorMeters = 30.0,
+                        orientationDeg = 0.0
+                    )
+                )
+
+                _batchState.update { state ->
+                    state.copy(
+                        estimates = state.estimates.map { est ->
+                            if (est.mediaUri == mediaUri) applyEdit(est) else est
+                        }
+                    )
+                }
+                _singleStates.update { map ->
+                    val existing = map[mediaUri]
+                    if (existing?.estimate != null) {
+                        map + (mediaUri to existing.copy(
+                            estimate = applyEdit(existing.estimate),
+                            isSavedConfirmed = false,
+                            error = null
+                        ))
+                    } else {
+                        map
+                    }
+                }
+
+                if (saveToCacheDirectly) {
+                    PhotoMapLocationCache.getInstance(appCtx).save(
+                        uri = mediaUri,
+                        point = GeoPoint(lat, lon),
+                        source = "user_confirmed_ai_edited",
+                        accuracyMeters = 15.0
+                    )
+                    UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
+                        listOf(
+                            UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                                mediaUri = mediaUri,
+                                latitude = lat,
+                                longitude = lon,
+                                accuracyMeters = 15.0,
+                                placeName = finalName,
+                                sourceKey = "user_edited",
+                                confirmedAtMillis = System.currentTimeMillis()
+                            )
+                        )
+                    )
+                }
+                onCompleted?.invoke(finalName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onError?.invoke(e.message ?: "Edit failed")
+            }
+        }
+    }
+
     fun rejectEstimate(context: Context, estimate: AiLocationEstimate) {
         val appCtx = context.applicationContext
         scope.launch {

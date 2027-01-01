@@ -31,6 +31,9 @@ object TesseractOcr {
     fun readAllCachedTexts(context: Context): Map<String, String> =
         runCatching { OcrResultStore.get(context).readAllMergedTextMap() }.getOrDefault(emptyMap())
 
+    fun readAllPreferredCachedTexts(context: Context): Map<String, String> =
+        runCatching { OcrResultStore.get(context).readAllPreferredTextMap() }.getOrDefault(emptyMap())
+
     fun cachedUriSetForSelection(
         context: Context,
         engine: String,

@@ -208,6 +208,41 @@ internal class OcrResultStore(
     }
 
     /**
+     * Reads preferred OCR text per media URI in one scan: prefers AI-enriched (`ai_ocr_enrichment`)
+     * cleaned text when present, falling back to merged raw OCR text.
+     */
+    fun readAllPreferredTextMap(): Map<String, String> = rwLock.read {
+        val enriched = HashMap<String, String>()
+        val rawBuilders = HashMap<String, StringBuilder>()
+        readableDatabase.rawQuery(
+            "SELECT media_uri, engine_id, recognized_text FROM ocr_results WHERE status = 'SUCCESS' AND TRIM(recognized_text) != '' ORDER BY media_uri ASC, updated_at ASC, rowid ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0) ?: continue
+                val engineId = cursor.getString(1).orEmpty()
+                val txt = cursor.getString(2)?.trim() ?: continue
+                if (txt.isEmpty()) continue
+                if (engineId.equals("ai_ocr_enrichment", ignoreCase = true)) {
+                    enriched[uri] = txt
+                } else {
+                    val sb = rawBuilders.getOrPut(uri) { StringBuilder(txt.length) }
+                    if (sb.isNotEmpty()) sb.append("\n\n")
+                    sb.append(txt)
+                }
+            }
+        }
+        val out = HashMap<String, String>(rawBuilders.size + enriched.size)
+        for ((uri, sb) in rawBuilders) {
+            out[uri] = sb.toString()
+        }
+        for ((uri, txt) in enriched) {
+            out[uri] = txt
+        }
+        out
+    }
+
+    /**
      * Fast, zero-RAM-text count of `(totalEligible, enrichedEligible)` media URIs for Fix OCR.
      * Never reads `recognized_text` into a CursorWindow and never runs a temp-table `ORDER BY`,
      * preventing CursorWindow overflow or OOM on large OCR libraries.

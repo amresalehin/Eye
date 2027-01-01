@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
@@ -44,6 +45,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -762,6 +765,62 @@ private fun AiBatchStatusCard(
 }
 
 @Composable
+private fun AiInlineEditRow(
+    initialQuery: String,
+    isSaving: Boolean,
+    errorText: String?,
+    onSave: (String) -> Unit,
+    onCancel: () -> Unit
+) {
+    var text by remember(initialQuery) { mutableStateOf(initialQuery) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = { Text("Place or lat, lon") },
+            singleLine = true,
+            isError = errorText != null,
+            supportingText = errorText?.let { err -> { Text(err) } },
+            shape = RoundedCornerShape(22.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { onSave(text) },
+                enabled = !isSaving && text.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+            ) {
+                Text(if (isSaving) "Saving…" else "Save", fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+                onClick = onCancel,
+                enabled = !isSaving,
+                shape = CircleShape,
+                modifier = Modifier.height(40.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    }
+}
+
+@Composable
 private fun AiEstimateResultCard(
     estimate: AiLocationEstimate,
     item: MediaItem?,
@@ -771,6 +830,10 @@ private fun AiEstimateResultCard(
     onConfirm: () -> Unit,
     onReject: () -> Unit
 ) {
+    val context = LocalContext.current
+    var isEditing by remember(estimate.mediaUri) { mutableStateOf(false) }
+    var isSavingEdit by remember(estimate.mediaUri) { mutableStateOf(false) }
+    var editError by remember(estimate.mediaUri) { mutableStateOf<String?>(null) }
     val coordText = String.format(Locale.US, "%.4f, %.4f", estimate.latitude, estimate.longitude)
     AiSeparatedCard {
         Row(
@@ -851,46 +914,82 @@ private fun AiEstimateResultCard(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = onConfirm,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
+        if (isEditing) {
+            AiInlineEditRow(
+                initialQuery = estimate.placeName ?: coordText,
+                isSaving = isSavingEdit,
+                errorText = editError,
+                onSave = { query ->
+                    isSavingEdit = true
+                    editError = null
+                    AiLocationEstimationManager.editEstimateLocation(
+                        context = context,
+                        mediaUri = estimate.mediaUri,
+                        query = query,
+                        saveToCacheDirectly = false,
+                        onError = { err ->
+                            editError = err
+                            isSavingEdit = false
+                        },
+                        onCompleted = {
+                            isSavingEdit = false
+                            isEditing = false
+                        }
+                    )
+                },
+                onCancel = {
+                    isEditing = false
+                    editError = null
+                }
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Confirm", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = onToggleMiniMap,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(40.dp)
-            ) {
-                Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(if (showMiniMap) "Hide" else "Map", style = MaterialTheme.typography.labelMedium)
-            }
-            OutlinedButton(
-                onClick = onReject,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(40.dp)
-            ) {
-                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Wrong", style = MaterialTheme.typography.labelMedium)
+                Button(
+                    onClick = onConfirm,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                ) {
+                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Confirm", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = { isEditing = true },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Edit", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onToggleMiniMap,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                OutlinedButton(
+                    onClick = onReject,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
@@ -917,6 +1016,9 @@ fun ViewerAiLocationEstimationCard(
 ) {
     val context = LocalContext.current
     val singleStates by AiLocationEstimationManager.singleStates.collectAsStateWithLifecycle()
+    var isEditingInline by remember(item.uri) { mutableStateOf(false) }
+    var isSavingEdit by remember(item.uri) { mutableStateOf(false) }
+    var editError by remember(item.uri) { mutableStateOf<String?>(null) }
     val batchState by AiLocationEstimationManager.batchState.collectAsStateWithLifecycle()
     val taskState = singleStates[item.uri]
 
@@ -1126,43 +1228,84 @@ fun ViewerAiLocationEstimationCard(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            AiLocationEstimationManager.rejectSinglePhotoEstimate(
+                if (isEditingInline) {
+                    AiInlineEditRow(
+                        initialQuery = est.placeName ?: coordText,
+                        isSaving = isSavingEdit,
+                        errorText = editError,
+                        onSave = { query ->
+                            isSavingEdit = true
+                            editError = null
+                            AiLocationEstimationManager.editEstimateLocation(
                                 context = context,
                                 mediaUri = item.uri,
-                                estimate = est,
-                                onCompleted = onLocationUpdated
+                                query = query,
+                                saveToCacheDirectly = true,
+                                onError = { err ->
+                                    editError = err
+                                    isSavingEdit = false
+                                },
+                                onCompleted = {
+                                    isSavingEdit = false
+                                    isEditingInline = false
+                                    onLocationUpdated()
+                                }
                             )
                         },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
+                        onCancel = {
+                            isEditingInline = false
+                            editError = null
+                        }
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Wrong")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            AiLocationEstimationManager.startSinglePhotoEstimation(
-                                context = context,
-                                item = item
-                            )
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                    ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Re-estimate")
+                        OutlinedButton(
+                            onClick = { isEditingInline = true },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                AiLocationEstimationManager.rejectSinglePhotoEstimate(
+                                    context = context,
+                                    mediaUri = item.uri,
+                                    estimate = est,
+                                    onCompleted = onLocationUpdated
+                                )
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Wrong")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                AiLocationEstimationManager.startSinglePhotoEstimation(
+                                    context = context,
+                                    item = item
+                                )
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             } else {
@@ -1202,13 +1345,22 @@ fun ViewerAiLocationEstimationCard(
                             Text("Confirm", fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(
+                            onClick = onEditLocation,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit")
+                        }
+                        OutlinedButton(
                             onClick = onRejectCachedLocation,
                             shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier.height(44.dp)
                         ) {
                             Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Wrong")
                         }
                     }
                 }
@@ -1242,16 +1394,18 @@ fun ViewerAiLocationEstimationCard(
                             maxLines = 1
                         )
                     }
-                    if (!hasExistingLocation) {
-                        OutlinedButton(
-                            onClick = onEditLocation,
-                            shape = CircleShape,
-                            modifier = Modifier.height(44.dp)
-                        ) {
-                            Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("Add", fontWeight = FontWeight.Medium)
-                        }
+                    OutlinedButton(
+                        onClick = onEditLocation,
+                        shape = CircleShape,
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (hasExistingLocation) Icons.Outlined.Edit else Icons.Outlined.LocationOn,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (hasExistingLocation) "Edit" else "Add", fontWeight = FontWeight.Medium)
                     }
                 }
             }

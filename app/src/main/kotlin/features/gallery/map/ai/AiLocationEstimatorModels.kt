@@ -21,6 +21,11 @@ enum class LocationEvidenceSource(
         storageKey = "vpr",
         baseReliability = 0.84
     ),
+    ZERO_SHOT_VISUAL(
+        shortLabel = "Offline CLIP",
+        storageKey = "zeroshot",
+        baseReliability = 0.74
+    ),
     VLM_GEOREASONING(
         shortLabel = "Vision AI",
         storageKey = "vlm",
@@ -157,7 +162,9 @@ data class AiLocationEstimationOptions(
     val skipScreenshotsAndDownloads: Boolean = true,
     val maxTemporalGapMinutes: Int = 120,
     val enableTemporalAnchors: Boolean = true,
+    val enableCameraAwarePairing: Boolean = true,
     val enableVisualVpr: Boolean = true,
+    val enableOfflineZeroShot: Boolean = true,
     val enableOcrClues: Boolean = true,
     val enableSocialCooccurrence: Boolean = true,
     val enableVlmReasoning: Boolean = true,

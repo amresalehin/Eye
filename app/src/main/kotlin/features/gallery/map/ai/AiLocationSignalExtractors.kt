@@ -27,9 +27,9 @@ import kotlin.math.sqrt
  *
  * Implements modern best practices across open-source photo libraries, VPR research, and physical verification:
  * 1. Screenshot / download / messaging-app eligibility filtering (prevents GPS pollution).
- * 2. Multipath GPS spike stripping + velocity-aware temporal anchor estimation (anti-midpoint flight protection).
+ * 2. Multipath GPS spike stripping + camera-aware velocity-constrained temporal anchor estimation.
  * 3. Visual Place Recognition (VPR) via CLIP/SigLIP2 embeddings + spatial consensus + Lowe's Ratio Test + kinematic reranking.
- * 4. OCR / AI-description / folder-name place-clue matching with regional bounding-box geocoding.
+ * 4. Offline GeoNames gazetteer + OCR / AI-description / folder-name place-clue matching with regional bounded geocoding.
  * 5. Social co-occurrence prior from FaceClusterStore within the same event window.
  */
 object AiLocationSignalExtractors {
@@ -81,8 +81,19 @@ object AiLocationSignalExtractors {
         val timestampMs: Long,
         val latitude: Double,
         val longitude: Double,
-        val accuracyMeters: Double
+        val accuracyMeters: Double,
+        val cameraSignature: String? = null
     )
+
+    /**
+     * Normalizes EXIF camera make & model into a stable comparison signature (e.g. `"samsung|sm-s928b"`).
+     */
+    fun normalizeCameraSignature(make: String?, model: String?): String? {
+        val m1 = make?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val m2 = model?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (m1.isEmpty() && m2.isEmpty()) return null
+        return if (m2.startsWith(m1) && m1.isNotEmpty()) m2 else "$m1|$m2".trim('|')
+    }
 
     /**
      * Determines whether [item] is eligible for temporal/social GPS transfer vs. visual/VLM estimation.
@@ -131,7 +142,8 @@ object AiLocationSignalExtractors {
     fun buildRealAnchors(
         mediaItems: Collection<MediaItem>,
         cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
-        filterMultipathSpikes: Boolean = true
+        filterMultipathSpikes: Boolean = true,
+        cameraSignatureByUri: Map<String, String> = emptyMap()
     ): List<RealAnchorRecord> {
         val anchors = ArrayList<RealAnchorRecord>()
         for (item in mediaItems) {
@@ -148,7 +160,8 @@ object AiLocationSignalExtractors {
                     timestampMs = ts,
                     latitude = point.latitude,
                     longitude = point.longitude,
-                    accuracyMeters = cached.accuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: 18.0
+                    accuracyMeters = cached.accuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: 18.0,
+                    cameraSignature = cameraSignatureByUri[item.uri]
                 )
             )
         }
@@ -190,16 +203,18 @@ object AiLocationSignalExtractors {
     }
 
     /**
-     * Signal 1: Velocity-aware temporal anchor estimation.
+     * Signal 1: Camera-aware, velocity-constrained temporal anchor estimation.
      *
-     * Handles stationary stays, plausible movement interpolation, and high-speed jumps/flights
-     * without falling into the naive midpoint trap.
+     * Handles stationary stays, plausible movement interpolation, high-speed jumps/flights,
+     * and camera-device pairing (preventing a DSLR or second device from falsely inheriting
+     * distant route interpolation or long one-sided extrapolation from a different camera).
      */
     fun estimateFromTemporalAnchors(
         targetTimestampMs: Long,
         sortedAnchors: List<RealAnchorRecord>,
         customPlaces: List<CustomMapPlace> = emptyList(),
-        maxGapMinutes: Int = 120
+        maxGapMinutes: Int = 120,
+        targetCameraSignature: String? = null
     ): LocationSignalCandidate? {
         if (sortedAnchors.isEmpty() || targetTimestampMs < MIN_VALID_EPOCH_MS) return null
         val maxGapMs = maxGapMinutes.coerceIn(5, 720) * 60_000L
@@ -220,6 +235,11 @@ object AiLocationSignalExtractors {
 
         if (prevGapMs == null && nextGapMs == null) return null
 
+        fun cameraMatchState(anchor: RealAnchorRecord): Boolean? {
+            if (targetCameraSignature.isNullOrBlank() || anchor.cameraSignature.isNullOrBlank()) return null
+            return targetCameraSignature == anchor.cameraSignature
+        }
+
         // Case A: Bracketed on both sides within maxGapMs
         if (prev != null && next != null && prevGapMs != null && nextGapMs != null) {
             val totalGapSec = max(1.0, (next.timestampMs - prev.timestampMs) / 1000.0)
@@ -230,30 +250,48 @@ object AiLocationSignalExtractors {
             val alpha = (prevGapMs.toDouble() / (prevGapMs + nextGapMs).coerceAtLeast(1L).toDouble())
                 .coerceIn(0.0, 1.0)
 
+            val prevCam = cameraMatchState(prev)
+            val nextCam = cameraMatchState(next)
+            val sameCamera = prevCam == true || nextCam == true
+            val bothDifferentCamera = prevCam == false && nextCam == false
+
             // Subcase A1: Stationary stay (both anchors within 500 m)
             if (distMeters <= STATIONARY_RADIUS_METERS) {
                 val lat = prev.latitude + alpha * (next.latitude - prev.latitude)
                 val lon = interpolateLongitude(prev.longitude, next.longitude, alpha)
                 val nearestGapSec = min(prevGapMs, nextGapMs) / 1000.0
-                val acc = (max(prev.accuracyMeters, next.accuracyMeters) + distMeters * 0.25 + nearestGapSec * 0.04)
-                    .coerceIn(15.0, 400.0)
-                val conf = (0.93 * exp(-nearestGapSec / 7200.0)).toFloat().coerceIn(0.58f, 0.94f)
+                val camAccMult = when {
+                    sameCamera -> 0.90
+                    bothDifferentCamera -> 1.35
+                    else -> 1.0
+                }
+                val camConfDelta = when {
+                    sameCamera -> 0.03f
+                    bothDifferentCamera -> -0.10f
+                    else -> 0f
+                }
+                val acc = ((max(prev.accuracyMeters, next.accuracyMeters) + distMeters * 0.25 + nearestGapSec * 0.04) * camAccMult)
+                    .coerceIn(12.0, 500.0)
+                val conf = (0.93 * exp(-nearestGapSec / 7200.0) + camConfDelta).toFloat().coerceIn(0.45f, 0.96f)
                 val matchedPlace = customPlaces.firstOrNull { it.contains(lat, lon) }
                 return LocationSignalCandidate(
                     latitude = lat,
                     longitude = lon,
                     accuracyMeters = acc,
-                    confidence = if (matchedPlace != null) min(0.96f, conf + 0.04f) else conf,
+                    confidence = if (matchedPlace != null) min(0.97f, conf + 0.03f) else conf,
                     source = if (matchedPlace != null) LocationEvidenceSource.CUSTOM_PLACE_MATCH else LocationEvidenceSource.TEMPORAL_ANCHOR,
                     placeName = matchedPlace?.name,
                     reasoning = buildString {
                         append("Bracketed by two geotagged photos ")
                         append(formatDurationGap(nearestGapSec))
                         append(" away at the same spot")
-                        if (matchedPlace != null) append(" (${matchedPlace.name})")
+                        if (sameCamera) append(" (same camera)")
+                        else if (bothDifferentCamera) append(" (different camera)")
+                        if (matchedPlace != null) append(" · ${matchedPlace.name}")
                     },
                     clues = listOfNotNull(
                         "Stationary stay",
+                        if (sameCamera) "Same camera" else null,
                         matchedPlace?.name
                     ),
                     supportingMediaUris = listOf(prev.mediaUri, next.mediaUri)
@@ -261,16 +299,19 @@ object AiLocationSignalExtractors {
             }
 
             // Subcase A2: Plausible ground travel (walking / car / train)
+            // Block cross-device route interpolation over >2 km (different devices may be with different people)
             if (impliedSpeedMps <= MAX_PLAUSIBLE_GROUND_SPEED_MPS && distMeters <= 50_000.0) {
+                if (bothDifferentCamera && distMeters > 2_000.0) return null
                 val lat = prev.latitude + alpha * (next.latitude - prev.latitude)
                 val lon = interpolateLongitude(prev.longitude, next.longitude, alpha)
                 val minGapSec = min(prevGapMs, nextGapMs) / 1000.0
                 val bridgeUncertainty = distMeters * min(alpha, 1.0 - alpha) * 0.6
                 val acc = (max(prev.accuracyMeters, next.accuracyMeters) + bridgeUncertainty + 40.0)
                     .coerceIn(35.0, 5_000.0)
-                val conf = (0.82 * exp(-minGapSec / 3600.0) * exp(-distMeters / 25_000.0))
+                val camDelta = if (sameCamera) 0.03f else if (bothDifferentCamera) -0.10f else 0f
+                val conf = (0.82 * exp(-minGapSec / 3600.0) * exp(-distMeters / 25_000.0) + camDelta)
                     .toFloat()
-                    .coerceIn(0.38f, 0.84f)
+                    .coerceIn(0.35f, 0.87f)
                 return LocationSignalCandidate(
                     latitude = lat,
                     longitude = lon,
@@ -278,15 +319,16 @@ object AiLocationSignalExtractors {
                     confidence = conf,
                     source = LocationEvidenceSource.TEMPORAL_ANCHOR,
                     reasoning = "Interpolated along route between photos taken ${formatDurationGap(minGapSec)} away (${formatDistance(distMeters)} apart)",
-                    clues = listOf("Route interpolation"),
+                    clues = listOfNotNull("Route interpolation", if (sameCamera) "Same camera" else null),
                     supportingMediaUris = listOf(prev.mediaUri, next.mediaUri)
                 )
             }
 
             // Subcase A3: Huge jump / flight / incompatible cameras -> NEVER pick the midpoint!
-            // Snap only to the much closer anchor if it is within a tight 20-minute window.
             val closer = if (prevGapMs <= nextGapMs) prev else next
             val closerGapSec = min(prevGapMs, nextGapMs) / 1000.0
+            val closerCam = cameraMatchState(closer)
+            if (closerCam == false) return null
             if (impliedSpeedMps <= TELEPORT_SPEED_MPS && closerGapSec <= 1_200.0) {
                 val acc = (closer.accuracyMeters + closerGapSec * 0.8 + 80.0).coerceIn(50.0, 2_500.0)
                 val conf = (0.62 * exp(-closerGapSec / 900.0)).toFloat().coerceIn(0.32f, 0.64f)
@@ -307,12 +349,20 @@ object AiLocationSignalExtractors {
         // Case B: One-sided anchor (only prev OR only next within window)
         val anchor = if (prevGapMs != null) prev!! else next!!
         val gapSec = (prevGapMs ?: nextGapMs!!) / 1000.0
-        // Stricter window for one-sided extrapolation (half of maxGap, capped at 45 min)
-        val maxOneSidedSec = min(2_700.0, maxGapMs / 2000.0)
+        val camMatch = cameraMatchState(anchor)
+
+        // Stricter window for different-camera one-sided extrapolation (15 min vs 45 min)
+        val maxOneSidedSec = if (camMatch == false) {
+            min(900.0, maxGapMs / 2000.0)
+        } else {
+            min(2_700.0, maxGapMs / 2000.0)
+        }
         if (gapSec > maxOneSidedSec) return null
 
-        val acc = (anchor.accuracyMeters + gapSec * 0.65 + 40.0).coerceIn(30.0, 2_500.0)
-        val conf = (0.76 * exp(-gapSec / 1_800.0)).toFloat().coerceIn(0.32f, 0.78f)
+        val accMult = if (camMatch == true) 0.90 else if (camMatch == false) 1.35 else 1.0
+        val confDelta = if (camMatch == true) 0.03f else if (camMatch == false) -0.10f else 0f
+        val acc = ((anchor.accuracyMeters + gapSec * 0.65 + 40.0) * accMult).coerceIn(25.0, 2_500.0)
+        val conf = (0.76 * exp(-gapSec / 1_800.0) + confDelta).toFloat().coerceIn(0.32f, 0.81f)
         val matchedPlace = customPlaces.firstOrNull { it.contains(anchor.latitude, anchor.longitude) }
         return LocationSignalCandidate(
             latitude = anchor.latitude,
@@ -321,20 +371,24 @@ object AiLocationSignalExtractors {
             confidence = conf,
             source = LocationEvidenceSource.TEMPORAL_ANCHOR,
             placeName = matchedPlace?.name,
-            reasoning = "Matched to nearby geotagged photo taken ${formatDurationGap(gapSec)} ${if (prevGapMs != null) "earlier" else "later"}",
-            clues = listOfNotNull("Nearby photo", matchedPlace?.name),
+            reasoning = buildString {
+                append("Matched to nearby geotagged photo taken ")
+                append(formatDurationGap(gapSec))
+                append(if (prevGapMs != null) " earlier" else " later")
+                if (camMatch == true) append(" (same camera)")
+                else if (camMatch == false) append(" (different camera)")
+            },
+            clues = listOfNotNull(
+                "Nearby photo",
+                if (camMatch == true) "Same camera" else null,
+                matchedPlace?.name
+            ),
             supportingMediaUris = listOf(anchor.mediaUri)
         )
     }
 
     /**
      * Signal 2: Visual Place Recognition (VPR) using CLIP / SigLIP2 embeddings from [SemanticEmbeddingStore].
-     *
-     * Military-grade upgrades:
-     * - Spatial consensus clustering (750 m radius) with similarity^3 weighting.
-     * - Kinematic travel-cone reranking so a visually similar scene inside the user's travel cone beats distant lookalikes.
-     * - Lowe's Ratio Test (`bestClusterScore / secondBestDisjointClusterScore >= 1.35`) to reject ambiguous generic scenes
-     *   (e.g. identical coffee chains or beaches in two different cities).
      */
     fun estimateFromVisualPlaceRecognition(
         targetUri: String,
@@ -442,7 +496,6 @@ object AiLocationSignalExtractors {
         if (secondBestDisjoint != null && secondBestDisjoint.rerankedScore > 0.0) {
             val ratio = winning.rerankedScore / secondBestDisjoint.rerankedScore
             if (ratio < VPR_LOWE_RATIO_THRESHOLD) {
-                // Ambiguous visual match between two distant places — reject to avoid false positives
                 return null
             }
         }
@@ -451,7 +504,6 @@ object AiLocationSignalExtractors {
         val totalWeight = topHits.sumOf { it.similarity.toDouble().pow(3.0) }.coerceAtLeast(1e-6)
         val consensusRatio = (winning.rawWeight / totalWeight).coerceIn(0.0, 1.0)
 
-        // Require either a very strong single scene match (>= 0.86) OR >= 2 agreeing matches with >= 50% consensus
         val isStrongSingleMatch = topHit.similarity >= VPR_HIGH_SIMILARITY
         val isMultiMatchConsensus = bestCluster.size >= 2 && consensusRatio >= 0.50
         if (!isStrongSingleMatch && !isMultiMatchConsensus) return null
@@ -491,8 +543,11 @@ object AiLocationSignalExtractors {
     /**
      * Signal 3: OCR, AI description, and folder/filename place-clue extractor.
      *
-     * Uses regional bounding-box geocoding when a coarse anchor prior is available so
-     * duplicate street or station names resolve inside the user's actual travel region.
+     * Resolution order:
+     * 1. User's saved [CustomMapPlace] names (100% offline).
+     * 2. [OfflineGeoNamesIndex] exact/alias gazetteer match on OCR phrases & folder names (100% offline).
+     * 3. Online regional bounded Android [Geocoder] for long-tail streets/businesses when allowed.
+     * 4. Cached reverse-geocode buckets fallback (100% offline).
      */
     fun estimateFromTextAndMetadataClues(
         context: Context,
@@ -553,7 +608,24 @@ object AiLocationSignalExtractors {
             )
         }
 
-        // 2. Extract structured place/landmark phrases from OCR text with regional bounded geocoding
+        // 2. Offline GeoNames gazetteer lookup on OCR/AI text (zero network)
+        if (combinedText.isNotBlank()) {
+            val offlineTextMatch = OfflineGeoNamesIndex.findByName(combinedText, priorLat, priorLon)
+            if (offlineTextMatch != null) {
+                return LocationSignalCandidate(
+                    latitude = offlineTextMatch.latitude,
+                    longitude = offlineTextMatch.longitude,
+                    accuracyMeters = offlineTextMatch.defaultAccuracyMeters,
+                    confidence = if (offlineTextMatch.isLandmark) 0.76f else 0.62f,
+                    source = LocationEvidenceSource.OCR_TEXT_CLUE,
+                    placeName = offlineTextMatch.displayName,
+                    reasoning = "Offline gazetteer matched \"${offlineTextMatch.name}\" in image text",
+                    clues = listOf("GeoNames: ${offlineTextMatch.name}")
+                )
+            }
+        }
+
+        // 3. Extract structured place/landmark phrases from OCR text with regional bounded geocoding
         val extractedPhrases = extractPlaceCluePhrases(ocrText)
         if (extractedPhrases.isNotEmpty() && allowOnlineGeocoder && Geocoder.isPresent()) {
             for (phrase in extractedPhrases.take(3)) {
@@ -583,8 +655,24 @@ object AiLocationSignalExtractors {
             }
         }
 
-        // 3. Fallback: check if a non-generic folder segment matches a known reverse-geocoded place in cache
+        // 4. Offline GeoNames & cached reverse-geocode bucket lookup on folder segments
         if (folderSegments.isNotEmpty()) {
+            for (segment in folderSegments.asReversed()) {
+                val offlineFolder = OfflineGeoNamesIndex.findByName(segment, priorLat, priorLon)
+                if (offlineFolder != null) {
+                    return LocationSignalCandidate(
+                        latitude = offlineFolder.latitude,
+                        longitude = offlineFolder.longitude,
+                        accuracyMeters = offlineFolder.defaultAccuracyMeters,
+                        confidence = if (offlineFolder.isLandmark) 0.62f else 0.50f,
+                        source = LocationEvidenceSource.FILENAME_FOLDER_CLUE,
+                        placeName = offlineFolder.displayName,
+                        reasoning = "Folder \"$segment\" matched offline place ${offlineFolder.displayName}",
+                        clues = listOf("Folder: $segment")
+                    )
+                }
+            }
+
             PlaceLocationResolver.hydrateFromDisk(context)
             val cache = PhotoMapLocationCache.getInstance(context)
             val buckets = runCatching { cache.loadAllGeocodeBuckets() }.getOrDefault(emptyMap())
@@ -617,9 +705,6 @@ object AiLocationSignalExtractors {
 
     /**
      * Signal 4: Social co-occurrence prior via [FaceClusterStore].
-     *
-     * If a person detected in [item] also appears in a real-geotagged photo within ±4 hours,
-     * emits a corroborating event-location candidate.
      */
     fun estimateFromSocialCooccurrence(
         context: Context,

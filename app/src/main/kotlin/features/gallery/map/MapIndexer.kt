@@ -23,12 +23,17 @@ data class MapBackgroundIndexSnapshot(
     val isIndexing: Boolean = false,
     val scanProgress: Int = 0,
     val scanTotal: Int = 0,
+    val aiEstimatedCount: Int = 0,
     val version: Long = 0L
 )
 
 /**
  * Process-scoped background GPS indexer so map location indexing runs continuously
  * in the background even when the Map screen is not open.
+ *
+ * Stage 1: Extracts real EXIF/video GPS coordinates into [PhotoMapLocationCache].
+ * Stage 2: Runs strictly offline, Grade A/A+ verified AI location estimation on remaining
+ *          unlocated camera photos (zero cloud/VLM calls, yields to UI idle).
  */
 object PhotoMapBackgroundIndexer {
     private val scope = kotlinx.coroutines.CoroutineScope(
@@ -82,8 +87,12 @@ object PhotoMapBackgroundIndexer {
                 val hasLocationPermission = locationCache.prepareForMediaLocationPermission(appContext)
                 val cached = locationCache.loadAll()
                 val locatedMap = HashMap<String, GeoPoint>(cached.size)
+                var existingAiCount = 0
                 for ((uri, entry) in cached) {
-                    entry.point?.let { locatedMap[uri] = it }
+                    entry.point?.let {
+                        locatedMap[uri] = it
+                        if (entry.isEstimated) existingAiCount++
+                    }
                 }
                 val containsContentUris = media.any {
                     android.net.Uri.parse(it.uri).scheme == android.content.ContentResolver.SCHEME_CONTENT
@@ -96,6 +105,7 @@ object PhotoMapBackgroundIndexer {
                             isIndexing = false,
                             scanProgress = 0,
                             scanTotal = 0,
+                            aiEstimatedCount = existingAiCount,
                             version = prev.version + 1L
                         )
                     }
@@ -109,58 +119,79 @@ object PhotoMapBackgroundIndexer {
                         isIndexing = uncachedItems.isNotEmpty(),
                         scanProgress = 0,
                         scanTotal = uncachedItems.size,
+                        aiEstimatedCount = existingAiCount,
                         version = prev.version + 1L
                     )
                 }
-                if (uncachedItems.isEmpty()) return@launch
 
-                var scanned = 0
-                val chunkSize = 64
-                val workerCount = 4
-                for (chunk in uncachedItems.chunked(chunkSize)) {
-                    ensureActive()
-                    // Yield once per chunk rather than stalling on every individual file.
-                    UiResponsivenessCoordinator.awaitUiIdle()
-                    val subChunkSize = ((chunk.size + workerCount - 1) / workerCount).coerceAtLeast(1)
-                    val extracted = coroutineScope {
-                        chunk.chunked(subChunkSize).map { subChunk ->
-                            async(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-                                runCatching {
-                                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                if (uncachedItems.isNotEmpty()) {
+                    var scanned = 0
+                    val chunkSize = 64
+                    val workerCount = 4
+                    for (chunk in uncachedItems.chunked(chunkSize)) {
+                        ensureActive()
+                        // Yield once per chunk rather than stalling on every individual file.
+                        UiResponsivenessCoordinator.awaitUiIdle()
+                        val subChunkSize = ((chunk.size + workerCount - 1) / workerCount).coerceAtLeast(1)
+                        val extracted = coroutineScope {
+                            chunk.chunked(subChunkSize).map { subChunk ->
+                                async(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                                    runCatching {
+                                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                                    }
+                                    subChunk.map { item ->
+                                        ensureActive()
+                                        item.uri to PhotoMapLocationCache.extractLocationWithMeta(
+                                            appContext,
+                                            item.uri,
+                                            isVideo = item.isVideo
+                                        )
+                                    }
                                 }
-                                subChunk.map { item ->
-                                    ensureActive()
-                                    item.uri to PhotoMapLocationCache.extractLocationWithMeta(
-                                        appContext,
-                                        item.uri,
-                                        isVideo = item.isVideo
-                                    )
-                                }
-                            }
-                        }.awaitAll().flatten()
-                    }
-                    // Commit all 64 extracted results in a single SQLite transaction.
-                    locationCache.saveBatch(extracted)
-                    for ((uri, loc) in extracted) {
-                        if (loc?.point != null) {
-                            locatedMap[uri] = loc.point
+                            }.awaitAll().flatten()
                         }
+                        // Commit all 64 extracted results in a single SQLite transaction.
+                        locationCache.saveBatch(extracted)
+                        for ((uri, loc) in extracted) {
+                            if (loc?.point != null) {
+                                locatedMap[uri] = loc.point
+                            }
+                        }
+                        scanned += chunk.size
+                        ensureActive()
+                        val copyMap = HashMap(locatedMap)
+                        val currentScanned = scanned
+                        _snapshot.update { prev ->
+                            prev.copy(
+                                cachedLocations = copyMap,
+                                isIndexing = currentScanned < uncachedItems.size,
+                                scanProgress = currentScanned,
+                                scanTotal = uncachedItems.size,
+                                aiEstimatedCount = existingAiCount,
+                                version = prev.version + 1L
+                            )
+                        }
+                        yield()
                     }
-                    scanned += chunk.size
-                    ensureActive()
-                    val copyMap = HashMap(locatedMap)
-                    val currentScanned = scanned
-                    _snapshot.update { prev ->
-                        prev.copy(
-                            cachedLocations = copyMap,
-                            isIndexing = currentScanned < uncachedItems.size,
-                            scanProgress = currentScanned,
-                            scanTotal = uncachedItems.size,
-                            version = prev.version + 1L
-                        )
-                    }
-                    yield()
                 }
+
+                // Stage 2: Strictly offline, Grade A/A+ verified AI location estimation pass
+                ensureActive()
+                val newlyEstimated = runCatching {
+                    AiLocationEstimationManager.runBackgroundOfflineEstimationStage(
+                        context = appContext,
+                        mediaItems = media,
+                        locationCache = locationCache
+                    )
+                }.getOrDefault(emptyMap())
+
+                if (newlyEstimated.isNotEmpty()) {
+                    for ((uri, pt) in newlyEstimated) {
+                        locatedMap[uri] = pt
+                    }
+                    existingAiCount += newlyEstimated.size
+                }
+
                 ensureActive()
                 _snapshot.update { prev ->
                     prev.copy(
@@ -168,6 +199,7 @@ object PhotoMapBackgroundIndexer {
                         isIndexing = false,
                         scanProgress = uncachedItems.size,
                         scanTotal = uncachedItems.size,
+                        aiEstimatedCount = existingAiCount,
                         version = prev.version + 1L
                     )
                 }

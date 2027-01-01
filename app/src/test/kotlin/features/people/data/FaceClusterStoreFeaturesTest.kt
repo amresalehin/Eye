@@ -839,13 +839,14 @@ class FaceClusterStoreFeaturesTest {
     }
     @Test
     fun mediaOnlyEventsDoNotInvalidatePeopleOrSuggestionCaches() {
+        val engineId = YoloFaceConstants.ENGINE_ID
         val embA = unitVec(1f, 0f)
         val embB = unitVec(0.96f, 0.28f)
-        store.replaceFacesForMedia("content://split/a1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)), 1000L, engineId)
-        store.replaceFacesForMedia("content://split/a2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)), 2000L, engineId)
-        store.replaceFacesForMedia("content://split/b1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 3000L, engineId)
-        store.replaceFacesForMedia("content://split/b2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 4000L, engineId)
-        store.runIncrementalClustering(engineId = engineId)
+        store.replaceFacesForMedia("content://split/a1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.9f, embedding = embA)), 1000L, engineId)
+        store.replaceFacesForMedia("content://split/a2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.9f, embedding = embA)), 2000L, engineId)
+        store.replaceFacesForMedia("content://split/b1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.9f, embedding = embB)), 3000L, engineId)
+        store.replaceFacesForMedia("content://split/b2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.9f, embedding = embB)), 4000L, engineId)
+        store.reclusterAll(distanceThreshold = 0.02, engineId = engineId)
         val people = store.loadVisiblePeopleCached(engineId)
         assertTrue(people.isNotEmpty())
         store.findMergeSuggestions(engineId)

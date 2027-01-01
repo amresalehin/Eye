@@ -107,6 +107,7 @@ private fun VerificationGradeBadge(
 
 /**
  * Single-photo AI Location Estimation dialog invoked from the Photo Viewer details drawer.
+ * Displays a live OSMDroid mini-map preview with CEP50 & CEP95 confidence rings.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -193,6 +194,12 @@ fun ViewerAiLocationEstimateDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        // Live map preview with CEP50 & CEP95 confidence rings
+                        AiLocationMiniMapPreview(
+                            estimate = est,
+                            height = 148.dp
+                        )
+
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -361,6 +368,7 @@ fun AiLocationEstimationSheet(
     val batchState by AiLocationEstimationManager.batchState.collectAsStateWithLifecycle()
     val mediaByUri = remember(mediaItems) { mediaItems.associateBy { it.uri } }
     var excludedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var previewedUri by remember { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val selectedEstimates = remember(batchState.estimates, excludedUris) {
@@ -384,7 +392,7 @@ fun AiLocationEstimationSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.86f)
+                .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -450,6 +458,15 @@ fun AiLocationEstimationSheet(
                             onClick = {
                                 AiLocationEstimationManager.updateOptions {
                                     it.copy(enableVisualVpr = !it.enableVisualVpr)
+                                }
+                            }
+                        )
+                        AiLocationChoicePill(
+                            label = "Offline CLIP",
+                            selected = opts.enableOfflineZeroShot,
+                            onClick = {
+                                AiLocationEstimationManager.updateOptions {
+                                    it.copy(enableOfflineZeroShot = !it.enableOfflineZeroShot)
                                 }
                             }
                         )
@@ -520,6 +537,7 @@ fun AiLocationEstimationSheet(
                                     AiLocationEstimationManager.cancelBatch()
                                 } else {
                                     excludedUris = emptySet()
+                                    previewedUri = null
                                     AiLocationEstimationManager.startBatchEstimation(context, mediaItems)
                                 }
                             },
@@ -542,7 +560,10 @@ fun AiLocationEstimationSheet(
 
                         if (batchState.hasResults && !batchState.isRunning) {
                             Surface(
-                                onClick = { AiLocationEstimationManager.clearResults() },
+                                onClick = {
+                                    previewedUri = null
+                                    AiLocationEstimationManager.clearResults()
+                                },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
@@ -581,7 +602,7 @@ fun AiLocationEstimationSheet(
                 }
             }
 
-            // Results list
+            // Results list with expandable live map preview & CEP50/CEP95 rings
             if (batchState.estimates.isEmpty() && !batchState.isRunning) {
                 Box(
                     modifier = Modifier
@@ -590,7 +611,7 @@ fun AiLocationEstimationSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Tap Estimate Library to locate unlocated photos using multi-signal fusion, solar/kinematic verification, and Vision AI.",
+                        text = "Tap Estimate Library to locate unlocated photos using multi-signal fusion, offline CLIP, solar/kinematic verification, and Vision AI.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -607,6 +628,7 @@ fun AiLocationEstimationSheet(
                     items(batchState.estimates, key = { it.mediaUri }) { est ->
                         val media = mediaByUri[est.mediaUri]
                         val isIncluded = est.mediaUri !in excludedUris
+                        val isPreviewExpanded = previewedUri == est.mediaUri
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -625,72 +647,86 @@ fun AiLocationEstimationSheet(
                                     }
                                 }
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                AsyncImage(
-                                    model = est.mediaUri,
-                                    contentDescription = media?.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    AsyncImage(
+                                        model = est.mediaUri,
+                                        contentDescription = media?.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                previewedUri = if (isPreviewExpanded) null else est.mediaUri
+                                            }
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        VerificationGradeBadge(grade = est.verificationGrade)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            VerificationGradeBadge(grade = est.verificationGrade)
+                                            Text(
+                                                text = est.placeName ?: String.format(
+                                                    Locale.US, "%.4f, %.4f", est.latitude, est.longitude
+                                                ),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                        }
                                         Text(
-                                            text = est.placeName ?: String.format(
-                                                Locale.US, "%.4f, %.4f", est.latitude, est.longitude
-                                            ),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            text = "${est.formatCep95()} · ${est.primarySource.shortLabel}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             softWrap = false,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .basicMarquee(iterations = Int.MAX_VALUE)
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
+                                        if (est.reasoningSummary.isNotBlank()) {
+                                            Text(
+                                                text = est.reasoningSummary,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2
+                                            )
+                                        }
                                     }
-                                    Text(
-                                        text = "${est.formatCep95()} · ${est.primarySource.shortLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                    )
-                                    if (est.reasoningSummary.isNotBlank()) {
-                                        Text(
-                                            text = est.reasoningSummary,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2
-                                        )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isIncluded) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (isIncluded) Icons.Outlined.Check else Icons.Outlined.LocationOn,
+                                                contentDescription = null,
+                                                tint = if (isIncluded) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isIncluded) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (isIncluded) Icons.Outlined.Check else Icons.Outlined.LocationOn,
-                                            contentDescription = null,
-                                            tint = if (isIncluded) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+
+                                if (isPreviewExpanded) {
+                                    AiLocationMiniMapPreview(
+                                        estimate = est,
+                                        height = 140.dp
+                                    )
                                 }
                             }
                         }

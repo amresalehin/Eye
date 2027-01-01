@@ -8,9 +8,12 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.util.Calendar
 import java.util.TimeZone
 
+@RunWith(RobolectricTestRunner::class)
 class AiLocationEstimatorTest {
 
     private fun fakeMedia(
@@ -410,5 +413,85 @@ class AiLocationEstimatorTest {
         val phrases = AiLocationSignalExtractors.extractPlaceCluePhrases(text)
         assertTrue(phrases.any { it.contains("Howrah Junction") })
         assertTrue(phrases.any { it.contains("Park Street") })
+    }
+
+    @Test
+    fun offlineGeoNamesResolvesAliasesLandmarksAndReverseGrid() {
+        val alias = OfflineGeoNamesIndex.findByName("Calcutta")
+        assertNotNull(alias)
+        assertEquals("Kolkata", alias!!.name)
+
+        val phrase = OfflineGeoNamesIndex.findByName("Trip to Howrah Bridge 2026")
+        assertNotNull(phrase)
+        assertEquals("Howrah Bridge", phrase!!.name)
+        assertTrue(phrase.isLandmark)
+
+        val rev = OfflineGeoNamesIndex.nearestPlace(22.5449, 88.3427)
+        assertNotNull(rev)
+        assertEquals("Victoria Memorial", rev!!.name)
+    }
+
+    @Test
+    fun cameraAwarePairingBoostsSameCameraAndBlocksCrossCameraRouteJump() {
+        val t0 = 1_760_000_000_000L
+        val phoneSig = AiLocationSignalExtractors.normalizeCameraSignature("Samsung", "SM-S928B")
+        val dslrSig = AiLocationSignalExtractors.normalizeCameraSignature("Sony", "ILCE-7M4")
+
+        // 1. Stationary stay: same camera should have higher confidence and tighter accuracy than different camera
+        val stationary = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("p1", t0 - 300_000L, 22.5448, 88.3426, 15.0, phoneSig),
+            AiLocationSignalExtractors.RealAnchorRecord("p2", t0 + 300_000L, 22.5449, 88.3427, 15.0, phoneSig)
+        )
+        val sameCam = AiLocationSignalExtractors.estimateFromTemporalAnchors(t0, stationary, targetCameraSignature = phoneSig)
+        val diffCam = AiLocationSignalExtractors.estimateFromTemporalAnchors(t0, stationary, targetCameraSignature = dslrSig)
+        assertNotNull(sameCam)
+        assertNotNull(diffCam)
+        assertTrue(sameCam!!.confidence > diffCam!!.confidence)
+        assertTrue(sameCam.accuracyMeters < diffCam.accuracyMeters)
+
+        // 2. Route interpolation >2 km apart: blocked when target is a different camera
+        val route = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("r1", t0 - 600_000L, 22.5448, 88.3426, 15.0, phoneSig),
+            AiLocationSignalExtractors.RealAnchorRecord("r2", t0 + 600_000L, 22.5900, 88.3600, 15.0, phoneSig)
+        )
+        assertNotNull(AiLocationSignalExtractors.estimateFromTemporalAnchors(t0, route, targetCameraSignature = phoneSig))
+        assertNull("Different camera should not interpolate across >2 km route", AiLocationSignalExtractors.estimateFromTemporalAnchors(t0, route, targetCameraSignature = dslrSig))
+
+        // 3. One-sided extrapolation at 25 min: allowed for same camera, blocked (>15 min) for different camera
+        val oneSided = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("o1", t0 - 1_500_000L, 22.5448, 88.3426, 15.0, phoneSig)
+        )
+        assertNotNull(AiLocationSignalExtractors.estimateFromTemporalAnchors(t0, oneSided, targetCameraSignature = phoneSig))
+        assertNull("Different camera should block >15 min one-sided extrapolation", AiLocationSignalExtractors.estimateFromTemporalAnchors(t0, oneSided, targetCameraSignature = dslrSig))
+    }
+
+    @Test
+    fun offlineZeroShotGeolocatorMatchesDistinctLandmarkAndRejectsGenericPhoto() {
+        val vVictoria = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f, 0f, 0f)))
+        val vEiffel = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0f, 1f, 0f, 0f)))
+        val vBridge = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0f, 0f, 1f, 0f)))
+
+        val prototypes = listOf(
+            OfflineZeroShotGeolocator.EncodedGeoPrototype(OfflineGeoNamesIndex.findByName("Victoria Memorial")!!, vVictoria),
+            OfflineZeroShotGeolocator.EncodedGeoPrototype(OfflineGeoNamesIndex.findByName("Eiffel Tower")!!, vEiffel),
+            OfflineZeroShotGeolocator.EncodedGeoPrototype(OfflineGeoNamesIndex.findByName("Golden Gate Bridge")!!, vBridge)
+        )
+
+        val clearLandmark = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.95f, 0.22f, 0.22f, 0f)))
+        val matched = OfflineZeroShotGeolocator.matchZeroShotPrototypes(clearLandmark, prototypes)
+        assertNotNull(matched)
+        assertEquals(LocationEvidenceSource.ZERO_SHOT_VISUAL, matched!!.source)
+        assertTrue(matched.placeName!!.contains("Victoria Memorial"))
+
+        // Generic/ambiguous photo with equal similarity across landmarks must abstain
+        val genericPhoto = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.57f, 0.57f, 0.57f, 0f)))
+        assertNull("Generic photo should fail zero-shot margin/softmax gate", OfflineZeroShotGeolocator.matchZeroShotPrototypes(genericPhoto, prototypes))
+    }
+
+    @Test
+    fun miniMapZoomScalesMonotonicallyWithCep95Radius() {
+        val tightZoom = computeZoomForRadiusMeters(50.0)
+        val cityZoom = computeZoomForRadiusMeters(5_000.0)
+        assertTrue("Tight CEP95 should zoom closer than city-level CEP95", tightZoom > cityZoom)
     }
 }

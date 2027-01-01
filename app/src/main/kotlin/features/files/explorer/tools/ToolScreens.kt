@@ -276,7 +276,7 @@ internal fun FileToolFloatingTopBar(
     onSearchQueryChange: ((String) -> Unit)? = null,
     searchPlaceholder: String = "Search…",
     searchEnabled: Boolean = true,
-    actions: @Composable RowScope.() -> Unit = {},
+    actions: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val canSearch = onSearchQueryChange != null && searchEnabled
@@ -299,49 +299,50 @@ internal fun FileToolFloatingTopBar(
         isSearching = false
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            ),
-            modifier = Modifier
+    val pillColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+    val pillBorder = BorderStroke(
+        1.dp,
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    )
+
+    if (activeSearch) {
+        Row(
+            modifier = modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
+            Surface(
+                shape = CircleShape,
+                color = pillColor,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = pillBorder,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxWidth()
+                    .height(48.dp)
             ) {
-                IconButton(
-                    onClick = {
-                        if (activeSearch) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
                             onSearchQueryChange?.invoke("")
                             isSearching = false
-                        } else {
-                            onBack()
-                        }
-                    },
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = if (activeSearch) "Close search" else "Back",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                if (activeSearch) {
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Close search",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -383,40 +384,110 @@ internal fun FileToolFloatingTopBar(
                             )
                         }
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .then(
-                                if (canSearch) {
-                                    Modifier.clickable { isSearching = true }
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                        )
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                            )
-                        }
+                    actions?.invoke(this)
+                }
+            }
+        }
+        return
+    }
+
+    // Floating 3-piece pill header matching Storage & Data and Backup & Restore.
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onBack,
+            shape = CircleShape,
+            color = pillColor,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = pillBorder,
+            modifier = Modifier.size(44.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = pillColor,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = pillBorder,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(horizontal = 8.dp)
+                .then(
+                    if (canSearch) {
+                        Modifier.clip(CircleShape).clickable { isSearching = true }
+                    } else {
+                        Modifier
                     }
+                )
+        ) {
+            if (subtitle.isNullOrBlank()) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .basicMarquee(iterations = Int.MAX_VALUE)
+                )
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                    )
+                }
+            }
+        }
+
+        if (canSearch || actions != null) {
+            Surface(
+                shape = CircleShape,
+                color = pillColor,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = pillBorder,
+                modifier = Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                ) {
                     if (canSearch) {
                         IconButton(
                             onClick = { isSearching = true },
@@ -425,13 +496,16 @@ internal fun FileToolFloatingTopBar(
                             Icon(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = "Search",
-                                tint = MaterialTheme.colorScheme.onSurface
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
+                    actions?.invoke(this)
                 }
-                actions()
             }
+        } else {
+            Spacer(Modifier.size(44.dp))
         }
     }
 }

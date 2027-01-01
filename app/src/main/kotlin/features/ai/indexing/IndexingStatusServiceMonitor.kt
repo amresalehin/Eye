@@ -354,6 +354,8 @@ internal class IndexingStatusServiceMonitor(
                                 isRunning = snap.running,
                                 isPaused = if (snap.running) snap.paused else false,
                                 processed = if (snap.running && snap.total > 0) snap.processed else newSemantic.processed,
+                                scopedTotalPhotos = if (snap.running && snap.total > 0) snap.total else newSemantic.scopedTotalPhotos,
+                                failedCount = if (snap.running && snap.failed >= 0) snap.failed else newSemantic.failedCount,
                                 currentItemName = if (snap.running) snap.currentItemName else "",
                                 error = snap.error?.takeIf { it != "Cancelled" }
                             )

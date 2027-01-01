@@ -46,7 +46,7 @@ internal class ConnectionsIndexingRunner(
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
-        syncEligibleMediaForGraph(appCtx)
+        syncEligibleMediaForGraph(appCtx, mediaStore, profile.knowledgeModelId)
         val docs = withContext(Dispatchers.IO) {
             loadEligibleGraphDocuments(appCtx, mediaStore, profile.knowledgeModelId)
         }
@@ -55,6 +55,16 @@ internal class ConnectionsIndexingRunner(
             runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, 0, force = true)
             return msg
         }
+
+        val aiAvailable = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
+        if (!aiAvailable) {
+            val msg = "Configure Cloud or Local AI in Settings"
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, docs.size, force = true)
+            return msg
+        }
+
+        // Explicit full rebuild resets enrichment markers so every document is re-extracted cleanly.
+        KnowledgeGraphExtractor.clearEnrichedHistory(appCtx)
 
         runnerContext.updateState(
             task = TASK_VISUAL_GRAPH,
@@ -72,37 +82,30 @@ internal class ConnectionsIndexingRunner(
         )
         runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
 
-        val aiAvailable = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
-        if (!aiAvailable) {
-            val msg = "Configure Cloud or Local AI in Settings"
-            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, docs.size, force = true)
-            return msg
-        }
         var addedTotal = 0
         var aiDocCount = 0
+        var failedCount = 0
         for ((index, doc) in docs.withIndex()) {
             currentCoroutineContext().ensureActive()
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
             runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
             runnerContext.awaitMemoryHeadroom(TASK_VISUAL_GRAPH)
-            if (!KnowledgeGraphExtractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)) {
-                val isModifiedResync = KnowledgeGraphExtractor.wasSourcePreviouslyEnriched(appCtx, doc.mediaUri)
-                val res = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                    UiResponsivenessCoordinator.withBackgroundPriority {
-                        KnowledgeGraphExtractor.enrichSource(
-                            context = appCtx,
-                            sourceUri = doc.mediaUri,
-                            docTitle = doc.title,
-                            replaceExistingForSource = isModifiedResync,
-                            beforeEachChunk = { runnerContext.awaitResume(TASK_VISUAL_GRAPH) }
-                        )
-                    }
+            val res = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                UiResponsivenessCoordinator.withBackgroundPriority {
+                    KnowledgeGraphExtractor.enrichSource(
+                        context = appCtx,
+                        sourceUri = doc.mediaUri,
+                        docTitle = doc.title,
+                        replaceExistingForSource = true,
+                        beforeEachChunk = { runnerContext.awaitResume(TASK_VISUAL_GRAPH) }
+                    )
                 }
-                addedTotal += res.triplesAdded
-                if (res.usedLlm) aiDocCount++
-                if (res.shouldMarkEnriched) {
-                    KnowledgeGraphExtractor.markSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
-                }
+            }
+            addedTotal += res.triplesAdded
+            if (res.usedLlm) aiDocCount++
+            if (res.llmFailed) failedCount++
+            if (res.shouldMarkEnriched) {
+                KnowledgeGraphExtractor.markSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
             }
             val processed = index + 1
             runnerContext.updateState(
@@ -111,6 +114,7 @@ internal class ConnectionsIndexingRunner(
                 paused = runnerContext.isPaused(TASK_VISUAL_GRAPH),
                 processed = processed,
                 total = docs.size,
+                failed = failedCount,
                 stage = "Rebuilding",
                 currentItemName = doc.title,
                 currentItemStatus = "$addedTotal links"
@@ -122,12 +126,13 @@ internal class ConnectionsIndexingRunner(
             task = TASK_VISUAL_GRAPH,
             running = true,
             paused = runnerContext.isPaused(TASK_VISUAL_GRAPH),
-            processed = 0,
-            total = 0,
+            processed = docs.size,
+            total = docs.size,
+            failed = failedCount,
             stage = "Consolidating with AI",
             currentItemName = ""
         )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Synthesizing AI episodes & links…", -1, 0, force = true)
+        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Synthesizing AI episodes & links…", docs.size, docs.size, force = true)
         runnerContext.awaitResume(TASK_VISUAL_GRAPH)
         val consolidation = runCatching { IntelligentLinkEngine.runConsolidationPass(appCtx) }.getOrNull()
         KnowledgeGraphEvents.notifyChanged()
@@ -138,12 +143,14 @@ internal class ConnectionsIndexingRunner(
             append(if (aiDocCount > 0) "$addedTotal AI links ($aiDocCount docs)" else "$addedTotal extracted")
             if (epCount > 0) append(" · $epCount episodes")
             if (sugCount > 0) append(" · $sugCount suggested")
+            if (failedCount > 0) append(" · $failedCount AI failed")
         }
         runnerContext.updateState(
             task = TASK_VISUAL_GRAPH,
             running = true,
             processed = docs.size,
             total = docs.size,
+            failed = failedCount,
             stage = "Rebuild complete",
             currentItemName = "",
             currentItemStatus = summary
@@ -155,20 +162,33 @@ internal class ConnectionsIndexingRunner(
     private suspend fun runEnrich(): String? {
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        syncEligibleMediaForGraph(appCtx)
+        val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
+        syncEligibleMediaForGraph(appCtx, mediaStore, profile.knowledgeModelId)
         val allDocs = withContext(Dispatchers.IO) {
-            loadEligibleGraphDocuments(appCtx, MediaKnowledgeStore.getInstance(appCtx), profile.knowledgeModelId)
+            loadEligibleGraphDocuments(appCtx, mediaStore, profile.knowledgeModelId)
         }
         if (allDocs.isEmpty()) {
             val msg = "No indexed documents yet — run Knowledge indexing first"
             runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, 0, force = true)
             return msg
         }
-        val docs = allDocs.filterNot { doc ->
-            KnowledgeGraphExtractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
+
+        val aiAvailable = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
+        if (!aiAvailable) {
+            val msg = "Configure Cloud or Local AI in Settings"
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, allDocs.size, force = true)
+            return msg
         }
+
+        val enrichedMap = withContext(Dispatchers.IO) {
+            KnowledgeGraphExtractor.getEnrichedFingerprints(appCtx)
+        }
+        val docs = allDocs.filterNot { doc ->
+            enrichedMap[doc.mediaUri] == doc.fileFingerprint.ifBlank { "v1" }
+        }
+        val alreadyEnrichedCount = (allDocs.size - docs.size).coerceAtLeast(0)
         if (docs.isEmpty()) {
-            val summary = "All ${allDocs.size} documents already enriched"
+            val summary = "All ${allDocs.size} documents already indexed"
             runnerContext.updateState(
                 task = TASK_VISUAL_GRAPH,
                 running = true,
@@ -187,21 +207,29 @@ internal class ConnectionsIndexingRunner(
             return null
         }
 
+        val stageLabel = if (alreadyEnrichedCount > 0) "Resuming" else "Building"
         runnerContext.updateState(
             task = TASK_VISUAL_GRAPH,
             running = true,
             paused = false,
-            processed = 0,
-            total = docs.size,
+            processed = alreadyEnrichedCount,
+            total = allDocs.size,
             failed = 0,
             bytes = 0L,
             bytesTotal = 0L,
-            stage = "Enriching",
+            stage = stageLabel,
             currentItemName = "",
             currentItemStatus = "",
             error = null
         )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
+        runnerContext.postProgress(
+            TASK_VISUAL_GRAPH,
+            "Graph",
+            "$alreadyEnrichedCount / ${allDocs.size} documents",
+            alreadyEnrichedCount,
+            allDocs.size,
+            force = true
+        )
 
         var addedTotal = 0
         var llmHits = 0
@@ -211,7 +239,7 @@ internal class ConnectionsIndexingRunner(
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
             runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
             runnerContext.awaitMemoryHeadroom(TASK_VISUAL_GRAPH)
-            val isModifiedResync = KnowledgeGraphExtractor.wasSourcePreviouslyEnriched(appCtx, doc.mediaUri)
+            val isModifiedResync = doc.mediaUri in enrichedMap
             val result = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
                 UiResponsivenessCoordinator.withBackgroundPriority {
                     KnowledgeGraphExtractor.enrichSource(
@@ -229,19 +257,35 @@ internal class ConnectionsIndexingRunner(
             if (result.shouldMarkEnriched) {
                 KnowledgeGraphExtractor.markSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
             }
-            val processed = index + 1
+            val processed = (alreadyEnrichedCount + index + 1).coerceAtMost(allDocs.size)
             runnerContext.updateState(
                 task = TASK_VISUAL_GRAPH,
                 running = true,
                 paused = runnerContext.isPaused(TASK_VISUAL_GRAPH),
                 processed = processed,
-                total = docs.size,
+                total = allDocs.size,
                 failed = failedCount,
-                stage = "Enriching",
+                stage = stageLabel,
                 currentItemName = doc.title,
                 currentItemStatus = result.message
             )
-            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "${doc.title} · $processed/${docs.size}", processed, docs.size)
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "${doc.title} · $processed/${allDocs.size}", processed, allDocs.size)
+        }
+
+        if (addedTotal > 0) {
+            runnerContext.updateState(
+                task = TASK_VISUAL_GRAPH,
+                running = true,
+                paused = runnerContext.isPaused(TASK_VISUAL_GRAPH),
+                processed = allDocs.size,
+                total = allDocs.size,
+                failed = failedCount,
+                stage = "Consolidating with AI",
+                currentItemName = ""
+            )
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Synthesizing AI episodes & links…", allDocs.size, allDocs.size, force = true)
+            runnerContext.awaitResume(TASK_VISUAL_GRAPH)
+            runCatching { IntelligentLinkEngine.runConsolidationPass(appCtx) }
         }
 
         KnowledgeGraphEvents.notifyChanged()
@@ -258,14 +302,14 @@ internal class ConnectionsIndexingRunner(
         runnerContext.updateState(
             task = TASK_VISUAL_GRAPH,
             running = true,
-            processed = docs.size,
-            total = docs.size,
+            processed = allDocs.size,
+            total = allDocs.size,
             failed = failedCount,
             stage = "Enrichment complete",
             currentItemName = "",
             currentItemStatus = summary
         )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", summary, docs.size, docs.size, force = true)
+        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", summary, allDocs.size, allDocs.size, force = true)
         return null
     }
 
@@ -315,13 +359,27 @@ internal class ConnectionsIndexingRunner(
         return null
     }
 
-    private suspend fun syncEligibleMediaForGraph(appCtx: android.content.Context) {
+    private suspend fun syncEligibleMediaForGraph(
+        appCtx: android.content.Context,
+        mediaStore: MediaKnowledgeStore,
+        knowledgeModelId: String
+    ) {
         val kbConfig = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
         if (!com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbConfig)) return
         val eligibleMedia = runCatching {
             com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.countEligibleMediaForKnowledge(appCtx, kbConfig)
         }.getOrDefault(0)
         if (eligibleMedia <= 0) return
+        val alreadySynthesized = runCatching {
+            mediaStore.listIndexedDocuments(
+                modelId = knowledgeModelId,
+                onlyFilesAndNotes = false,
+                limit = Int.MAX_VALUE
+            ).count {
+                com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
+            }
+        }.getOrDefault(0)
+        if (alreadySynthesized >= eligibleMedia) return
         runnerContext.updateState(
             task = TASK_VISUAL_GRAPH,
             running = true,

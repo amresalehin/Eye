@@ -165,6 +165,7 @@ fun KnowledgeGraphIndexingCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }
     var eligibleItemCount by remember { mutableStateOf(0) }
+    var enrichedItemCount by remember { mutableStateOf(0) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var lastError by remember { mutableStateOf<String?>(null) }
     var isClearing by remember { mutableStateOf(false) }
@@ -191,10 +192,10 @@ fun KnowledgeGraphIndexingCard(
         graphTask?.running,
         graphTask?.stage
     ) {
-        val (loadedStats, loadedEligible) = withContext(Dispatchers.IO) {
+        val (loadedStats, loadedEligible, loadedEnriched) = withContext(Dispatchers.IO) {
             val appCtx = context.applicationContext
             val nextStats = runCatching { kgStore.getGraphStats() }.getOrDefault(stats)
-            val nextEligible = runCatching {
+            val (nextEligible, nextEnriched) = runCatching {
                 val profile = com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings.getSelectedProfile(appCtx)
                 val store = com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.getInstance(appCtx)
                 val kbConfig = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
@@ -203,13 +204,24 @@ fun KnowledgeGraphIndexingCard(
                     modelId = profile.knowledgeModelId,
                     onlyFilesAndNotes = !includeMedia,
                     limit = Int.MAX_VALUE
-                )
-                val docCount = docs.count { doc ->
+                ).ifEmpty {
+                    store.listIndexedDocuments(
+                        modelId = null,
+                        onlyFilesAndNotes = !includeMedia,
+                        limit = Int.MAX_VALUE
+                    )
+                }
+                val eligibleDocs = docs.filter { doc ->
+                    doc.mediaUri.startsWith("file://", ignoreCase = true) ||
+                        doc.mediaUri.startsWith("note://", ignoreCase = true) ||
+                        (includeMedia && com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(doc.fileFingerprint))
+                }
+                val docCount = eligibleDocs.count { doc ->
                     doc.mediaUri.startsWith("file://", ignoreCase = true) ||
                         doc.mediaUri.startsWith("note://", ignoreCase = true)
                 }
                 val mediaCount = if (includeMedia) {
-                    val synthMedia = docs.count {
+                    val synthMedia = eligibleDocs.count {
                         com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
                     }
                     val eligibleMedia = com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.countEligibleMediaForKnowledge(appCtx, kbConfig)
@@ -217,12 +229,17 @@ fun KnowledgeGraphIndexingCard(
                 } else {
                     0
                 }
-                docCount + mediaCount
-            }.getOrDefault(eligibleItemCount)
-            nextStats to nextEligible
+                val enrichedMap = KnowledgeGraphExtractor.getEnrichedFingerprints(appCtx)
+                val enrichedCount = eligibleDocs.count { doc ->
+                    enrichedMap[doc.mediaUri] == doc.fileFingerprint.ifBlank { "v1" }
+                }
+                (docCount + mediaCount) to enrichedCount
+            }.getOrDefault(eligibleItemCount to enrichedItemCount)
+            Triple(nextStats, nextEligible, nextEnriched)
         }
         stats = loadedStats
         eligibleItemCount = loadedEligible
+        enrichedItemCount = loadedEnriched
         autoIndexEnabled = GraphAiBehaviorSettings.load(context.applicationContext).autoIndexEnabled
     }
 
@@ -260,26 +277,41 @@ fun KnowledgeGraphIndexingCard(
         }
     }
 
-    val rawProgress = if (isTaskActive && progressTotal > 0) {
-        (progressCurrent.toFloat() / progressTotal.toFloat()).coerceIn(0f, 1f)
+    val effectiveTotal = if (isTaskActive && progressTotal > 0) progressTotal else eligibleItemCount
+    val effectiveProcessed = if (isTaskActive && progressTotal > 0) {
+        progressCurrent.coerceAtMost(effectiveTotal)
+    } else {
+        enrichedItemCount.coerceAtMost(effectiveTotal)
+    }
+    val rawProgress = if (effectiveTotal > 0) {
+        (effectiveProcessed.toFloat() / effectiveTotal.toFloat()).coerceIn(0f, 1f)
     } else if (!isTaskActive && stats.totalEntities > 0) {
         1f
     } else {
         0f
     }
     val progressPercent = when {
-        progressTotal <= 0 -> 0
-        progressCurrent >= progressTotal -> 100
+        effectiveTotal <= 0 -> if (!isTaskActive && stats.totalEntities > 0) 100 else 0
+        effectiveProcessed >= effectiveTotal -> 100
         else -> (rawProgress * 100f).toInt().coerceIn(0, 99)
     }
     val animatedProgress by animateFloatAsState(targetValue = rawProgress, label = "kg_index_progress")
-    val isCompleted = !isTaskActive && stats.totalEntities > 0
+    val isCompleted = !isTaskActive && (
+        (eligibleItemCount > 0 && enrichedItemCount >= eligibleItemCount && failedCount == 0) ||
+            (eligibleItemCount == 0 && stats.totalEntities > 0)
+        )
+    val hasPartialProgress = !isTaskActive && eligibleItemCount > 0 && enrichedItemCount in 1 until eligibleItemCount
+    val hasFailuresToRetry = !isTaskActive && isAiReady && failedCount > 0 && !isCompleted
 
     fun startOperation(mode: String) {
         if (isTaskActive || isClearing) return
         lastError = null
         statusMessage = null
         IndexingForegroundService.startVisualGraph(context.applicationContext, mode)
+    }
+
+    fun startEnrichRemaining() {
+        startOperation(IndexingForegroundService.VISUAL_GRAPH_MODE_ENRICH)
     }
 
     fun startRebuildFromVault() {
@@ -312,12 +344,14 @@ fun KnowledgeGraphIndexingCard(
         scope.launch {
             withContext(Dispatchers.IO) {
                 kgStore.clearAll()
+                KnowledgeGraphExtractor.clearEnrichedHistory(context.applicationContext)
                 IndexingForegroundService.clearIdleTaskSnapshot(
                     context.applicationContext,
                     IndexingForegroundService.TASK_VISUAL_GRAPH
                 )
             }
             stats = KnowledgeGraphStats(0, 0, emptyMap())
+            enrichedItemCount = 0
             statusMessage = "Graph data cleared"
             isClearing = false
         }
@@ -345,13 +379,13 @@ fun KnowledgeGraphIndexingCard(
             }
             !isAiReady && stats.totalEntities == 0 -> "Configure AI model"
             !lastError.isNullOrBlank() -> lastError.orEmpty()
-            stats.totalEntities > 0 || stats.totalRelations > 0 ->
+            stats.totalEntities > 0 || stats.totalRelations > 0 || enrichedItemCount > 0 ->
                 if (eligibleItemCount > 0) {
-                    "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links · ${numberFormat.format(eligibleItemCount)} items"
+                    "${numberFormat.format(effectiveProcessed)} / ${numberFormat.format(eligibleItemCount)} items · ${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links$failedSuffix"
                 } else {
-                    "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
+                    "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links$failedSuffix"
                 }
-            eligibleItemCount > 0 -> "Not built yet · ${numberFormat.format(eligibleItemCount)} items"
+            eligibleItemCount > 0 -> "0 / ${numberFormat.format(eligibleItemCount)} items$failedSuffix"
             else -> "Not built yet"
         }
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -424,10 +458,12 @@ fun KnowledgeGraphIndexingCard(
                         when {
                             isTaskActive -> togglePause()
                             !isAiReady -> onOpenAiSettings?.invoke()
-                            else -> startRebuildFromVault()
+                            hasFailuresToRetry -> startEnrichRemaining()
+                            isCompleted -> startRebuildFromVault()
+                            else -> startEnrichRemaining()
                         }
                     },
-                    enabled = !isClearing,
+                    enabled = !isClearing && (isTaskActive || !isAiReady || eligibleItemCount > 0 || isCompleted),
                     shape = RoundedCornerShape(14.dp),
                     color = when {
                         isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -508,6 +544,22 @@ fun KnowledgeGraphIndexingCard(
                                     )
                                 )
                             }
+                            hasFailuresToRetry -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Retry failed",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Retry (${numberFormat.format(failedCount)})",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                )
+                            }
                             isCompleted -> {
                                 Icon(
                                     imageVector = Icons.Outlined.Refresh,
@@ -533,7 +585,7 @@ fun KnowledgeGraphIndexingCard(
                                 )
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "Start",
+                                    text = if (hasPartialProgress) "Start ($progressPercent%)" else "Start",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -610,6 +662,10 @@ fun KnowledgeGraphIndexingCard(
                         itemWordSingular = "item",
                         itemWordPlural = "items",
                         failedVerb = "failed",
+                        primaryActionLabel = if (failedCount > 0 && isAiReady && !isTaskActive && !isClearing) "Retry" else null,
+                        onPrimaryAction = if (failedCount > 0 && isAiReady && !isTaskActive && !isClearing) {
+                            { startEnrichRemaining() }
+                        } else null,
                         onDismiss = if (!lastError.isNullOrBlank()) {
                             {
                                 lastError = null
@@ -778,12 +834,26 @@ fun KnowledgeGraphIndexingCard(
                                     )
                                 )
                             }
+                            if (hasPartialProgress) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Continue",
+                                        leadingIcon = Icons.Outlined.PlayArrow,
+                                        enabled = isAiReady && !isTaskActive && !isClearing && eligibleItemCount > 0,
+                                        onClick = { startEnrichRemaining() },
+                                        testTag = "knowledge_graph_action_continue"
+                                    )
+                                )
+                            }
                             add(
                                 IndexingCardAction(
-                                    label = if (isCompleted) "Rebuild" else "Build",
+                                    label = if (isCompleted || hasPartialProgress) "Rebuild" else "Build",
                                     leadingIcon = Icons.Outlined.Refresh,
-                                    enabled = isAiReady && !isTaskActive && !isClearing,
-                                    onClick = { startRebuildFromVault() },
+                                    enabled = isAiReady && !isTaskActive && !isClearing && eligibleItemCount > 0,
+                                    onClick = {
+                                        if (isCompleted || hasPartialProgress) startRebuildFromVault()
+                                        else startEnrichRemaining()
+                                    },
                                     testTag = "knowledge_graph_action_rebuild"
                                 )
                             )

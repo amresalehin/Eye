@@ -461,6 +461,15 @@ object KnowledgeGraphExtractor {
 
     private const val ENRICHED_PREFS = "kg_enriched_sources"
 
+    fun getEnrichedFingerprints(context: Context): Map<String, String> {
+        val prefs = context.applicationContext.getSharedPreferences(ENRICHED_PREFS, Context.MODE_PRIVATE)
+        val out = HashMap<String, String>(prefs.all.size)
+        for ((k, v) in prefs.all) {
+            if (v is String) out[k] = v
+        }
+        return out
+    }
+
     fun isSourceEnriched(context: Context, sourceUri: String, fingerprint: String): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(ENRICHED_PREFS, Context.MODE_PRIVATE)
         val saved = prefs.getString(sourceUri, null) ?: return false

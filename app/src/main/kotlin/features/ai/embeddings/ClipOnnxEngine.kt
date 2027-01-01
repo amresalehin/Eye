@@ -10,6 +10,7 @@ import android.util.LruCache
 import com.amresalehin.emre.people.engine.FaceImageDecoder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.math.min
 import com.amresalehin.emre.ai.gallery3d.*
@@ -38,6 +39,7 @@ object ClipOnnxEngine {
     @Volatile private var hfTokenizer: HuggingFaceTokenizer? = null
 
     private val textEmbeddingCache = object : LruCache<String, FloatArray>(32) {}
+    private val batchUnsupportedProfiles = ConcurrentHashMap.newKeySet<String>()
 
     private class VisionScratchBuffers {
         var pixels: IntArray = IntArray(0)
@@ -65,7 +67,7 @@ object ClipOnnxEngine {
             setIntraOpNumThreads(threads)
             setInterOpNumThreads(1)
             setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
             runCatching { setMemoryPatternOptimization(true) }
             runCatching { setCPUArenaAllocator(true) }
             runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
@@ -385,8 +387,10 @@ object ClipOnnxEngine {
         profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
     ): List<FloatArray?> {
         if (bitmaps.isEmpty()) return emptyList()
-        if (bitmaps.size == 1) {
-            return listOf(runCatching { encodeImageBitmap(context, bitmaps[0], profile) }.getOrNull())
+        if (bitmaps.size == 1 || profile.visionModelId in batchUnsupportedProfiles) {
+            return bitmaps.map { bmp ->
+                runCatching { encodeImageBitmap(context, bmp, profile) }.getOrNull()
+            }
         }
 
         val targetSize = profile.imageSize
@@ -440,6 +444,10 @@ object ClipOnnxEngine {
                     tensor.close()
                 }
             }
+        }.onFailure { err ->
+            if (err !is OutOfMemoryError && err !is kotlinx.coroutines.CancellationException) {
+                batchUnsupportedProfiles.add(profile.visionModelId)
+            }
         }.getOrNull()
 
         if (batchResult != null && batchResult.size == batchCount) {
@@ -466,6 +474,7 @@ object ClipOnnxEngine {
         val writeLock = sessionLock.writeLock()
         writeLock.lock()
         try {
+            batchUnsupportedProfiles.remove(profile.visionModelId)
             if (activeVisionProfile == profile) {
                 runCatching { visionSession?.close() }
                 visionSession = null
@@ -500,6 +509,7 @@ object ClipOnnxEngine {
             activeVisionProfile = null
             activeTextProfile = null
             textEmbeddingCache.evictAll()
+            batchUnsupportedProfiles.clear()
         } finally {
             writeLock.unlock()
         }

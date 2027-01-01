@@ -59,7 +59,7 @@ object MediaKnowledgeEmbedder {
                         setIntraOpNumThreads(threads)
                         setInterOpNumThreads(1)
                         setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
-                        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                        setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
                         runCatching { setMemoryPatternOptimization(true) }
                         // Disable unbounded CPU arena so ONNX releases temporary native buffers
                         // instead of hoarding peak-spike RAM across long background indexing runs.

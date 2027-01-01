@@ -37,6 +37,7 @@ import com.amresalehin.emre.notes.KnowledgeLinkStore
 import com.amresalehin.emre.notes.KnowledgeUri
 import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -147,6 +148,8 @@ internal class SemanticIndexingRunner(
             task = TASK_SEMANTIC,
             running = true,
             paused = runnerContext.isPaused(TASK_SEMANTIC),
+            currentItemName = "Preparing…",
+            currentItemStatus = "Scanning library…",
             error = null
         )
 
@@ -157,19 +160,50 @@ internal class SemanticIndexingRunner(
 
         val clipStore = SemanticEmbeddingStore.getInstance(appCtx)
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
-        // Single MediaStore scan (eliminates previous double loadMedia() RAM spike)
-        val rawLoadResult = runCatching { MediaRepository(appCtx.contentResolver).loadMediaOrThrow() }
+        // Load MediaStore, preferences, and existing index tables in parallel (single DB read each).
+        val (rawLoadResult, hiddenUris, binUris, initialClipUris, initialKnowledgeHashes) = coroutineScope {
+            val mediaDeferred = async(Dispatchers.IO) {
+                runCatching { MediaRepository(appCtx.contentResolver).loadMediaOrThrow() }
+            }
+            val prefsRepo = PreferencesRepository.getInstance(appCtx)
+            val hiddenDeferred = async(Dispatchers.IO) {
+                runCatching { prefsRepo.hidden.first() }.getOrDefault(emptySet())
+            }
+            val binDeferred = async(Dispatchers.IO) {
+                runCatching { prefsRepo.bin.first() }.getOrDefault(emptySet())
+            }
+            val clipDeferred = async(Dispatchers.IO) {
+                if (rescanAll) emptySet() else clipStore.getIndexedUris(profile.visionModelId)
+            }
+            val kbDeferred = async(Dispatchers.IO) {
+                if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
+            }
+            Tuple5(
+                mediaDeferred.await(),
+                hiddenDeferred.await(),
+                binDeferred.await(),
+                clipDeferred.await(),
+                kbDeferred.await()
+            )
+        }
         val mediaLoadOk = rawLoadResult.isSuccess
-        val prefsRepo = PreferencesRepository.getInstance(appCtx)
-        val hiddenUris = runCatching { prefsRepo.hidden.first() }.getOrDefault(emptySet())
-        val binUris = runCatching { prefsRepo.bin.first() }.getOrDefault(emptySet())
         val visibleMedia = rawLoadResult.getOrNull()
             ?.filterNot { it.isTrashed || it.uri in hiddenUris || it.uri in binUris }
             ?: runnerContext.loadAllVisibleMedia()
         val visibleUriSet = visibleMedia.mapTo(HashSet(visibleMedia.size)) { it.uri }
 
-        if (mediaLoadOk && visibleUriSet.isNotEmpty()) {
-            pruneStaleEmbeddings(appCtx, clipStore, knowledgeStore, profile, visibleUriSet)
+        val (prunedClipUris, prunedKnowledgeHashes) = if (!rescanAll && mediaLoadOk && visibleUriSet.isNotEmpty()) {
+            pruneStaleEmbeddingsFromLoaded(
+                appCtx = appCtx,
+                clipStore = clipStore,
+                knowledgeStore = knowledgeStore,
+                profile = profile,
+                visibleUriSet = visibleUriSet,
+                indexedClipUris = initialClipUris,
+                indexedKnowledgeHashes = initialKnowledgeHashes
+            )
+        } else {
+            initialClipUris to initialKnowledgeHashes
         }
 
         val allMedia = SemanticIndexingSettings.filterMediaForSemanticIndexing(
@@ -186,9 +220,9 @@ internal class SemanticIndexingRunner(
             resetForRescan(appCtx, clipStore, knowledgeStore, profile, allMedia)
         }
 
-        val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris(profile.visionModelId)
+        val alreadyClip = if (rescanAll) emptySet() else prunedClipUris
         val alreadyFailedClip = if (rescanAll) emptySet() else clipStore.getFailedUris(profile.visionModelId)
-        val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
+        val existingHashes = if (rescanAll) emptyMap() else prunedKnowledgeHashes
         val existingFailedKnowledgeHashes = if (rescanAll) emptyMap() else knowledgeStore.getFailedHashes(profile.knowledgeModelId)
 
         val pendingVision = allMedia.filter { item ->
@@ -203,7 +237,18 @@ internal class SemanticIndexingRunner(
                 hasKb && hasVis
             }
         }
-        var processed = initialCompleted
+        var fullyCompleted = initialCompleted
+        var visionOnlyDone = 0
+        val visionOnlyUris = HashSet<String>(pendingVision.size)
+        fun reportedProcessed(): Int {
+            val weighted = fullyCompleted + (visionOnlyDone * 3) / 4
+            return if (hasKnowledge && fullyCompleted < total) {
+                weighted.coerceAtMost((total - 1).coerceAtLeast(0))
+            } else {
+                weighted.coerceAtMost(total)
+            }
+        }
+        var processed = reportedProcessed()
         var firstError: String? = null
         var fatalFailure: Throwable? = null
 
@@ -213,6 +258,8 @@ internal class SemanticIndexingRunner(
             paused = runnerContext.isPaused(TASK_SEMANTIC),
             processed = processed,
             total = total,
+            currentItemName = if (pendingVision.isNotEmpty()) pendingVision.first().name else allMedia.first().name,
+            currentItemStatus = if (pendingVision.isNotEmpty()) "Loading visual model…" else "Preparing text index…",
             error = null
         )
         runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total, force = true)
@@ -424,24 +471,26 @@ internal class SemanticIndexingRunner(
                             for (entry in microBatch) {
                                 val hasKbDone = !hasKnowledge || (!rescanAll && (entry.item.uri in existingHashes || entry.item.uri in existingFailedKnowledgeHashes))
                                 if (hasKbDone) {
-                                    processed = (processed + 1).coerceAtMost(total)
+                                    fullyCompleted = (fullyCompleted + 1).coerceAtMost(total)
+                                } else if (visionOnlyUris.add(entry.item.uri)) {
+                                    visionOnlyDone++
                                 }
                                 visitedVision++
                             }
+                            processed = reportedProcessed()
                             val lastItemName = microBatch.last().item.name
                             yield()
-                            if (visitedVision <= 5 || visitedVision % 4 == 0 || visitedVision >= pendingVision.size) {
-                                runnerContext.updateState(
-                                    task = TASK_SEMANTIC,
-                                    running = true,
-                                    paused = runnerContext.isPaused(TASK_SEMANTIC),
-                                    processed = processed,
-                                    total = total,
-                                    currentItemName = lastItemName,
-                                    error = firstError
-                                )
-                                runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
-                            }
+                            runnerContext.updateState(
+                                task = TASK_SEMANTIC,
+                                running = true,
+                                paused = runnerContext.isPaused(TASK_SEMANTIC),
+                                processed = processed,
+                                total = total,
+                                currentItemName = lastItemName,
+                                currentItemStatus = "Visual indexing ($visitedVision/${pendingVision.size})",
+                                error = firstError
+                            )
+                            runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
                         }
                     } finally {
                         producer.cancel()
@@ -461,13 +510,38 @@ internal class SemanticIndexingRunner(
         // Phase 2: Knowledge text embedding with bulk metadata load, cross-document chunk batching,
         // and batched SQLite/FTS5 commits (zero N+1 queries and zero artificial item caps).
         if (hasKnowledge && fatalFailure == null) {
-            val metadata = snapshotAuxiliaryMetadata(appCtx, allMedia)
-            PlaceLocationResolver.hydrateFromDisk(appCtx)
-            val cachedLocationsForKnowledge = runCatching {
-                PhotoMapLocationCache.getInstance(appCtx).loadAll()
-            }.getOrDefault(emptyMap())
-            val allOcrTexts = TesseractOcr.readAllCachedTexts(appCtx)
-            val allNotes = runCatching { MediaNoteStore.getInstance(appCtx).getAllNotes() }.getOrDefault(emptyMap())
+            runnerContext.updateState(
+                task = TASK_SEMANTIC,
+                running = true,
+                paused = runnerContext.isPaused(TASK_SEMANTIC),
+                processed = processed,
+                total = total,
+                currentItemStatus = "Preparing text index…",
+                error = firstError
+            )
+            val (metadata, cachedLocationsForKnowledge, allOcrTexts, allNotes, synthesizedMediaUris) = coroutineScope {
+                val metaDef = async(Dispatchers.IO) { snapshotAuxiliaryMetadata(appCtx, allMedia) }
+                val locDef = async(Dispatchers.IO) {
+                    PlaceLocationResolver.hydrateFromDisk(appCtx)
+                    runCatching { PhotoMapLocationCache.getInstance(appCtx).loadAll() }.getOrDefault(emptyMap())
+                }
+                val ocrDef = async(Dispatchers.IO) { TesseractOcr.readAllCachedTexts(appCtx) }
+                val notesDef = async(Dispatchers.IO) {
+                    runCatching { MediaNoteStore.getInstance(appCtx).getAllNotes() }.getOrDefault(emptyMap())
+                }
+                val synthDef = async(Dispatchers.IO) {
+                    runCatching {
+                        knowledgeStore.listIndexedDocuments(
+                            modelId = profile.knowledgeModelId,
+                            onlyFilesAndNotes = false,
+                            limit = Int.MAX_VALUE
+                        ).filter {
+                            com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
+                        }.mapTo(HashSet()) { it.mediaUri }
+                    }.getOrDefault(emptySet())
+                }
+                Tuple5(metaDef.await(), locDef.await(), ocrDef.await(), notesDef.await(), synthDef.await())
+            }
 
             val pendingDocBatch = ArrayList<Pair<MediaItem, MediaKnowledgeDocument>>(KNOWLEDGE_DOC_BATCH_SIZE)
             var pendingChunkCount = 0
@@ -547,15 +621,7 @@ internal class SemanticIndexingRunner(
                 if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
             }
 
-            val synthesizedMediaUris = runCatching {
-                knowledgeStore.listIndexedDocuments(
-                    modelId = profile.knowledgeModelId,
-                    onlyFilesAndNotes = false,
-                    limit = Int.MAX_VALUE
-                ).filter {
-                    com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
-                }.mapTo(HashSet()) { it.mediaUri }
-            }.getOrDefault(emptySet())
+
 
             var visitedKnowledge = 0
             try {
@@ -568,7 +634,9 @@ internal class SemanticIndexingRunner(
                     if (item.uri in synthesizedMediaUris) {
                         val clipDone = item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris
                         if (clipDone && !wasAlreadyCounted) {
-                            processed = (processed + 1).coerceAtMost(total)
+                            if (visionOnlyUris.remove(item.uri)) visionOnlyDone = (visionOnlyDone - 1).coerceAtLeast(0)
+                            fullyCompleted = (fullyCompleted + 1).coerceAtMost(total)
+                            processed = reportedProcessed()
                         }
                         visitedKnowledge++
                         continue
@@ -606,11 +674,13 @@ internal class SemanticIndexingRunner(
 
                     val clipDone = item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris
                     if (clipDone && !wasAlreadyCounted) {
-                        processed = (processed + 1).coerceAtMost(total)
+                        if (visionOnlyUris.remove(item.uri)) visionOnlyDone = (visionOnlyDone - 1).coerceAtLeast(0)
+                        fullyCompleted = (fullyCompleted + 1).coerceAtMost(total)
+                        processed = reportedProcessed()
                     }
                     visitedKnowledge++
                     if (visitedKnowledge % 8 == 0) yield()
-                    if (visitedKnowledge <= 5 || visitedKnowledge % 8 == 0 || visitedKnowledge == total) {
+                    if (visitedKnowledge <= 5 || visitedKnowledge % 4 == 0 || visitedKnowledge == total) {
                         runnerContext.updateState(
                             task = TASK_SEMANTIC,
                             running = true,
@@ -618,6 +688,7 @@ internal class SemanticIndexingRunner(
                             processed = processed,
                             total = total,
                             currentItemName = item.name,
+                            currentItemStatus = "Text indexing ($visitedKnowledge/$total)",
                             error = firstError
                         )
                         runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
@@ -634,25 +705,36 @@ internal class SemanticIndexingRunner(
         return firstError
     }
 
-    private fun pruneStaleEmbeddings(
+    private fun pruneStaleEmbeddingsFromLoaded(
         appCtx: Context,
         clipStore: SemanticEmbeddingStore,
         knowledgeStore: MediaKnowledgeStore,
         profile: SemanticModelProfile,
-        visibleUriSet: Set<String>
-    ) {
-        val staleClipUris = clipStore.getIndexedUris(profile.visionModelId).filter { it !in visibleUriSet }
-        if (staleClipUris.isNotEmpty()) {
+        visibleUriSet: Set<String>,
+        indexedClipUris: Set<String>,
+        indexedKnowledgeHashes: Map<String, String>
+    ): Pair<Set<String>, Map<String, String>> {
+        val staleClipUris = indexedClipUris.filter { it !in visibleUriSet }
+        val cleanClipUris = if (staleClipUris.isNotEmpty()) {
             clipStore.deleteBatch(staleClipUris, profile.visionModelId)
+            indexedClipUris - staleClipUris.toSet()
+        } else {
+            indexedClipUris
         }
-        val staleKnowledgeUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys.filter { uri ->
+        val staleKnowledgeUris = indexedKnowledgeHashes.keys.filter { uri ->
             KnowledgeUri.kindOf(uri) == KnowledgeKind.MEDIA && uri !in visibleUriSet
         }
-        if (staleKnowledgeUris.isNotEmpty()) {
+        val cleanKnowledgeHashes = if (staleKnowledgeUris.isNotEmpty()) {
             knowledgeStore.deleteBatch(staleKnowledgeUris, profile.knowledgeModelId)
             runCatching { KnowledgeLinkStore.getInstance(appCtx).deleteSources(staleKnowledgeUris) }
+            indexedKnowledgeHashes - staleKnowledgeUris.toSet()
+        } else {
+            indexedKnowledgeHashes
         }
+        return cleanClipUris to cleanKnowledgeHashes
     }
+
+    private data class Tuple5<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
 
     private fun resetForRescan(
         appCtx: Context,

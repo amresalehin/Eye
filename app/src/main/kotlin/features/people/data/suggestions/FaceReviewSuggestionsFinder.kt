@@ -9,6 +9,7 @@ import com.amresalehin.emre.people.data.FaceStoreEvents
 import com.amresalehin.emre.people.data.PersonReviewSuggestion
 import com.amresalehin.emre.people.data.ReviewSuggestionsCacheEntry
 import com.amresalehin.emre.people.data.StoredFace
+import com.amresalehin.emre.people.engine.InlineFaceAssigner
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
@@ -186,6 +187,22 @@ internal class FaceReviewSuggestionsFinder(
         // 5. Scan cluster_summary ONCE and build inverted map: candidateClusterId -> matching target person indices
         val minDot = (1.0 - maxDistance).toFloat()
         val pruneMinDot = (1.0 - (maxDistance + CLUSTER_PRUNE_MARGIN).coerceAtMost(0.95)).toFloat()
+        val baseDim = activeProtos.firstOrNull { it.centroid.isNotEmpty() }?.centroid?.size ?: 0
+        val useSimHash = baseDim > 0 && pCount > InlineFaceAssigner.SIMHASH_MIN_SLOTS
+        val simHashBasis = if (useSimHash) InlineFaceAssigner.buildSimHashBasis(baseDim) else IntArray(0)
+        val personProtoHashes = if (useSimHash) {
+            Array(pCount) { i ->
+                val p = activeProtos[i]
+                if (p.centroid.size == baseDim) {
+                    LongArray(p.prototypes.size) { k -> InlineFaceAssigner.computeSimHash64(p.prototypes[k], simHashBasis) }
+                } else {
+                    LongArray(0)
+                }
+            }
+        } else {
+            emptyArray()
+        }
+
         val candidateClusterToTargets = LinkedHashMap<String, IntArray>()
         db.rawQuery(
             """
@@ -206,6 +223,7 @@ internal class FaceReviewSuggestionsFinder(
                 if (rawAvg.isEmpty()) continue
                 val normAvg = FaceClusterStore.normalize(rawAvg)
                 val dim = normAvg.size
+                val avgHash = if (useSimHash && dim == baseDim) InlineFaceAssigner.computeSimHash64(normAvg, simHashBasis) else 0L
 
                 var matchCount = 0
                 for (i in 0 until pCount) {
@@ -213,6 +231,19 @@ internal class FaceReviewSuggestionsFinder(
                     if (clusterOwnerPid != null && (clusterOwnerPid == activeIds[i] || clusterOwnerPid in dismissedOtherByIdx[i])) continue
                     val proto = activeProtos[i]
                     if (proto.centroid.size != dim) continue
+                    if (useSimHash && dim == baseDim) {
+                        val hashes = personProtoHashes[i]
+                        if (hashes.isNotEmpty()) {
+                            var anyHashClose = false
+                            for (h in hashes) {
+                                if (InlineFaceAssigner.hammingDistance(avgHash, h) <= InlineFaceAssigner.SIMHASH_MAX_HAMMING) {
+                                    anyHashClose = true
+                                    break
+                                }
+                            }
+                            if (!anyHashClose) continue
+                        }
+                    }
                     val bestDot = bestPrototypeDot(proto, normAvg)
                     if (bestDot >= pruneMinDot) {
                         matchedBuf[matchCount++] = i

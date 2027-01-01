@@ -1,6 +1,7 @@
 package com.amresalehin.emre.people.data
 
 import com.amresalehin.emre.people.engine.FaceClustering
+import com.amresalehin.emre.people.engine.InlineFaceAssigner
 import com.amresalehin.emre.people.engine.RawFaceDetection
 import com.amresalehin.emre.people.engine.YoloFaceConstants
 
@@ -18,6 +19,21 @@ interface FaceClusterIngestionContract {
         engineId: String = YoloFaceConstants.ENGINE_ID,
         modelVersion: String = YoloFaceConstants.MODEL_VERSION
     )
+    fun loadInlineAssignerSeeds(
+        engineId: String = YoloFaceConstants.ENGINE_ID
+    ): List<InlineFaceAssigner.ClusterSeed>
+    fun commitInlineAssignedBatch(
+        entries: List<FaceClusterStore.MediaFacesBatchEntry>,
+        dirtySummaries: List<InlineFaceAssigner.DirtyClusterSummary>,
+        merges: List<InlineFaceAssigner.ClusterMerge> = emptyList(),
+        engineId: String = YoloFaceConstants.ENGINE_ID,
+        modelVersion: String = YoloFaceConstants.MODEL_VERSION,
+        hasDeferredBorderFaces: Boolean = false
+    )
+    fun runDeferredBorderRescuePass(
+        assigner: InlineFaceAssigner,
+        engineId: String = YoloFaceConstants.ENGINE_ID
+    ): Int
     fun markMediaFailed(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID,
@@ -116,6 +132,21 @@ internal class FaceClusterIngestionAdapter(
         entries: List<FaceClusterStore.MediaFacesBatchEntry>,
         engineId: String,
         modelVersion: String) = ingestionDao.replaceFacesForMediaBatch(entries, engineId, modelVersion)
+    override fun loadInlineAssignerSeeds(
+        engineId: String
+    ): List<InlineFaceAssigner.ClusterSeed> = ingestionDao.loadInlineAssignerSeeds(engineId)
+    override fun commitInlineAssignedBatch(
+        entries: List<FaceClusterStore.MediaFacesBatchEntry>,
+        dirtySummaries: List<InlineFaceAssigner.DirtyClusterSummary>,
+        merges: List<InlineFaceAssigner.ClusterMerge>,
+        engineId: String,
+        modelVersion: String,
+        hasDeferredBorderFaces: Boolean
+    ) = ingestionDao.commitInlineAssignedBatch(entries, dirtySummaries, merges, engineId, modelVersion, hasDeferredBorderFaces)
+    override fun runDeferredBorderRescuePass(
+        assigner: InlineFaceAssigner,
+        engineId: String
+    ): Int = ingestionDao.runDeferredBorderRescuePass(assigner, engineId)
     override fun markMediaFailed(
         mediaUri: String,
         engineId: String,

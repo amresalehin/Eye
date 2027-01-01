@@ -149,7 +149,8 @@ class FaceClusterStore private constructor(
         val creationTimeMs: Long = System.currentTimeMillis(),
         val mediaModifiedSec: Long = 0L,
         val status: String = "DONE",
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        val assignedClusterIds: List<String?> = emptyList()
     )
 
 

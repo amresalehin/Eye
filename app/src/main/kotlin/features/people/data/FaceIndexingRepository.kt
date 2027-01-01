@@ -13,6 +13,7 @@ import com.amresalehin.emre.people.engine.FaceClustering
 import com.amresalehin.emre.people.engine.FaceEngine
 import com.amresalehin.emre.people.engine.FaceEngineFactory
 import com.amresalehin.emre.people.engine.FaceImageDecoder
+import com.amresalehin.emre.people.engine.InlineFaceAssigner
 import com.amresalehin.emre.people.engine.PetRecognitionEngine
 import com.amresalehin.emre.people.engine.RawFaceDetection
 import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
@@ -52,7 +53,8 @@ data class FaceIndexProgress(
  *    - 1 ONNX inference consumer runs XNNPACK-accelerated detection + batched 5-point embedding
  *    - 1 async thumbnail writer persists 256x256 JPEG avatar crops off the inference thread
  *    - Batched SQLite transactions commit 16 items per transaction
- * 3. Runs adaptive incremental clustering (`FaceClustering.clusterIncrementally`)
+ * 3. Assigns each face inline during inference via low-RAM [InlineFaceAssigner] (~2-3 MB cap)
+ *    with a chunked end-of-scan border-rescue pass for deferred blurry faces
  */
 class FaceIndexingRepository(
     private val context: Context,
@@ -166,18 +168,26 @@ class FaceIndexingRepository(
         }
 
         engineFactory.create(appContext).use { engine ->
-            var newlyDetectedSinceCluster = 0
-            var clusterTriggerThreshold = INITIAL_CLUSTER_TRIGGER
+            val inlineAssigner = InlineFaceAssigner(
+                distanceThreshold = recognitionDistance.toDouble(),
+                seeds = activeStore.loadInlineAssignerSeeds(engineId)
+            )
+            var deferredBorderFaces = 0
             var runningTotalFaces = activeStore.indexedFaceCount(engineId)
             var lastProgressEmitMs = 0L
             val pendingDbBatch = ArrayList<FaceClusterStore.MediaFacesBatchEntry>(DB_BATCH_SIZE)
 
             fun flushDbBatch() {
-                if (pendingDbBatch.isNotEmpty()) {
-                    activeStore.replaceFacesForMediaBatch(
+                val dirtySummaries = inlineAssigner.drainDirtySummaries()
+                val merges = inlineAssigner.drainPendingMerges()
+                if (pendingDbBatch.isNotEmpty() || dirtySummaries.isNotEmpty() || merges.isNotEmpty()) {
+                    activeStore.commitInlineAssignedBatch(
                         entries = pendingDbBatch.toList(),
+                        dirtySummaries = dirtySummaries,
+                        merges = merges,
                         engineId = engineId,
-                        modelVersion = engine.modelVersion
+                        modelVersion = engine.modelVersion,
+                        hasDeferredBorderFaces = deferredBorderFaces > 0
                     )
                     pendingDbBatch.clear()
                 }
@@ -277,18 +287,28 @@ class FaceIndexingRepository(
                                         }
                                     }
                                 }
+                                val videoFaceIds = if (detections.isEmpty()) emptyList() else List(detections.size) { idx ->
+                                    faceKey(engineId, item.uri, idx)
+                                }
+                                val videoClusters = inlineAssigner.assignPhoto(
+                                    detections = detections,
+                                    isVideo = true,
+                                    creationTimeMs = creationTimeMs,
+                                    faceIds = videoFaceIds
+                                )
+                                deferredBorderFaces += videoClusters.count { it == null }
                                 pendingDbBatch.add(
                                     FaceClusterStore.MediaFacesBatchEntry(
                                         mediaUri = item.uri,
                                         detections = detections,
-                                        creationTimeMs = creationTimeMs
+                                        creationTimeMs = creationTimeMs,
+                                        assignedClusterIds = videoClusters
                                     )
                                 )
                                 if (detections.isNotEmpty()) {
                                     facesFound += detections.size
                                     runningTotalFaces += detections.size
                                     photosWithFaces++
-                                    newlyDetectedSinceCluster += detections.size
                                 }
                             } else {
                                 val decoded = ready.decoded
@@ -304,11 +324,22 @@ class FaceIndexingRepository(
                                                 }
                                             }
                                         }
+                                        val photoFaceIds = if (detections.isEmpty()) emptyList() else List(detections.size) { idx ->
+                                            faceKey(engineId, item.uri, idx)
+                                        }
+                                        val photoClusters = inlineAssigner.assignPhoto(
+                                            detections = detections,
+                                            isVideo = false,
+                                            creationTimeMs = creationTimeMs,
+                                            faceIds = photoFaceIds
+                                        )
+                                        deferredBorderFaces += photoClusters.count { it == null }
                                         pendingDbBatch.add(
                                             FaceClusterStore.MediaFacesBatchEntry(
                                                 mediaUri = item.uri,
                                                 detections = detections,
-                                                creationTimeMs = creationTimeMs
+                                                creationTimeMs = creationTimeMs,
+                                                assignedClusterIds = photoClusters
                                             )
                                         )
                                         if (detections.isNotEmpty()) {
@@ -334,7 +365,6 @@ class FaceIndexingRepository(
                                             facesFound += detections.size
                                             runningTotalFaces += detections.size
                                             photosWithFaces++
-                                            newlyDetectedSinceCluster += detections.size
                                         }
                                     } finally {
                                         if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
@@ -354,8 +384,9 @@ class FaceIndexingRepository(
 
                         val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
                         val scanPct = if (candidates.isNotEmpty()) ((processed * 100) / candidates.size).coerceIn(0, 100) else 100
-                        if (newlyDetectedSinceCluster >= clusterTriggerThreshold) {
-                            flushDbBatch()
+                        val now = System.currentTimeMillis()
+                        if (processed == 1 || processed == candidates.size || (now - lastProgressEmitMs) >= PROGRESS_THROTTLE_MS) {
+                            lastProgressEmitMs = now
                             onProgress(
                                 FaceIndexProgress(
                                     processed = processed,
@@ -364,40 +395,12 @@ class FaceIndexingRepository(
                                     photosWithFaces = photosWithFaces,
                                     failed = failed,
                                     currentItemName = itemName,
-                                    currentItemStatus = "Grouping faces…",
-                                    groupingStatus = "Grouping people…",
+                                    currentItemStatus = "$processed / ${candidates.size}",
                                     detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
                                     embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                                    clusteringStage = StageProgress(StageState.RUNNING, 0, runningTotalFaces, 0)
+                                    clusteringStage = StageProgress(StageState.RUNNING, runningTotalFaces, runningTotalFaces, scanPct)
                                 )
                             )
-                            activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
-                            newlyDetectedSinceCluster = 0
-                            // Ramp clustering interval so large libraries don't re-cluster every 32 faces
-                            clusterTriggerThreshold = when {
-                                clusterTriggerThreshold < MID_CLUSTER_TRIGGER -> MID_CLUSTER_TRIGGER
-                                else -> MAX_CLUSTER_TRIGGER
-                            }
-                            lastProgressEmitMs = System.currentTimeMillis()
-                        } else {
-                            val now = System.currentTimeMillis()
-                            if (processed == 1 || processed == candidates.size || (now - lastProgressEmitMs) >= PROGRESS_THROTTLE_MS) {
-                                lastProgressEmitMs = now
-                                onProgress(
-                                    FaceIndexProgress(
-                                        processed = processed,
-                                        total = candidates.size,
-                                        facesFound = facesFound,
-                                        photosWithFaces = photosWithFaces,
-                                        failed = failed,
-                                        currentItemName = itemName,
-                                        currentItemStatus = "$processed / ${candidates.size}",
-                                        detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                                        embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                                        clusteringStage = StageProgress(StageState.PENDING, 0, runningTotalFaces, 0)
-                                    )
-                                )
-                            }
                         }
                     }
                 } finally {
@@ -409,24 +412,11 @@ class FaceIndexingRepository(
 
             val currentTotalFaces = activeStore.indexedFaceCount(engineId)
             finalClusteringStage = StageProgress(StageState.COMPLETED, currentTotalFaces, currentTotalFaces, 100)
-            if (newlyDetectedSinceCluster > 0 || activeStore.unassignedFaceCount(engineId) > 0 || activeStore.isGroupingRequired(engineId)) {
+            if (deferredBorderFaces > 0 || activeStore.unassignedFaceCount(engineId) > 0) {
+                runCatching { activeStore.runDeferredBorderRescuePass(inlineAssigner, engineId) }
+            }
+            if (facesFound > 0 || deferredBorderFaces > 0 || activeStore.isGroupingRequired(engineId)) {
                 val totalFaces = currentTotalFaces
-                onProgress(
-                    FaceIndexProgress(
-                        processed = processed,
-                        total = candidates.size,
-                        facesFound = facesFound,
-                        photosWithFaces = photosWithFaces,
-                        failed = failed,
-                        currentItemStatus = "Grouping people…",
-                        groupingStatus = "Grouping people…",
-                        detectionStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-                        embeddingStage = StageProgress(StageState.COMPLETED, processed, candidates.size, 100),
-                        clusteringStage = StageProgress(StageState.RUNNING, 0, totalFaces, 0)
-                    )
-                )
-                activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
-                runCatching { activeStore.runMissingFacesRefinementPass(recognitionDistance.toDouble(), engineId) }
                 val peopleCount = activeStore.personCount(engineId)
                 activeStore.ensurePersonCovers(engineId)
                 activeStore.markGroupingCompleted(
@@ -438,7 +428,7 @@ class FaceIndexingRepository(
                 )
                 runCatching { activeStore.precomputeAllSuggestions(engineId) }
                 FaceStoreEvents.notifyAllUpdated()
-                finalGroupingStatus = "Grouping complete · $peopleCount people"
+                finalGroupingStatus = "Grouped live · $peopleCount people"
                 finalClusteringStage = StageProgress(StageState.COMPLETED, totalFaces, totalFaces, 100)
             }
 
@@ -536,9 +526,6 @@ class FaceIndexingRepository(
         private const val PREFETCH_BUFFER_SIZE = 4
         private const val THUMB_WRITER_BUFFER_SIZE = 16
         private const val DB_BATCH_SIZE = 32
-        private const val INITIAL_CLUSTER_TRIGGER = 64
-        private const val MID_CLUSTER_TRIGGER = 256
-        private const val MAX_CLUSTER_TRIGGER = 1024
         private const val PROGRESS_THROTTLE_MS = 150L
         private const val VIDEO_FRAME_MAX_DIM = 960
         private const val PHOTO_FACE_TIMEOUT_MS = 45_000L

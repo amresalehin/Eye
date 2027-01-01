@@ -9,6 +9,7 @@ import com.amresalehin.emre.people.data.FaceStoreEvents
 import com.amresalehin.emre.people.data.MergeSuggestion
 import com.amresalehin.emre.people.data.MergeSuggestionsCacheEntry
 import com.amresalehin.emre.people.data.PersonSummary
+import com.amresalehin.emre.people.engine.InlineFaceAssigner
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
@@ -171,6 +172,25 @@ internal class FaceMergeSuggestionsFinder(
         // Only inspect secondary prototypes when global centroids are at least plausibly close
         val protoGateDot = (minDot - PROTO_CENTROID_GATE_SLACK).coerceAtLeast(0.15f)
         val hasDismissed = dismissed.isNotEmpty()
+
+        // Precompute packed Int8 centroids + 64-bit SimHash signatures for fast uncapped O(P^2) pruning
+        val baseDim = centroidArr.firstOrNull { it.isNotEmpty() }?.size ?: 0
+        val useFastPrefilter = baseDim > 0 && count > InlineFaceAssigner.SIMHASH_MIN_SLOTS
+        val simHashes = if (useFastPrefilter) LongArray(count) else LongArray(0)
+        val quantBytes = if (useFastPrefilter) ByteArray(count * baseDim) else ByteArray(0)
+        val quantScales = if (useFastPrefilter) FloatArray(count) else FloatArray(0)
+        if (useFastPrefilter) {
+            val basis = InlineFaceAssigner.buildSimHashBasis(baseDim)
+            for (i in 0 until count) {
+                val cVec = centroidArr[i]
+                if (cVec.size == baseDim) {
+                    simHashes[i] = InlineFaceAssigner.computeSimHash64(cVec, basis)
+                    quantScales[i] = InlineFaceAssigner.quantizeUnitVector(cVec, quantBytes, i * baseDim)
+                }
+            }
+        }
+        val int8GateDot = (protoGateDot - 0.02f).toDouble()
+
         val suggestions = ArrayList<MergeSuggestion>()
         for (i in 0 until count) {
             val idA = idArr[i]
@@ -178,9 +198,23 @@ internal class FaceMergeSuggestionsFinder(
             val dim = centA.size
             val pA = personArr[i]
             val protosA = protosArr[i]
+            val hashA = if (useFastPrefilter && dim == baseDim) simHashes[i] else 0L
+            val scaleA = if (useFastPrefilter && dim == baseDim) quantScales[i] else 0f
+            val offA = i * baseDim
             for (j in i + 1 until count) {
                 val centB = centroidArr[j]
                 if (centB.size != dim) continue
+                if (useFastPrefilter && dim == baseDim && scaleA > 0f && quantScales[j] > 0f) {
+                    if (InlineFaceAssigner.hammingDistance(hashA, simHashes[j]) > InlineFaceAssigner.SIMHASH_MAX_HAMMING) {
+                        continue
+                    }
+                    val approxDot = InlineFaceAssigner.quantizedDot(
+                        quantBytes, offA, scaleA,
+                        quantBytes, j * baseDim, quantScales[j],
+                        baseDim
+                    )
+                    if (approxDot < int8GateDot) continue
+                }
                 val centroidDot = FaceCentroidCalculator.fastDot(centA, centB)
                 var effectiveDot = centroidDot
                 if (centroidDot < minDot && centroidDot >= protoGateDot) {

@@ -2,6 +2,7 @@ package com.amresalehin.emre.people.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.amresalehin.emre.people.engine.InlineFaceAssigner
 import com.amresalehin.emre.people.engine.RawFaceDetection
 import com.amresalehin.emre.ai.settings.AiMediaAnalysis
 import com.amresalehin.emre.people.engine.PetDetection
@@ -890,5 +891,137 @@ class FaceClusterStoreFeaturesTest {
         assertEquals(500, lru["huge"]?.size)
         assertEquals(500, lru.totalCachedItems())
     }
-}
 
+    @Test
+    fun inlineAssignment_commitsPeopleSeedsReloadsAndRescuesDeferredBorderFaces() {
+        val embA = unitVec(1f, 0f, 0f)
+        val embA2 = unitVec(0.995f, 0.08f, 0f)
+        val embABlurry = unitVec(0.99f, 0.12f, 0f)
+        val embB = unitVec(0f, 1f, 0f)
+
+        val assigner = InlineFaceAssigner(
+            distanceThreshold = 0.45,
+            seeds = store.loadInlineAssignerSeeds(engineId = engineId)
+        )
+
+        // 1. Blurry face of Person A arrives first -> deferred (clusterId == null)
+        val blurryDet = RawFaceDetection(
+            left = 0.1f, top = 0.1f, right = 0.4f, bottom = 0.4f,
+            score = 0.90f, embedding = embABlurry,
+            blurValue = YoloFaceConstants.LAPLACIAN_HARD_THRESHOLD - 10f
+        )
+        val deferredAssigned = assigner.assignPhoto(listOf(blurryDet), creationTimeMs = 1_000L)
+        assertNull(deferredAssigned.single())
+
+        // 2. Two sharp photos of Person A + one sharp photo of Person B
+        val detA1 = RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embA, blurValue = 500f)
+        val detA2 = RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embA2, blurValue = 500f)
+        val detB1 = RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embB, blurValue = 500f)
+
+        val cidA1 = assigner.assignPhoto(listOf(detA1), creationTimeMs = 10_000L)
+        val cidA2 = assigner.assignPhoto(listOf(detA2), creationTimeMs = 20_000L)
+        val cidB1 = assigner.assignPhoto(listOf(detB1), creationTimeMs = 30_000L)
+        assertEquals(cidA1.single(), cidA2.single())
+        assertNotEquals(cidA1.single(), cidB1.single())
+
+        store.commitInlineAssignedBatch(
+            entries = listOf(
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/blurry", listOf(blurryDet), 1_000L, deferredAssigned),
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/a1", listOf(detA1), 10_000L, cidA1),
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/a2", listOf(detA2), 20_000L, cidA2),
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/b1", listOf(detB1), 30_000L, cidB1)
+            ),
+            dirtySummaries = assigner.drainDirtySummaries(),
+            merges = assigner.drainPendingMerges(),
+            engineId = engineId,
+            hasDeferredBorderFaces = true
+        )
+
+        // Blurry face is currently unassigned (cluster_id IS NULL); Person A already visible with 2 faces
+        assertEquals(1, store.unassignedFaceCount(engineId))
+        val visibleBeforeRescue = store.loadVisiblePeopleCached(engineId)
+        assertEquals(1, visibleBeforeRescue.size)
+        assertEquals(2, visibleBeforeRescue.single().faceCount)
+
+        // 3. Chunked deferred border rescue attaches the blurry face to Person A
+        val rescued = store.runDeferredBorderRescuePass(assigner = assigner, engineId = engineId)
+        assertEquals(1, rescued)
+        assertEquals(0, store.unassignedFaceCount(engineId))
+        assertEquals(3, store.loadVisiblePeopleCached(engineId).single().faceCount)
+
+        // 4. Cold reload seeds from cluster_summary only (without scanning faces table)
+        val reloadedSeeds = store.loadInlineAssignerSeeds(engineId = engineId)
+        assertEquals(2, reloadedSeeds.size)
+        assertTrue(reloadedSeeds.any { it.count == 3 })
+        assertTrue(reloadedSeeds.any { it.count == 1 })
+    }
+
+    @Test
+    fun inlineAssignment_persistsMicroMergeAtomicallyInDatabase() {
+        val embA = unitVec(1f, 0f, 0f)
+        val det1 = RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embA, blurValue = 500f)
+        val det2 = RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embA, blurValue = 500f)
+
+        // Seed two separate clusters in DB first
+        store.commitInlineAssignedBatch(
+            entries = listOf(
+                FaceClusterStore.MediaFacesBatchEntry("content://mm/1", listOf(det1), 1_000L, listOf("cluster_target")),
+                FaceClusterStore.MediaFacesBatchEntry("content://mm/2", listOf(det2), 2_000L, listOf("cluster_from"))
+            ),
+            dirtySummaries = listOf(
+                InlineFaceAssigner.DirtyClusterSummary("cluster_target", embA, 1),
+                InlineFaceAssigner.DirtyClusterSummary("cluster_from", embA, 1)
+            ),
+            engineId = engineId
+        )
+
+        // Commit a micro-merge folding cluster_from -> cluster_target
+        store.commitInlineAssignedBatch(
+            entries = emptyList(),
+            dirtySummaries = listOf(InlineFaceAssigner.DirtyClusterSummary("cluster_target", embA, 2)),
+            merges = listOf(InlineFaceAssigner.ClusterMerge(fromClusterId = "cluster_from", intoClusterId = "cluster_target")),
+            engineId = engineId
+        )
+
+        val people = store.loadVisiblePeopleCached(engineId)
+        assertEquals(1, people.size)
+        assertEquals(2, people.single().faceCount)
+        assertEquals(
+            setOf("content://mm/1", "content://mm/2"),
+            store.mediaUrisForPerson(people.single().id)
+        )
+    }
+
+    @Test
+    fun streamingReclusterAll_preservesNamedLockedPeopleAndRespectsSamePhotoExclusion() {
+        val embAlice = unitVec(1f, 0f, 0f)
+        val embBob = unitVec(0f, 1f, 0f)
+
+        store.replaceFacesForMedia("content://recl/a1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embAlice, blurValue = 500f)), 1_000L, engineId)
+        store.replaceFacesForMedia("content://recl/a2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embAlice, blurValue = 500f)), 2_000L, engineId)
+        store.replaceFacesForMedia(
+            "content://recl/group",
+            listOf(
+                RawFaceDetection(0.05f, 0.1f, 0.35f, 0.4f, 0.96f, embedding = embBob, blurValue = 500f),
+                RawFaceDetection(0.55f, 0.1f, 0.85f, 0.4f, 0.96f, embedding = embBob, blurValue = 500f)
+            ),
+            5_000L,
+            engineId
+        )
+
+        store.reclusterAll(distanceThreshold = 0.25, engineId = engineId)
+        val aliceId = store.facesForMedia("content://recl/a1", engineId).first().personId!!
+        store.renamePerson(aliceId, "Alice")
+
+        // Re-running streaming reclusterAll must preserve Alice's ID & name and keep same-photo faces separate
+        store.reclusterAll(distanceThreshold = 0.25, engineId = engineId)
+        val aliceAfter = store.loadVisiblePeopleCached(engineId).firstOrNull { it.id == aliceId }
+        assertNotNull(aliceAfter)
+        assertEquals("Alice", aliceAfter!!.displayName)
+        assertEquals(2, aliceAfter.faceCount)
+
+        val groupFaces = store.facesForMedia("content://recl/group", engineId)
+        assertEquals(2, groupFaces.size)
+        assertNotEquals(groupFaces[0].clusterId, groupFaces[1].clusterId)
+    }
+}

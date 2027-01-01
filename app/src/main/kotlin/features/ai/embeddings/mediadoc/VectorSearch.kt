@@ -293,7 +293,16 @@ internal class MediaKnowledgeVectorSearchEngine(
             vecList.add(Array(cnt) { chunks[it].embedding })
             if (uriList.size >= maxDocs) break
         }
-        if (includeCrossModalPhotos && uriList.size < maxDocs) {
+        if (!onlyFilesAndNotes && uriList.size < maxDocs) {
+            for ((uri, chunks) in chunksByUri) {
+                if (chunks.isEmpty() || isDocumentUri(uri)) continue
+                uriList.add(uri)
+                isPhotoList.add(isPhotoUri(uri))
+                val cnt = minOf(chunks.size, 3)
+                vecList.add(Array(cnt) { chunks[it].embedding })
+                if (uriList.size >= maxDocs) break
+            }
+        } else if (includeCrossModalPhotos && uriList.size < maxDocs) {
             val photoCap = minOf(maxDocs, uriList.size + 160)
             for ((uri, chunks) in chunksByUri) {
                 if (chunks.isEmpty()) continue
@@ -303,15 +312,6 @@ internal class MediaKnowledgeVectorSearchEngine(
                 val cnt = minOf(chunks.size, 2)
                 vecList.add(Array(cnt) { chunks[it].embedding })
                 if (uriList.size >= photoCap) break
-            }
-        } else if (!onlyFilesAndNotes && uriList.size < maxDocs) {
-            for ((uri, chunks) in chunksByUri) {
-                if (chunks.isEmpty() || isDocumentUri(uri)) continue
-                uriList.add(uri)
-                isPhotoList.add(isPhotoUri(uri))
-                val cnt = minOf(chunks.size, 3)
-                vecList.add(Array(cnt) { chunks[it].embedding })
-                if (uriList.size >= maxDocs) break
             }
         }
         val m = uriList.size

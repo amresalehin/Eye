@@ -1820,12 +1820,19 @@ internal fun AiKnowledgeIndexingScreen(
     LaunchedEffect(docRefreshTick) {
         val loaded = withContext(Dispatchers.IO) {
             val profile = SemanticIndexingSettings.getSelectedProfile(context)
+            val kbCfg = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(context)
+            val includeMedia = com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbCfg)
             val docs = runCatching {
                 MediaKnowledgeStore.getInstance(context).listIndexedDocuments(
                     modelId = profile.knowledgeModelId,
-                    onlyFilesAndNotes = true,
-                    limit = 100
-                )
+                    onlyFilesAndNotes = !includeMedia,
+                    limit = if (includeMedia) Int.MAX_VALUE else 100
+                ).filter { doc ->
+                    !includeMedia ||
+                        doc.mediaUri.startsWith("file://", ignoreCase = true) ||
+                        doc.mediaUri.startsWith("note://", ignoreCase = true) ||
+                        com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(doc.fileFingerprint)
+                }.take(200)
             }.getOrDefault(emptyList())
             val ws = runCatching {
                 VaultWorkspaceStore.getInstance(context).listWorkspaces().filterNot { it.isDefault }

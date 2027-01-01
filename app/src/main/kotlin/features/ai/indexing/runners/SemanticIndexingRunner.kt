@@ -547,6 +547,16 @@ internal class SemanticIndexingRunner(
                 if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
             }
 
+            val synthesizedMediaUris = runCatching {
+                knowledgeStore.listIndexedDocuments(
+                    modelId = profile.knowledgeModelId,
+                    onlyFilesAndNotes = false,
+                    limit = Int.MAX_VALUE
+                ).filter {
+                    com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
+                }.mapTo(HashSet()) { it.mediaUri }
+            }.getOrDefault(emptySet())
+
             var visitedKnowledge = 0
             try {
                 for (item in allMedia) {
@@ -554,6 +564,15 @@ internal class SemanticIndexingRunner(
                     val wasAlreadyCounted = !rescanAll &&
                         (item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes) &&
                         (item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris)
+
+                    if (item.uri in synthesizedMediaUris) {
+                        val clipDone = item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris
+                        if (clipDone && !wasAlreadyCounted) {
+                            processed = (processed + 1).coerceAtMost(total)
+                        }
+                        visitedKnowledge++
+                        continue
+                    }
 
                     val ocrText = allOcrTexts[item.uri]
                     val people = buildList {
@@ -642,10 +661,19 @@ internal class SemanticIndexingRunner(
         profile: SemanticModelProfile,
         allMedia: List<MediaItem>
     ) {
+        val synthMediaUris = runCatching {
+            knowledgeStore.listIndexedDocuments(
+                modelId = profile.knowledgeModelId,
+                onlyFilesAndNotes = false,
+                limit = Int.MAX_VALUE
+            ).filter {
+                com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
+            }.mapTo(HashSet()) { it.mediaUri }
+        }.getOrDefault(emptySet())
         if (SemanticIndexingSettings.isIndexAllFolders(appCtx)) {
             clipStore.clearForModel(profile.visionModelId)
             val mediaOnlyUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys.filter { uri ->
-                KnowledgeUri.kindOf(uri) == KnowledgeKind.MEDIA
+                KnowledgeUri.kindOf(uri) == KnowledgeKind.MEDIA && uri !in synthMediaUris
             }
             if (mediaOnlyUris.isNotEmpty()) {
                 knowledgeStore.deleteBatch(mediaOnlyUris, profile.knowledgeModelId)
@@ -653,7 +681,10 @@ internal class SemanticIndexingRunner(
         } else {
             val scopedUris = allMedia.map { it.uri }
             clipStore.deleteBatch(scopedUris, profile.visionModelId)
-            knowledgeStore.deleteBatch(scopedUris, profile.knowledgeModelId)
+            val nonSynthScoped = scopedUris.filterNot { it in synthMediaUris }
+            if (nonSynthScoped.isNotEmpty()) {
+                knowledgeStore.deleteBatch(nonSynthScoped, profile.knowledgeModelId)
+            }
         }
     }
 

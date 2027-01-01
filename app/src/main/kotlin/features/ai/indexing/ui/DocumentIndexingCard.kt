@@ -198,6 +198,12 @@ fun KnowledgeVaultIndexingCard(
     var autoIndexEnabled by remember {
         mutableStateOf(KnowledgeIndexingSettings.load(context.applicationContext).autoIndexEnabled)
     }
+    var includeAiMedia by remember {
+        mutableStateOf(KnowledgeIndexingSettings.load(context.applicationContext).includeAiDescribedMedia)
+    }
+    var includeOcrOnlyMedia by remember {
+        mutableStateOf(KnowledgeIndexingSettings.load(context.applicationContext).includeOcrOrTranscriptOnlyMedia)
+    }
 
     LaunchedEffect(Unit) {
         KnowledgeLinkEvents.version.collect { refreshTick++ }
@@ -205,7 +211,10 @@ fun KnowledgeVaultIndexingCard(
 
     // Stage 1 (Instant): discover top-level folders + indexed SQLite count without blocking on recursive storage walk.
     LaunchedEffect(refreshTick, refreshTrigger, isModelInstalled, isDownloadingModel, activeProfile) {
-        autoIndexEnabled = KnowledgeIndexingSettings.load(context.applicationContext).autoIndexEnabled
+        val kbCfg = KnowledgeIndexingSettings.load(context.applicationContext)
+        autoIndexEnabled = kbCfg.autoIndexEnabled
+        includeAiMedia = kbCfg.includeAiDescribedMedia
+        includeOcrOnlyMedia = kbCfg.includeOcrOrTranscriptOnlyMedia
         localProfile = SemanticIndexingSettings.getSelectedProfile(context.applicationContext)
         val fastSnapshot = withContext(Dispatchers.IO) {
             runCatching {
@@ -254,7 +263,18 @@ fun KnowledgeVaultIndexingCard(
                         UnifiedKnowledgeIndexer.isPathInsideRoot(localPath, rootPath)
                     }
                 }
-                val indexedVault = indexedKeys.count { isScopedKnowledgeUri(it) }
+                val indexedMediaSynth = if (com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbCfg)) {
+                    runCatching {
+                        store.listIndexedDocuments(
+                            modelId = profile.knowledgeModelId,
+                            onlyFilesAndNotes = false,
+                            limit = Int.MAX_VALUE
+                        ).count { com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint) }
+                    }.getOrDefault(0)
+                } else {
+                    0
+                }
+                val indexedVault = indexedKeys.count { isScopedKnowledgeUri(it) } + indexedMediaSynth
                 val failedVault = failedKeys.count { uri -> uri !in indexedKeys && isScopedKnowledgeUri(uri) }
                 snapshot.copy(
                     indexedDocs = indexedVault,
@@ -1031,6 +1051,98 @@ fun KnowledgeVaultIndexingCard(
                                 }
                             }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val next = !includeAiMedia
+                                includeAiMedia = next
+                                KnowledgeIndexingSettings.saveIncludeAiDescribedMedia(context.applicationContext, next)
+                                UnifiedKnowledgeIndexer.invalidateCountCache()
+                                refreshTick++
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("knowledge_include_ai_media_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "AI-Described Media",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            )
+                            Text(
+                                text = "Index AI descriptions, OCR, people & EXIF",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = includeAiMedia,
+                            onCheckedChange = { enabled ->
+                                includeAiMedia = enabled
+                                KnowledgeIndexingSettings.saveIncludeAiDescribedMedia(context.applicationContext, enabled)
+                                UnifiedKnowledgeIndexer.invalidateCountCache()
+                                refreshTick++
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val next = !includeOcrOnlyMedia
+                                includeOcrOnlyMedia = next
+                                KnowledgeIndexingSettings.saveIncludeOcrOrTranscriptOnlyMedia(context.applicationContext, next)
+                                UnifiedKnowledgeIndexer.invalidateCountCache()
+                                refreshTick++
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("knowledge_include_ocr_media_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "OCR & Transcript-Only Media",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            )
+                            Text(
+                                text = "Include scans & transcripts without AI description",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = includeOcrOnlyMedia,
+                            onCheckedChange = { enabled ->
+                                includeOcrOnlyMedia = enabled
+                                KnowledgeIndexingSettings.saveIncludeOcrOrTranscriptOnlyMedia(context.applicationContext, enabled)
+                                UnifiedKnowledgeIndexer.invalidateCountCache()
+                                refreshTick++
+                            }
+                        )
                     }
 
                     Row(

@@ -110,8 +110,39 @@ internal object UnifiedKnowledgeSearchEngine {
             val vaultRootPath = runCatching {
                 KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
             }.getOrDefault("")
+            val includeMediaHits = MediaKnowledgeBridge.isMediaKnowledgeEnabled(tuning)
             for (hit in ftsHits) {
-                val localPath = KnowledgeUri.extractLocalPath(hit.mediaUri) ?: continue
+                val localPath = KnowledgeUri.extractLocalPath(hit.mediaUri)
+                if (localPath == null) {
+                    if (includeMediaHits && KnowledgeUri.kindOf(hit.mediaUri) == KnowledgeKind.MEDIA && seenPaths.add(hit.mediaUri)) {
+                        val snippet = hit.chunkText
+                            .replace(WHITESPACE_REGEX, " ")
+                            .trim()
+                            .take(180)
+                        val title = hit.chunkText.lineSequence()
+                            .firstOrNull { it.startsWith("# ") }
+                            ?.removePrefix("# ")
+                            ?.trim()
+                            ?.takeIf { it.isNotBlank() }
+                            ?: hit.chunkText.lineSequence()
+                                .firstOrNull { it.startsWith("sourceDocument:") }
+                                ?.removePrefix("sourceDocument:")
+                                ?.trim()
+                                ?.takeIf { it.isNotBlank() }
+                            ?: hit.mediaUri.substringAfterLast('/')
+                        candidates.add(
+                            System.currentTimeMillis() to UnifiedKnowledgeHit(
+                                uri = hit.mediaUri,
+                                kind = KnowledgeKind.MEDIA,
+                                title = title,
+                                snippet = snippet,
+                                fusedScore = hit.similarity + 0.5f,
+                                tags = emptyList()
+                            )
+                        )
+                    }
+                    continue
+                }
                 val file = File(localPath)
                 if (!file.exists() || !file.isFile) continue
                 if (parsedResearchQuery.hasFilters && !ResearchQueryFilters.matches(

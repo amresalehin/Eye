@@ -138,7 +138,16 @@ internal class PhotoAnalysisIndexingRunner(
                             aiClient.analyzeImage(context = appCtx, mediaUri = item.uri, config = config)
                         }
                         result.onSuccess { parsed ->
-                            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { aiStore.saveAnalysis(parsed) }
+                            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                                aiStore.saveAnalysis(parsed)
+                            }
+                            runCatching {
+                                com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.syncSingleMediaAfterAiAnalysis(
+                                    context = appCtx,
+                                    mediaUri = item.uri,
+                                    mediaItem = item
+                                )
+                            }
                             if (config.autoApplyTags && parsed.tags.isNotEmpty()) {
                                 pendingTagsBatch[item.uri] = parsed.tags
                             }

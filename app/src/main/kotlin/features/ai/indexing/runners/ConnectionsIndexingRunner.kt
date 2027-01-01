@@ -46,19 +46,9 @@ internal class ConnectionsIndexingRunner(
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
+        syncEligibleMediaForGraph(appCtx)
         val docs = withContext(Dispatchers.IO) {
-            val activeDocs = mediaStore.listIndexedDocuments(
-                modelId = profile.knowledgeModelId,
-                onlyFilesAndNotes = true,
-                limit = Int.MAX_VALUE
-            )
-            activeDocs.ifEmpty {
-                mediaStore.listIndexedDocuments(
-                    modelId = null,
-                    onlyFilesAndNotes = true,
-                    limit = Int.MAX_VALUE
-                )
-            }
+            loadEligibleGraphDocuments(appCtx, mediaStore, profile.knowledgeModelId)
         }
         if (docs.isEmpty()) {
             val msg = "No indexed documents yet — run Knowledge indexing first"
@@ -165,20 +155,9 @@ internal class ConnectionsIndexingRunner(
     private suspend fun runEnrich(): String? {
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        syncEligibleMediaForGraph(appCtx)
         val allDocs = withContext(Dispatchers.IO) {
-            val store = MediaKnowledgeStore.getInstance(appCtx)
-            val activeDocs = store.listIndexedDocuments(
-                modelId = profile.knowledgeModelId,
-                onlyFilesAndNotes = true,
-                limit = Int.MAX_VALUE
-            )
-            activeDocs.ifEmpty {
-                store.listIndexedDocuments(
-                    modelId = null,
-                    onlyFilesAndNotes = true,
-                    limit = Int.MAX_VALUE
-                )
-            }
+            loadEligibleGraphDocuments(appCtx, MediaKnowledgeStore.getInstance(appCtx), profile.knowledgeModelId)
         }
         if (allDocs.isEmpty()) {
             val msg = "No indexed documents yet — run Knowledge indexing first"
@@ -334,6 +313,52 @@ internal class ConnectionsIndexingRunner(
         )
         runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Merged $merged duplicates", 1, 1, force = true)
         return null
+    }
+
+    private suspend fun syncEligibleMediaForGraph(appCtx: android.content.Context) {
+        val kbConfig = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
+        if (!com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbConfig)) return
+        runCatching {
+            com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.indexEligibleMediaIntoKnowledgeStore(
+                context = appCtx,
+                rescanAll = false,
+                beforeEachItem = {
+                    currentCoroutineContext().ensureActive()
+                    runnerContext.awaitResume(TASK_VISUAL_GRAPH)
+                    runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
+                    runnerContext.awaitMemoryHeadroom(TASK_VISUAL_GRAPH)
+                }
+            )
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            Log.w(TAG, "Incremental media synthesis before graph run skipped: ${err.message}")
+        }
+    }
+
+    private fun loadEligibleGraphDocuments(
+        appCtx: android.content.Context,
+        store: MediaKnowledgeStore,
+        knowledgeModelId: String
+    ): List<com.amresalehin.emre.ai.embeddings.IndexedKnowledgeDoc> {
+        val kbConfig = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
+        val includeMedia = com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbConfig)
+        val rawDocs = store.listIndexedDocuments(
+            modelId = knowledgeModelId,
+            onlyFilesAndNotes = !includeMedia,
+            limit = Int.MAX_VALUE
+        ).ifEmpty {
+            store.listIndexedDocuments(
+                modelId = null,
+                onlyFilesAndNotes = !includeMedia,
+                limit = Int.MAX_VALUE
+            )
+        }
+        if (!includeMedia) return rawDocs
+        return rawDocs.filter { doc ->
+            doc.mediaUri.startsWith("file://", ignoreCase = true) ||
+                doc.mediaUri.startsWith("note://", ignoreCase = true) ||
+                com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(doc.fileFingerprint)
+        }
     }
 
     companion object {

@@ -127,7 +127,11 @@ object KnowledgeGraphExtractor {
         }
 
         val kgLimits = EmreLimitsStore.load(context)
-        val cleanText = text.trim()
+        val cleanText = if (com.amresalehin.emre.notes.KnowledgeUri.kindOf(sourceUri) == com.amresalehin.emre.notes.KnowledgeKind.MEDIA) {
+            com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocumentBuilder.stripTechnicalExifSection(text).trim()
+        } else {
+            text.trim()
+        }
         val chunkSize = 2600
         val overlap = 240
         val step = (chunkSize - overlap).coerceAtLeast(500)
@@ -313,9 +317,13 @@ object KnowledgeGraphExtractor {
         val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
         val kgStore = KnowledgeGraphStore.getInstance(appCtx)
 
+        val includeMedia = com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(
+            com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
+        )
         val forward = mediaStore.findSimilarDocumentsForUri(
             sourceUri = cleanSource,
             modelId = modelId,
+            onlyFilesAndNotes = !includeMedia,
             topK = topK,
             minSimilarity = threshold
         )
@@ -328,6 +336,7 @@ object KnowledgeGraphExtractor {
             val reverse = mediaStore.findSimilarDocumentsForUri(
                 sourceUri = targetUri,
                 modelId = modelId,
+                onlyFilesAndNotes = !includeMedia,
                 topK = topK,
                 minSimilarity = threshold
             )
@@ -367,8 +376,12 @@ object KnowledgeGraphExtractor {
         val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
         val kgStore = KnowledgeGraphStore.getInstance(appCtx)
 
+        val includeMedia = com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(
+            com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
+        )
         val rawPairs = mediaStore.findTopSimilarDocumentPairs(
             modelId = modelId,
+            onlyFilesAndNotes = !includeMedia,
             topK = topK,
             minSimilarity = threshold,
             maxDocs = maxDocs.coerceAtLeast(2)

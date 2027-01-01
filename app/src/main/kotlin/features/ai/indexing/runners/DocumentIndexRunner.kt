@@ -40,10 +40,24 @@ internal class KnowledgeIndexingRunner(
                     val knowledgeIndexed = indexedKeys.count {
                         it.startsWith("file://", ignoreCase = true) || it.startsWith("note://", ignoreCase = true)
                     }
+                    val kbCfg = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
+                    val mediaSynthIndexed = if (com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbCfg)) {
+                        runCatching {
+                            store.listIndexedDocuments(
+                                modelId = profile.knowledgeModelId,
+                                onlyFilesAndNotes = false,
+                                limit = Int.MAX_VALUE
+                            ).count {
+                                com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
+                            }
+                        }.getOrDefault(0)
+                    } else {
+                        0
+                    }
                     val skippedCount = runCatching {
                         store.getSkippedFingerprints(profile.knowledgeModelId).size
                     }.getOrDefault(0)
-                    (knowledgeIndexed + skippedCount).coerceIn(0, totalFiles)
+                    (knowledgeIndexed + mediaSynthIndexed + skippedCount).coerceIn(0, totalFiles)
                 }.getOrDefault(0)
             }
         }

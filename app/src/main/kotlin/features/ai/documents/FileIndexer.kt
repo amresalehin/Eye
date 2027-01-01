@@ -750,6 +750,27 @@ internal object UnifiedKnowledgeFileIndexer {
         var completedOrSkipped = 0
         var failedCount = 0
         var totalIndexed = 0
+        totalIndexed += MediaKnowledgeBridge.indexEligibleMediaIntoKnowledgeStore(
+            context = appCtx,
+            rescanAll = rescanAll,
+            beforeEachItem = beforeEachFile,
+            onItemOutcome = if (trackProgress) {
+                { itemName, _, failed ->
+                    if (failed) {
+                        failedCount++
+                    } else {
+                        completedOrSkipped++
+                    }
+                    val evaluated = completedOrSkipped + failedCount
+                    val boundedTotal = maxOf(totalFiles, evaluated)
+                    val boundedProcessed = completedOrSkipped.coerceAtMost(boundedTotal)
+                    onProgress?.invoke(boundedProcessed, boundedTotal, itemName)
+                    onProgressWithFailures?.invoke(boundedProcessed, boundedTotal, failedCount, itemName)
+                }
+            } else {
+                null
+            }
+        )
         val seenPaths = HashSet<String>()
         for ((rootDir, isVault) in KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)) {
             totalIndexed += indexDirectoryIntoKnowledgeStore(
@@ -791,27 +812,6 @@ internal object UnifiedKnowledgeFileIndexer {
                 }
             )
         }
-        totalIndexed += MediaKnowledgeBridge.indexEligibleMediaIntoKnowledgeStore(
-            context = appCtx,
-            rescanAll = rescanAll,
-            beforeEachItem = beforeEachFile,
-            onItemOutcome = if (trackProgress) {
-                { itemName, _, failed ->
-                    if (failed) {
-                        failedCount++
-                    } else {
-                        completedOrSkipped++
-                    }
-                    val evaluated = completedOrSkipped + failedCount
-                    val boundedTotal = maxOf(totalFiles, evaluated)
-                    val boundedProcessed = completedOrSkipped.coerceAtMost(boundedTotal)
-                    onProgress?.invoke(boundedProcessed, boundedTotal, itemName)
-                    onProgressWithFailures?.invoke(boundedProcessed, boundedTotal, failedCount, itemName)
-                }
-            } else {
-                null
-            }
-        )
         runCatching { UnifiedKnowledgeMaintenance.pruneStaleDocuments(appCtx) }
         UnifiedKnowledgeMaintenance.invalidateCountCache()
         return totalIndexed

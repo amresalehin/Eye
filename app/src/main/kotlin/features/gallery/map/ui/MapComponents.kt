@@ -2834,6 +2834,7 @@ fun PhotoMapTimelineTabContent(
     onCancelWork: (() -> Unit)? = null,
     onPickFile: () -> Unit,
     onPickGpxFile: (() -> Unit)? = null,
+    onOpenAiEstimator: (() -> Unit)? = null,
     onApplyEstimates: () -> Unit,
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
@@ -3094,12 +3095,32 @@ fun PhotoMapTimelineTabContent(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Geotag unlocated media from a Google Timeline backup or a .gpx track.",
+                            text = "Estimate missing locations with AI, or import a Google Timeline backup or .gpx track.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(16.dp))
+                        if (onOpenAiEstimator != null) {
+                            Spacer(Modifier.height(14.dp))
+                            Button(
+                                onClick = onOpenAiEstimator,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                modifier = Modifier.testTag("photo_map_ai_estimate_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("AI Estimate", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically

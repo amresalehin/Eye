@@ -331,6 +331,7 @@ fun PhotoMapScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
+    var showAiEstimatorSheet by rememberSaveable { mutableStateOf(false) }
     var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -1656,6 +1657,7 @@ fun PhotoMapScreen(
                         },
                         onPickFile = { launchTimelinePicker() },
                         onPickGpxFile = { launchGpxPicker() },
+                        onOpenAiEstimator = { showAiEstimatorSheet = true },
                         onApplyEstimates = {
                             if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@PhotoMapTimelineTabContent
                             val writeMode = timelineApplyTarget.writeMode
@@ -1807,6 +1809,23 @@ fun PhotoMapScreen(
                     selectedMediaUris = emptySet()
                     if (targets.isNotEmpty()) {
                         onAddSelectedToAlbum(targets)
+                    }
+                }
+            )
+        }
+
+        if (showAiEstimatorSheet) {
+            AiLocationEstimationSheet(
+                mediaItems = media,
+                onDismiss = { showAiEstimatorSheet = false },
+                onEstimatesApplied = { summary ->
+                    showAiEstimatorSheet = false
+                    viewModel.loadAndScanMedia(media, forceRescan = false)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = summary,
+                            duration = SnackbarDuration.Short
+                        )
                     }
                 }
             )

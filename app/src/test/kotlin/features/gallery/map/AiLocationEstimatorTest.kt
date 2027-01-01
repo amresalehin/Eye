@@ -1,0 +1,414 @@
+package com.amresalehin.emre.gallery.map
+
+import com.amresalehin.emre.ai.embeddings.SemanticVectorMath
+import com.amresalehin.emre.core.catalog.MediaItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
+
+class AiLocationEstimatorTest {
+
+    private fun fakeMedia(
+        uri: String = "content://media/external/images/media/1",
+        name: String = "IMG_20261010_120000.jpg",
+        relativePath: String = "DCIM/Camera/",
+        dateTakenMillis: Long = 1_760_000_000_000L
+    ) = MediaItem(
+        id = 1L,
+        uri = uri,
+        name = name,
+        mimeType = "image/jpeg",
+        dateAddedSeconds = dateTakenMillis / 1000L,
+        dateTakenMillis = dateTakenMillis,
+        sizeBytes = 1024L,
+        width = 4000,
+        height = 3000,
+        relativePath = relativePath,
+        isVideo = false
+    )
+
+    private fun utcMillis(year: Int, month: Int, day: Int, hour: Int, minute: Int = 0): Long {
+        return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    @Test
+    fun eligibilitySkipsScreenshotsAndBlocksTemporalForWhatsApp() {
+        val screenshot = fakeMedia(name = "Screenshot_20261010.png", relativePath = "Pictures/Screenshots/")
+        val screenshotElig = AiLocationSignalExtractors.classifyEligibility(screenshot)
+        assertFalse(screenshotElig.eligibleForTemporalAndSocial)
+        assertFalse(screenshotElig.eligibleForVisualAndVlm)
+
+        val whatsapp = fakeMedia(name = "IMG-20261010-WA0001.jpg", relativePath = "Android/media/com.whatsapp/WhatsApp Images/")
+        val waElig = AiLocationSignalExtractors.classifyEligibility(whatsapp)
+        assertFalse(waElig.eligibleForTemporalAndSocial)
+        assertTrue(waElig.eligibleForVisualAndVlm)
+
+        val camera = fakeMedia()
+        val camElig = AiLocationSignalExtractors.classifyEligibility(camera)
+        assertTrue(camElig.eligibleForTemporalAndSocial)
+        assertTrue(camElig.eligibleForVisualAndVlm)
+    }
+
+    @Test
+    fun temporalEstimatorHandlesStationaryStayAndCustomPlace() {
+        val t0 = 1_760_000_000_000L
+        val anchors = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("u1", t0 - 600_000L, 22.5448, 88.3426, 15.0),
+            AiLocationSignalExtractors.RealAnchorRecord("u2", t0 + 600_000L, 22.5450, 88.3428, 15.0)
+        )
+        val victoria = CustomMapPlace(
+            id = "p1",
+            name = "Victoria Memorial",
+            latitude = 22.5448,
+            longitude = 88.3426,
+            radiusMeters = 500.0
+        )
+
+        val signal = AiLocationSignalExtractors.estimateFromTemporalAnchors(
+            targetTimestampMs = t0,
+            sortedAnchors = anchors,
+            customPlaces = listOf(victoria)
+        )
+        assertNotNull(signal)
+        assertEquals(LocationEvidenceSource.CUSTOM_PLACE_MATCH, signal!!.source)
+        assertEquals("Victoria Memorial", signal.placeName)
+        assertTrue(signal.confidence >= 0.85f)
+        assertTrue(signal.accuracyMeters <= 150.0)
+    }
+
+    @Test
+    fun temporalEstimatorAvoidsMidpointBugAcrossCities() {
+        val t0 = 1_760_000_000_000L
+        // Kolkata to Delhi (~1300 km) within 90 minutes -> flight/teleport jump
+        val anchors = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("u1", t0 - 2_700_000L, 22.5726, 88.3639, 15.0),
+            AiLocationSignalExtractors.RealAnchorRecord("u2", t0 + 2_700_000L, 28.6139, 77.2090, 15.0)
+        )
+
+        val signal = AiLocationSignalExtractors.estimateFromTemporalAnchors(
+            targetTimestampMs = t0,
+            sortedAnchors = anchors,
+            maxGapMinutes = 120
+        )
+        // Must NOT invent a midpoint somewhere in Bihar/UP!
+        assertNull(signal)
+    }
+
+    @Test
+    fun visualPlaceRecognitionClustersAgreeingGeotaggedPhotosAndRejectsOutlier() {
+        val targetVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f, 0f, 0f)))
+        val matchVec1 = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.95f, 0.31f, 0f, 0f)))
+        val matchVec2 = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.94f, 0.34f, 0f, 0f)))
+        val outlierVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.75f, 0.66f, 0f, 0f)))
+
+        val vectors = mapOf(
+            "target" to targetVec,
+            "m1" to matchVec1,
+            "m2" to matchVec2,
+            "outlier" to outlierVec
+        )
+        val anchors = mapOf(
+            "m1" to AiLocationSignalExtractors.RealAnchorRecord("m1", 1_760_000_000_000L, 22.5448, 88.3426, 15.0),
+            "m2" to AiLocationSignalExtractors.RealAnchorRecord("m2", 1_760_000_100_000L, 22.5451, 88.3429, 15.0),
+            "outlier" to AiLocationSignalExtractors.RealAnchorRecord("outlier", 1_760_000_200_000L, 48.8566, 2.3522, 15.0)
+        )
+
+        val signal = AiLocationSignalExtractors.estimateFromVisualPlaceRecognition(
+            targetUri = "target",
+            allVectors = vectors,
+            realGeoByUri = anchors
+        )
+        assertNotNull(signal)
+        assertEquals(LocationEvidenceSource.VISUAL_SIMILARITY, signal!!.source)
+        assertEquals(22.545, signal.latitude, 0.01)
+        assertEquals(88.343, signal.longitude, 0.01)
+        assertTrue(signal.confidence >= 0.70f)
+    }
+
+    @Test
+    fun vprLoweRatioTestRejectsAmbiguousTwinClustersAndKinematicRerankingBreaksTie() {
+        val targetVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f, 0f, 0f)))
+        val twinVecA = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.92f, 0.39f, 0f, 0f)))
+        val twinVecB = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.91f, 0.41f, 0f, 0f)))
+
+        val vectors = mapOf(
+            "target" to targetVec,
+            "kolkata_1" to twinVecA,
+            "paris_1" to twinVecB
+        )
+        val t0 = 1_760_000_000_000L
+        val anchorsMap = mapOf(
+            "kolkata_1" to AiLocationSignalExtractors.RealAnchorRecord("kolkata_1", t0 - 86_400_000L, 22.5448, 88.3426, 15.0),
+            "paris_1" to AiLocationSignalExtractors.RealAnchorRecord("paris_1", t0 - 86_400_000L, 48.8566, 2.3522, 15.0)
+        )
+
+        // Without kinematic context, two nearly-identical visual hits in different cities MUST be rejected by Lowe's Ratio Test
+        val ambiguous = AiLocationSignalExtractors.estimateFromVisualPlaceRecognition(
+            targetUri = "target",
+            allVectors = vectors,
+            realGeoByUri = anchorsMap
+        )
+        assertNull("Ambiguous twin VPR clusters should be rejected by Lowe's Ratio Test", ambiguous)
+
+        // With a verified GPS anchor in Kolkata 20 minutes earlier, kinematic reranking resolves the tie cleanly!
+        val recentKolkataAnchor = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("recent", t0 - 1_200_000L, 22.5500, 88.3500, 15.0)
+        )
+        val resolved = AiLocationSignalExtractors.estimateFromVisualPlaceRecognition(
+            targetUri = "target",
+            allVectors = vectors,
+            realGeoByUri = anchorsMap,
+            targetTimestampMs = t0,
+            sortedAnchors = recentKolkataAnchor
+        )
+        assertNotNull("Kinematic travel cone should break VPR tie cleanly", resolved)
+        assertEquals(22.5448, resolved!!.latitude, 0.01)
+    }
+
+    @Test
+    fun fusionEngineBoostsMultiModalAgreementAndAssignsGradeAPlus() {
+        val temporal = LocationSignalCandidate(
+            latitude = 22.5448,
+            longitude = 88.3426,
+            accuracyMeters = 120.0,
+            confidence = 0.74f,
+            source = LocationEvidenceSource.TEMPORAL_ANCHOR,
+            reasoning = "Nearby photo 8 min away"
+        )
+        val vpr = LocationSignalCandidate(
+            latitude = 22.5450,
+            longitude = 88.3427,
+            accuracyMeters = 90.0,
+            confidence = 0.78f,
+            source = LocationEvidenceSource.VISUAL_SIMILARITY,
+            placeName = "Victoria Memorial",
+            reasoning = "Matched 3 visually similar photos"
+        )
+        val badFolder = LocationSignalCandidate(
+            latitude = 51.5074,
+            longitude = -0.1278,
+            accuracyMeters = 3500.0,
+            confidence = 0.45f,
+            source = LocationEvidenceSource.FILENAME_FOLDER_CLUE,
+            placeName = "London",
+            reasoning = "Folder name match"
+        )
+
+        val fused = AiLocationFusionEngine.fuse("target", listOf(temporal, vpr, badFolder))
+        assertNotNull(fused)
+        assertEquals(22.545, fused!!.latitude, 0.005)
+        assertEquals(88.343, fused.longitude, 0.005)
+        assertEquals("Victoria Memorial", fused.placeName)
+        assertTrue("Multi-modal agreement should boost confidence", fused.confidenceScore > 0.85f)
+        assertTrue("Inverse-variance fusion should tighten CEP50", fused.cep50Meters < 90.0)
+        assertTrue("CEP95 should exceed CEP50", fused.cep95Meters > fused.cep50Meters)
+        assertEquals(VerificationGrade.A_PLUS, fused.verificationGrade)
+        assertEquals("Verified", fused.confidenceLabel)
+    }
+
+    @Test
+    fun irlsHuberFusionSuppressesMildInClusterOutlier() {
+        val sig1 = LocationSignalCandidate(22.5448, 88.3426, 40.0, 0.86f, LocationEvidenceSource.TEMPORAL_ANCHOR)
+        val sig2 = LocationSignalCandidate(22.5449, 88.3427, 45.0, 0.84f, LocationEvidenceSource.VISUAL_SIMILARITY)
+        val sig3 = LocationSignalCandidate(22.5447, 88.3425, 50.0, 0.80f, LocationEvidenceSource.OCR_TEXT_CLUE)
+        // Mildly noisy signal ~600m away (still inside cluster radius, but should be down-weighted by Huber loss)
+        val noisy = LocationSignalCandidate(22.5502, 88.3426, 400.0, 0.65f, LocationEvidenceSource.SOCIAL_COOCCURRENCE)
+
+        val fused = AiLocationFusionEngine.fuse("target", listOf(sig1, sig2, sig3, noisy))
+        assertNotNull(fused)
+        val errFromTruth = CustomMapPlace.haversineMeters(22.5448, 88.3426, fused!!.latitude, fused.longitude)
+        assertTrue("IRLS Huber should keep fused pin within 40 m of tight consensus, got $errFromTruth m", errFromTruth < 40.0)
+        assertEquals(VerificationGrade.A_PLUS, fused.verificationGrade)
+    }
+
+    @Test
+    fun noaaSolarPositionVerifiesDaylightAndFlagsNightContradiction() {
+        // June 21, 06:00 UTC is ~11:30 AM IST in Kolkata (near solar zenith)
+        val kolkataNoonUtc = utcMillis(2026, 6, 21, 6, 0)
+        val (noonElev, _) = GeoPhysicsVerifier.computeSolarPosition(22.5726, 88.3639, kolkataNoonUtc)
+        assertTrue("Expected high noon solar elevation in Kolkata, got $noonElev", noonElev > 75.0)
+
+        // June 21, 18:00 UTC is ~11:30 PM IST in Kolkata (deep night)
+        val kolkataMidnightUtc = utcMillis(2026, 6, 21, 18, 0)
+        val (nightElev, _) = GeoPhysicsVerifier.computeSolarPosition(22.5726, 88.3639, kolkataMidnightUtc)
+        assertTrue("Expected deep negative elevation at Kolkata midnight, got $nightElev", nightElev < -30.0)
+
+        val contradiction = GeoPhysicsVerifier.verifyCandidatePhysics(
+            latitude = 22.5726,
+            longitude = 88.3639,
+            targetTimestampMs = kolkataMidnightUtc,
+            sceneLighting = SceneLighting.DAYLIGHT,
+            sortedAnchors = emptyList()
+        )
+        assertEquals(false, contradiction.solarConsistent)
+        assertTrue(contradiction.hasHardContradiction)
+
+        val verified = GeoPhysicsVerifier.verifyCandidatePhysics(
+            latitude = 22.5726,
+            longitude = 88.3639,
+            targetTimestampMs = kolkataNoonUtc,
+            sceneLighting = SceneLighting.DAYLIGHT,
+            sortedAnchors = emptyList()
+        )
+        assertEquals(true, verified.solarConsistent)
+        assertFalse(verified.hasHardContradiction)
+    }
+
+    @Test
+    fun multipathSpikeFilterStripsSinglePointTeleportGlitch() {
+        val t0 = 1_760_000_000_000L
+        val raw = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("a1", t0, 22.5448, 88.3426, 15.0),
+            // 50 km hardware GPS glitch 15 seconds later
+            AiLocationSignalExtractors.RealAnchorRecord("glitch", t0 + 15_000L, 23.0000, 88.3426, 15.0),
+            AiLocationSignalExtractors.RealAnchorRecord("a2", t0 + 30_000L, 22.5450, 88.3428, 15.0)
+        )
+
+        val cleaned = GeoPhysicsVerifier.filterMultipathSpikes(raw)
+        assertEquals(2, cleaned.size)
+        assertFalse(cleaned.any { it.mediaUri == "glitch" })
+    }
+
+    @Test
+    fun kinematicTravelConeHardRejectsImpossibleJumpInStrictMode() {
+        val t0 = utcMillis(2026, 6, 21, 6, 0)
+        val kolkataAnchor = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("a1", t0 - 600_000L, 22.5448, 88.3426, 15.0)
+        )
+        // Candidate claims London 10 minutes after a verified Kolkata GPS photo
+        val impossibleLondon = LocationSignalCandidate(
+            latitude = 51.5074,
+            longitude = -0.1278,
+            accuracyMeters = 150.0,
+            confidence = 0.85f,
+            source = LocationEvidenceSource.VLM_GEOREASONING,
+            placeName = "London"
+        )
+
+        val strictResult = AiLocationFusionEngine.fuse(
+            mediaUri = "target",
+            rawSignals = listOf(impossibleLondon),
+            targetTimestampMs = t0,
+            sortedAnchors = kolkataAnchor,
+            enablePhysicsVerification = true,
+            strictPrecisionMode = true
+        )
+        assertNull("Strict mode must hard-reject kinematic travel-cone violations", strictResult)
+
+        val nonStrictResult = AiLocationFusionEngine.fuse(
+            mediaUri = "target",
+            rawSignals = listOf(impossibleLondon),
+            minConfidence = 0.10f,
+            targetTimestampMs = t0,
+            sortedAnchors = kolkataAnchor,
+            enablePhysicsVerification = true,
+            strictPrecisionMode = false
+        )
+        assertNotNull(nonStrictResult)
+        assertEquals(VerificationGrade.REJECTED, nonStrictResult!!.verificationGrade)
+        assertEquals(false, nonStrictResult.kinematicConsistent)
+    }
+
+    @Test
+    fun vlmMultiHypothesisPromotesPhysicsConsistentAlternative() {
+        // 06:00 UTC on June 21: New York is 02:00 AM (night, sun ~ -26°), Kolkata is 11:30 AM (daylight, sun ~ +86°)
+        val t0 = utcMillis(2026, 6, 21, 6, 0)
+        val kolkataAnchor = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("a1", t0 - 1_800_000L, 22.5500, 88.3500, 15.0)
+        )
+        val multiJson = """
+            {
+              "canEstimate": true,
+              "lightingCondition": "daylight",
+              "hypotheses": [
+                {
+                  "placeName": "Central Park Bridge",
+                  "city": "New York",
+                  "country": "USA",
+                  "latitude": 40.7711,
+                  "longitude": -73.9742,
+                  "accuracyMeters": 200,
+                  "confidence": 0.84,
+                  "clues": ["Stone arch bridge"],
+                  "reasoning": "Resembles a stone park bridge in New York."
+                },
+                {
+                  "placeName": "Victoria Memorial Gardens",
+                  "city": "Kolkata",
+                  "country": "India",
+                  "latitude": 22.5448,
+                  "longitude": 88.3426,
+                  "accuracyMeters": 180,
+                  "confidence": 0.78,
+                  "clues": ["White marble facade", "Tropical palms"],
+                  "reasoning": "White marble dome and palm-lined gardens in Kolkata."
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val selected = AiVlmGeolocator.parseVlmGeolocationResponse(
+            context = null,
+            rawResponse = multiJson,
+            targetTimestampMs = t0,
+            sortedAnchors = kolkataAnchor
+        )
+        assertNotNull(selected)
+        assertEquals("Victoria Memorial Gardens, Kolkata", selected!!.placeName)
+        assertEquals(22.5448, selected.latitude, 0.001)
+        assertEquals(SceneLighting.DAYLIGHT, selected.sceneLighting)
+    }
+
+    @Test
+    fun vlmResponseParserHandlesFencedJsonAndAbstention() {
+        val fenced = """
+            ```json
+            {
+              "canEstimate": true,
+              "placeName": "Howrah Bridge",
+              "city": "Kolkata",
+              "region": "West Bengal",
+              "country": "India",
+              "latitude": 22.5851,
+              "longitude": 88.3468,
+              "accuracyMeters": 180,
+              "confidence": 0.91,
+              "clues": ["Cantilever steel span", "Yellow Ambassador taxis"],
+              "reasoning": "Iconic cantilever bridge over the Hooghly River."
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = AiVlmGeolocator.parseVlmGeolocationResponse(context = null, rawResponse = fenced)
+        assertNotNull(parsed)
+        assertEquals(LocationEvidenceSource.VLM_GEOREASONING, parsed!!.source)
+        assertEquals("Howrah Bridge, Kolkata", parsed.placeName)
+        assertEquals(22.5851, parsed.latitude, 0.0001)
+        assertEquals(88.3468, parsed.longitude, 0.0001)
+        assertEquals(2, parsed.clues.size)
+
+        val abstain = """{"canEstimate": false, "confidence": 0.1, "reasoning": "Generic indoor ceiling"}"""
+        assertNull(AiVlmGeolocator.parseVlmGeolocationResponse(context = null, rawResponse = abstain))
+    }
+
+    @Test
+    fun ocrPlaceClueExtractorFindsStructuredLandmarksAndStreets() {
+        val text = "Welcome to Howrah Junction\nPark Street Metro\nTotal Rs 250"
+        val phrases = AiLocationSignalExtractors.extractPlaceCluePhrases(text)
+        assertTrue(phrases.any { it.contains("Howrah Junction") })
+        assertTrue(phrases.any { it.contains("Park Street") })
+    }
+}

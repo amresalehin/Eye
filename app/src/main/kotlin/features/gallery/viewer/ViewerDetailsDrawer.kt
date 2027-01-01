@@ -775,6 +775,7 @@ fun ViewerDetailsDrawer(
     val actionsListState = rememberLazyListState()
 
     var showAddLocationDialog by remember { mutableStateOf(false) }
+    var showAiLocationDialog by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var renamingFace by remember { mutableStateOf<DetectedMediaFace?>(null) }
     var showManualFaceBoxDialog by remember { mutableStateOf(false) }
@@ -830,6 +831,7 @@ fun ViewerDetailsDrawer(
                             onAddToAlbum = onAddTo,
                             onAddTag = { showAddTagDialog = true },
                             onEditLocation = { showAddLocationDialog = true },
+                            onEstimateLocation = { showAiLocationDialog = true },
                             listState = overviewListState,
                             faceUiState = faceUiState,
                             selectedEngineId = selectedDrawerEngineId,
@@ -968,6 +970,40 @@ fun ViewerDetailsDrawer(
                 }
             }
         }
+    }
+
+    // AI Location Estimation Dialog
+    if (showAiLocationDialog) {
+        com.amresalehin.emre.gallery.map.ViewerAiLocationEstimateDialog(
+            item = item,
+            onDismiss = { showAiLocationDialog = false },
+            onApplyToMap = { est ->
+                showAiLocationDialog = false
+                coroutineScope.launch {
+                    withContext(Dispatchers.IO) {
+                        PhotoMapLocationCache.getInstance(context.applicationContext).save(
+                            uri = item.uri,
+                            point = est.toGeoPoint(),
+                            source = "estimated_ai_${est.primarySource.storageKey}",
+                            accuracyMeters = est.accuracyMeters
+                        )
+                    }
+                    detailsState.loadData()
+                }
+            },
+            onApplyToExif = { est ->
+                showAiLocationDialog = false
+                com.amresalehin.emre.gallery.map.AiLocationEstimationManager.applyEstimates(
+                    context = context.applicationContext,
+                    mediaByUri = mapOf(item.uri to item),
+                    estimates = listOf(est),
+                    writeToFileMode = com.amresalehin.emre.metadata.MetadataWriteMode.AUTO,
+                    onCompleted = {
+                        coroutineScope.launch { detailsState.loadData() }
+                    }
+                )
+            }
+        )
     }
 
     // Add Location Dialog

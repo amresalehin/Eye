@@ -118,6 +118,20 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
 
     fun getIndexedFingerprints(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, String> = documentDao.getIndexedFingerprints(modelId = modelId)
 
+    fun recordSkippedFingerprint(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        fileFingerprint: String
+    ) = documentDao.recordSkippedFingerprint(mediaUri = mediaUri, modelId = modelId, fileFingerprint = fileFingerprint)
+
+    fun getSkippedFingerprints(
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): Map<String, String> = documentDao.getSkippedFingerprints(modelId = modelId)
+
+    fun clearSkippedForModel(
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ) = documentDao.clearSkippedForModel(modelId = modelId)
+
     fun getDocumentFullText(
         mediaUri: String,
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
@@ -126,7 +140,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     fun listIndexedDocuments(
         modelId: String? = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
         onlyFilesAndNotes: Boolean = true,
-        limit: Int = 500
+        limit: Int = Int.MAX_VALUE
     ): List<IndexedKnowledgeDoc> = documentDao.listIndexedDocuments(modelId = modelId, onlyFilesAndNotes = onlyFilesAndNotes, limit = limit)
 
     fun deleteDocument(uri: String) = documentDao.deleteDocument(uri = uri)

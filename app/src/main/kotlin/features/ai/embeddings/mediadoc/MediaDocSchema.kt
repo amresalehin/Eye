@@ -9,6 +9,7 @@ internal object MediaKnowledgeSchema {
     const val TABLE_DOCS = "media_knowledge_docs"
     const val TABLE_CHUNKS = "media_knowledge_chunks"
     const val TABLE_FAILED = "media_knowledge_failed"
+    const val TABLE_SKIPPED = "media_knowledge_skipped"
     const val TABLE_FTS = "media_knowledge_fts"
     const val IVF_MIN_CHUNKS = 2048
     const val FIELD_TYPE_SEARCH_DOC = "search_doc"
@@ -33,6 +34,7 @@ internal object MediaKnowledgeSchema {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_chunks_model ON $TABLE_CHUNKS(model_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_chunks_model_field ON $TABLE_CHUNKS(model_id, field_type)")
         createFailedTable(db)
+        createSkippedTable(db)
         createFtsTable(db)
     }
 
@@ -76,7 +78,22 @@ internal object MediaKnowledgeSchema {
         ).use { it.moveToFirst() }
     }.getOrDefault(false)
 
-    private fun createFailedTable(db: SQLiteDatabase) {
+    fun createSkippedTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SKIPPED (
+                media_uri TEXT NOT NULL,
+                model_id TEXT NOT NULL,
+                file_fingerprint TEXT NOT NULL DEFAULT '',
+                skipped_at_millis INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (media_uri, model_id)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kb_skipped_model ON $TABLE_SKIPPED(model_id)")
+    }
+
+        private fun createFailedTable(db: SQLiteDatabase) {
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS $TABLE_FAILED (

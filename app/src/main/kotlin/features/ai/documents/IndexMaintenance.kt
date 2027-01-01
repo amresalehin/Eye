@@ -39,6 +39,17 @@ internal object UnifiedKnowledgeMaintenance {
                 knowledgeUris.add(uri)
             }
         }
+        runCatching {
+            store.listIndexedDocuments(
+                modelId = resolvedModelId,
+                onlyFilesAndNotes = false,
+                limit = Int.MAX_VALUE
+            ).forEach { doc ->
+                if (MediaKnowledgeBridge.isSynthesizedMediaFingerprint(doc.fileFingerprint)) {
+                    knowledgeUris.add(doc.mediaUri)
+                }
+            }
+        }
         store.getFailedHashes(resolvedModelId).keys.forEach { uri ->
             if (uri.startsWith("file://", ignoreCase = true) || uri.startsWith("note://", ignoreCase = true)) {
                 knowledgeUris.add(uri)
@@ -50,6 +61,7 @@ internal object UnifiedKnowledgeMaintenance {
                 KnowledgeLinkStore.getInstance(appCtx).deleteSources(knowledgeUris)
             }
         }
+        runCatching { store.clearSkippedForModel(resolvedModelId) }
         UnifiedKnowledgePolicy.fastFingerprintCache.clear()
         invalidateCountCache()
         com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
@@ -74,7 +86,7 @@ internal object UnifiedKnowledgeMaintenance {
         val indexedDocs = store.listIndexedDocuments(
             modelId = resolvedModelId,
             onlyFilesAndNotes = true,
-            limit = 10_000
+            limit = Int.MAX_VALUE
         )
         if (indexedDocs.isEmpty()) return 0
         val staleUris = ArrayList<String>()
@@ -109,7 +121,7 @@ internal object UnifiedKnowledgeMaintenance {
 
     fun invalidateCountCache() {
         cachedAllFilesAtMs = 0L
-        if (UnifiedKnowledgePolicy.fastFingerprintCache.size > 4_000) {
+        if (UnifiedKnowledgePolicy.fastFingerprintCache.size > 50_000) {
             UnifiedKnowledgePolicy.fastFingerprintCache.clear()
         }
     }
@@ -156,6 +168,7 @@ internal object UnifiedKnowledgeMaintenance {
                 }
             }
         }
+        count += MediaKnowledgeBridge.countEligibleMediaForKnowledge(appCtx, tuning)
         cachedAllFilesCount = count
         cachedAllFilesAtMs = System.currentTimeMillis()
         return count

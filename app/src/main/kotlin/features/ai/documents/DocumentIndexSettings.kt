@@ -27,6 +27,9 @@ enum class AskEmrePromptProfile(
 
 data class KnowledgeIndexingConfig(
     val autoIndexEnabled: Boolean = KnowledgeIndexingSettings.DEFAULT_AUTO_INDEX_ENABLED,
+    val includeAiDescribedMedia: Boolean = KnowledgeIndexingSettings.DEFAULT_INCLUDE_AI_DESCRIBED_MEDIA,
+    val includeOcrOrTranscriptOnlyMedia: Boolean = KnowledgeIndexingSettings.DEFAULT_INCLUDE_OCR_OR_TRANSCRIPT_ONLY_MEDIA,
+    val pdfVisualCaptioningEnabled: Boolean = KnowledgeIndexingSettings.DEFAULT_PDF_VISUAL_CAPTIONING_ENABLED,
     val maxFileSizeMb: Int = KnowledgeIndexingSettings.DEFAULT_MAX_FILE_SIZE_MB,
     val maxChunksPerFile: Int = KnowledgeIndexingSettings.DEFAULT_MAX_CHUNKS_PER_FILE,
     val maxFilesPerPass: Int = KnowledgeIndexingSettings.DEFAULT_MAX_FILES_PER_PASS,
@@ -85,6 +88,9 @@ object KnowledgeIndexingSettings {
     private const val PREFS_NAME = "emre_pkm_prefs"
 
     private const val KEY_AUTO_INDEX_ENABLED = "kb_auto_index_enabled"
+    private const val KEY_INCLUDE_AI_DESCRIBED_MEDIA = "kb_include_ai_described_media"
+    private const val KEY_INCLUDE_OCR_OR_TRANSCRIPT_ONLY_MEDIA = "kb_include_ocr_or_transcript_only_media"
+    private const val KEY_PDF_VISUAL_CAPTIONING_ENABLED = "kb_pdf_visual_captioning_enabled"
     private const val KEY_MAX_FILE_SIZE_MB = "kb_max_file_size_mb"
     private const val KEY_MAX_CHUNKS_PER_FILE = "kb_max_chunks_per_file"
     private const val KEY_MAX_FILES_PER_PASS = "kb_max_files_per_pass"
@@ -107,6 +113,9 @@ object KnowledgeIndexingSettings {
     private const val KEY_QA_MAX_AGENT_ITERATIONS = "qa_max_agent_iterations"
 
     const val DEFAULT_AUTO_INDEX_ENABLED = false
+    const val DEFAULT_INCLUDE_AI_DESCRIBED_MEDIA = true
+    const val DEFAULT_INCLUDE_OCR_OR_TRANSCRIPT_ONLY_MEDIA = false
+    const val DEFAULT_PDF_VISUAL_CAPTIONING_ENABLED = false
     const val DEFAULT_QA_NATIVE_TOOLS_ENABLED = true
     const val DEFAULT_QA_PARALLEL_READ_ONLY_TOOLS = true
     const val DEFAULT_QA_ROLLING_COMPACTION_ENABLED = true
@@ -199,6 +208,15 @@ object KnowledgeIndexingSettings {
 
         return KnowledgeIndexingConfig(
             autoIndexEnabled = prefs.getBoolean(KEY_AUTO_INDEX_ENABLED, DEFAULT_AUTO_INDEX_ENABLED),
+            includeAiDescribedMedia = prefs.getBoolean(KEY_INCLUDE_AI_DESCRIBED_MEDIA, DEFAULT_INCLUDE_AI_DESCRIBED_MEDIA),
+            includeOcrOrTranscriptOnlyMedia = prefs.getBoolean(
+                KEY_INCLUDE_OCR_OR_TRANSCRIPT_ONLY_MEDIA,
+                DEFAULT_INCLUDE_OCR_OR_TRANSCRIPT_ONLY_MEDIA
+            ),
+            pdfVisualCaptioningEnabled = prefs.getBoolean(
+                KEY_PDF_VISUAL_CAPTIONING_ENABLED,
+                DEFAULT_PDF_VISUAL_CAPTIONING_ENABLED
+            ),
             maxFileSizeMb = maxSizeMb,
             maxChunksPerFile = maxChunks,
             maxFilesPerPass = maxFiles,
@@ -229,6 +247,21 @@ object KnowledgeIndexingSettings {
     fun saveAutoIndexEnabled(context: Context, enabled: Boolean) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_AUTO_INDEX_ENABLED, enabled).apply()
+    }
+
+    fun saveIncludeAiDescribedMedia(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_INCLUDE_AI_DESCRIBED_MEDIA, enabled).apply()
+    }
+
+    fun saveIncludeOcrOrTranscriptOnlyMedia(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_INCLUDE_OCR_OR_TRANSCRIPT_ONLY_MEDIA, enabled).apply()
+    }
+
+    fun savePdfVisualCaptioningEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_PDF_VISUAL_CAPTIONING_ENABLED, enabled).apply()
     }
 
     fun saveIndexingTuning(

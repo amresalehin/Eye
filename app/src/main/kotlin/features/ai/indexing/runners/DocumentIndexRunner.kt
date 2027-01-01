@@ -30,11 +30,30 @@ internal class KnowledgeIndexingRunner(
         val totalFiles = withContext(Dispatchers.IO) {
             UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx, forceRefresh = true)
         }
+        val initialCompleted = if (rescanAll) {
+            0
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val store = com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.getInstance(appCtx)
+                    val indexedKeys = store.getIndexedHashes(profile.knowledgeModelId).keys
+                    val knowledgeIndexed = indexedKeys.count {
+                        it.startsWith("file://", ignoreCase = true) || it.startsWith("note://", ignoreCase = true)
+                    }
+                    val skippedCount = runCatching {
+                        store.getSkippedFingerprints(profile.knowledgeModelId).size
+                    }.getOrDefault(0)
+                    (knowledgeIndexed + skippedCount).coerceIn(0, totalFiles)
+                }.getOrDefault(0)
+            }
+        }
+        var highWaterProcessed = initialCompleted
+        var lastNotificationMs = System.currentTimeMillis()
         runnerContext.updateState(
             task = TASK_KNOWLEDGE,
             running = true,
             paused = false,
-            processed = 0,
+            processed = initialCompleted,
             total = totalFiles,
             failed = 0,
             currentItemName = "",
@@ -55,18 +74,24 @@ internal class KnowledgeIndexingRunner(
                     runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                 },
                 onProgressWithFailures = { processed, total, failed, currentName ->
+                    val monotonicProcessed = maxOf(highWaterProcessed, processed).coerceAtMost(maxOf(total, processed))
+                    highWaterProcessed = monotonicProcessed
                     runnerContext.updateState(
                         task = TASK_KNOWLEDGE,
                         running = true,
                         paused = runnerContext.isPaused(TASK_KNOWLEDGE),
-                        processed = processed,
-                        total = total,
+                        processed = monotonicProcessed,
+                        total = maxOf(total, monotonicProcessed),
                         failed = failed,
                         currentItemName = currentName,
                         error = null
                     )
                     runnerContext.refreshWakeLockLease()
-                    runnerContext.refreshAggregateNotification(force = false)
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastNotificationMs >= 500L) {
+                        lastNotificationMs = nowMs
+                        runnerContext.refreshAggregateNotification(force = false)
+                    }
                 }
             )
             KnowledgeLinkEvents.notifyChanged()

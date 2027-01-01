@@ -395,7 +395,7 @@ internal class MediaKnowledgeDocumentDao(
     fun listIndexedDocuments(
         modelId: String? = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
         onlyFilesAndNotes: Boolean = true,
-        limit: Int = 500
+        limit: Int = Int.MAX_VALUE
     ): List<IndexedKnowledgeDoc> {
         val (sql, args) = if (modelId != null) {
             val wherePrefix = if (onlyFilesAndNotes) {
@@ -451,6 +451,57 @@ internal class MediaKnowledgeDocumentDao(
     }
 
     @Synchronized
+    fun recordSkippedFingerprint(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        fileFingerprint: String
+    ) {
+        if (mediaUri.isBlank() || fileFingerprint.isBlank()) return
+        runCatching {
+            val db = writableDb()
+            MediaKnowledgeSchema.createSkippedTable(db)
+            val cv = ContentValues(4).apply {
+                put("media_uri", mediaUri)
+                put("model_id", modelId)
+                put("file_fingerprint", fileFingerprint)
+                put("skipped_at_millis", System.currentTimeMillis())
+            }
+            db.insertWithOnConflict(MediaKnowledgeSchema.TABLE_SKIPPED, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    fun getSkippedFingerprints(
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): Map<String, String> {
+        val out = HashMap<String, String>()
+        runCatching {
+            val db = readableDb()
+            db.rawQuery(
+                "SELECT media_uri, file_fingerprint FROM ${MediaKnowledgeSchema.TABLE_SKIPPED} WHERE model_id = ?",
+                arrayOf(modelId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val uri = c.getString(0) ?: continue
+                    val fp = c.getString(1).orEmpty()
+                    if (fp.isNotBlank()) out[uri] = fp
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun clearSkippedForModel(
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ) {
+        runCatching {
+            val db = writableDb()
+            MediaKnowledgeSchema.createSkippedTable(db)
+            db.delete(MediaKnowledgeSchema.TABLE_SKIPPED, "model_id = ?", arrayOf(modelId))
+        }
+    }
+
+        @Synchronized
     fun deleteDocument(uri: String) {
         deleteBatch(listOf(uri), modelId = null)
     }

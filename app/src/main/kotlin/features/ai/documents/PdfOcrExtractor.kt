@@ -186,7 +186,8 @@ object PdfOcrExtractor {
         pdfFile: File,
         maxPages: Int = DEFAULT_MAX_PAGES,
         language: MlKitLanguage = MlKitLanguage.LATIN,
-        onPageProgress: ((currentPage: Int, totalPages: Int) -> Unit)? = null
+        onPageProgress: ((currentPage: Int, totalPages: Int) -> Unit)? = null,
+        shouldContinue: () -> Boolean = { true }
     ): String {
         if (!pdfFile.exists() || !pdfFile.isFile || !pdfFile.canRead() || maxPages <= 0) {
             return ""
@@ -202,7 +203,7 @@ object PdfOcrExtractor {
                     val recognizer = MlKitOcr.getRecognizer(language)
 
                     for (pageIndex in 0 until pagesToScan) {
-                        if (Thread.currentThread().isInterrupted) break
+                        if (Thread.currentThread().isInterrupted || !shouldContinue()) break
                         onPageProgress?.invoke(pageIndex + 1, pagesToScan)
                         renderer.openPage(pageIndex).use { page ->
                             val rawW = max(1, page.width)
@@ -258,7 +259,8 @@ object PdfOcrExtractor {
     fun extractVisualDiagramCaptions(
         context: Context,
         pdfFile: File,
-        maxPages: Int = DEFAULT_MAX_PAGES
+        maxPages: Int = DEFAULT_MAX_PAGES,
+        shouldContinue: () -> Boolean = { true }
     ): String {
         if (!pdfFile.exists() || !pdfFile.isFile || !pdfFile.canRead() || maxPages <= 0) {
             return ""
@@ -289,6 +291,7 @@ object PdfOcrExtractor {
                     val pagesToScan = min(renderer.pageCount, effectiveMax)
                     if (pagesToScan <= 0) return ""
                     for (pageIndex in 0 until pagesToScan) {
+                        if (Thread.currentThread().isInterrupted || !shouldContinue()) break
                         renderer.openPage(pageIndex).use { page ->
                             val rawW = max(1, page.width)
                             val rawH = max(1, page.height)

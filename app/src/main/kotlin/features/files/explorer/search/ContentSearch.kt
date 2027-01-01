@@ -294,7 +294,83 @@ object FileContentSearchEngine {
     /**
      * Extracts searchable text from [entry] with per-format bounds and an in-memory LRU cache.
      */
-    fun extractSearchableText(entry: FileEntry): String? {
+    /**
+     * Uncapped text extraction for Knowledge indexing (bypasses File Explorer's 4MB/15MB/25MB
+     * quick-search caps and does not pollute the File Explorer in-memory LRU cache).
+     */
+    fun extractTextForKnowledgeIndexing(file: File, extension: String): String {
+        if (!file.exists() || !file.isFile || !file.canRead()) return ""
+        val ext = extension.lowercase(Locale.ROOT)
+        return try {
+            when (ext) {
+                "rtf" -> {
+                    val raw = readPlainTextUncapped(file) ?: return ""
+                    FileConverterEngine.stripRtfToText(raw)
+                }
+                "html", "htm", "xhtml" -> {
+                    val raw = readPlainTextUncapped(file) ?: return ""
+                    stripXmlOrHtmlTags(raw)
+                }
+                in WORD_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
+                    name.equals("word/document.xml", ignoreCase = true) ||
+                        (name.startsWith("word/header", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true)) ||
+                        (name.startsWith("word/footer", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true))
+                }
+                in EXCEL_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
+                    name.equals("xl/sharedStrings.xml", ignoreCase = true) ||
+                        (name.startsWith("xl/worksheets/sheet", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true))
+                }
+                in PPT_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
+                    (name.startsWith("ppt/slides/slide", ignoreCase = true) ||
+                        name.startsWith("ppt/notesSlides/notesSlide", ignoreCase = true)) &&
+                        name.endsWith(".xml", ignoreCase = true)
+                }
+                in ODF_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
+                    name.equals("content.xml", ignoreCase = true)
+                }
+                in EPUB_EXTENSIONS -> extractZipEntriesText(file) { name ->
+                    name.endsWith(".xhtml", ignoreCase = true) ||
+                        name.endsWith(".html", ignoreCase = true) ||
+                        name.endsWith(".htm", ignoreCase = true)
+                }
+                in PDF_EXTENSIONS -> extractPdfText(file)
+                else -> readPlainTextUncapped(file) ?: ""
+            }
+        } catch (_: OutOfMemoryError) {
+            ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun readPlainTextUncapped(file: File): String? {
+        val len = file.length()
+        if (len <= 0L) return null
+        // Inspect opening bytes for UTF-16 BOM or binary NUL bytes before streaming
+        val head = ByteArray(minOf(len, 4096L).toInt())
+        var headRead = 0
+        FileInputStream(file).use { input ->
+            while (headRead < head.size) {
+                val n = input.read(head, headRead, head.size - headRead)
+                if (n <= 0) break
+                headRead += n
+            }
+        }
+        if (headRead == 0) return null
+        val charset = when {
+            headRead >= 2 && (head[0].toInt() and 0xFF) == 0xFE && (head[1].toInt() and 0xFF) == 0xFF -> StandardCharsets.UTF_16BE
+            headRead >= 2 && (head[0].toInt() and 0xFF) == 0xFF && (head[1].toInt() and 0xFF) == 0xFE -> StandardCharsets.UTF_16LE
+            else -> {
+                for (i in 0 until headRead) {
+                    if (head[i].toInt() == 0) return null // Binary file
+                }
+                StandardCharsets.UTF_8
+            }
+        }
+        return file.bufferedReader(charset).use { it.readText() }
+    }
+
+        fun extractSearchableText(entry: FileEntry): String? {
         if (!isContentSearchable(entry)) return null
         val file = File(entry.path)
         if (!file.exists() || !file.isFile || !file.canRead()) return null

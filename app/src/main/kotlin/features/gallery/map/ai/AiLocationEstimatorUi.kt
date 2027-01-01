@@ -4,9 +4,18 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +31,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +52,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,7 +73,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.amresalehin.emre.gallery.viewer.DetailCard
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -68,8 +86,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -78,13 +98,23 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.ThumbnailUtils
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import org.osmdroid.util.GeoPoint
+import java.text.SimpleDateFormat
+import java.util.Date
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.metadata.MetadataWriteMode
 import java.util.Locale
 
+private fun formatAiEstimateLocalDate(epochMs: Long): String {
+    if (epochMs <= 0L) return "Unknown date"
+    return SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(epochMs))
+}
+
 private enum class AiEstimationSubTab {
-    RESULTS,
+    PHOTOS,
     SETTINGS
 }
 
@@ -255,9 +285,14 @@ private fun AiInfoPillRow(
  * Runs process-scoped via [AiLocationEstimationManager] so navigating away from Map never cancels work,
  * and follows Emre's separated card + choice pill row + monochrome button design pixel-for-pixel.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoMapAiEstimationTabContent(
     mediaItems: List<MediaItem>,
+    estimatedMedia: List<Pair<MediaItem, GeoPoint>> = emptyList(),
+    totalEstimatedCount: Int = estimatedMedia.size,
+    selectedUris: Set<String> = emptySet(),
+    onToggleSelect: (String) -> Unit = {},
     onOpenPhoto: (MediaItem) -> Unit,
     onRefreshMap: () -> Unit,
     onShowMessage: (String) -> Unit = {},
@@ -270,18 +305,60 @@ fun PhotoMapAiEstimationTabContent(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val selectionMode = selectedUris.isNotEmpty()
     val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
 
     val batchState by AiLocationEstimationManager.batchState.collectAsStateWithLifecycle()
     val mediaByUri = remember(mediaItems) { mediaItems.associateBy { it.uri } }
+    val batchEstimateByUri = remember(batchState.estimates) {
+        batchState.estimates.associateBy { it.mediaUri }
+    }
     var applyTarget by remember { mutableStateOf(AiApplyTarget.MAP_ONLY) }
-    var expandedMapUri by remember { mutableStateOf<String?>(null) }
 
-    val hasResults = batchState.estimates.isNotEmpty()
-    var activeSubTab by remember(hasResults) {
-        mutableStateOf(if (hasResults) AiEstimationSubTab.RESULTS else AiEstimationSubTab.SETTINGS)
+    val hasAnyEstimates = totalEstimatedCount > 0 || batchState.estimates.isNotEmpty()
+    var activeSubTab by remember(hasAnyEstimates) {
+        mutableStateOf(if (hasAnyEstimates) AiEstimationSubTab.PHOTOS else AiEstimationSubTab.SETTINGS)
+    }
+
+    val photosGridState = rememberLazyGridState()
+    val settingsScrollState = rememberScrollState()
+    var showSubTabToggle by remember { mutableStateOf(true) }
+
+    LaunchedEffect(activeSubTab, photosGridState, settingsScrollState, hasAnyEstimates) {
+        if (!hasAnyEstimates) {
+            showSubTabToggle = true
+            return@LaunchedEffect
+        }
+        if (activeSubTab == AiEstimationSubTab.PHOTOS) {
+            var prevIndex = photosGridState.firstVisibleItemIndex
+            var prevOffset = photosGridState.firstVisibleItemScrollOffset
+            snapshotFlow {
+                photosGridState.firstVisibleItemIndex to photosGridState.firstVisibleItemScrollOffset
+            }.collect { (idx, off) ->
+                showSubTabToggle = when {
+                    idx == 0 && off < 24 -> true
+                    idx > prevIndex || (idx == prevIndex && off > prevOffset + 12) -> false
+                    idx < prevIndex || (idx == prevIndex && off < prevOffset - 12) -> true
+                    else -> showSubTabToggle
+                }
+                prevIndex = idx
+                prevOffset = off
+            }
+        } else {
+            var prevScroll = settingsScrollState.value
+            snapshotFlow { settingsScrollState.value }.collect { pos ->
+                showSubTabToggle = when {
+                    pos < 24 -> true
+                    pos > prevScroll + 12 -> false
+                    pos < prevScroll - 12 -> true
+                    else -> showSubTabToggle
+                }
+                prevScroll = pos
+            }
+        }
     }
 
     val calendarPermissionLauncher = rememberLauncherForActivityResult(
@@ -345,51 +422,62 @@ fun PhotoMapAiEstimationTabContent(
                 ) {}
             }
 
-            // Compact Results | Settings pill toggle matching Timeline
-            if (hasResults) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp, bottom = 8.dp),
-                    contentAlignment = Alignment.Center
+            // Compact Photos | Settings pill toggle matching Timeline
+            if (hasAnyEstimates) {
+                AnimatedVisibility(
+                    visible = showSubTabToggle,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    Box(
                         modifier = Modifier
-                            .height(34.dp)
-                            .testTag("photo_map_ai_subtab_toggle")
+                            .fillMaxWidth()
+                            .padding(top = 2.dp, bottom = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .testTag("photo_map_ai_subtab_toggle")
                         ) {
-                            listOf(
-                                AiEstimationSubTab.RESULTS to "Results (${batchState.estimates.size})",
-                                AiEstimationSubTab.SETTINGS to "Settings"
-                            ).forEach { (tab, label) ->
-                                val isSelected = activeSubTab == tab
-                                Surface(
-                                    onClick = { activeSubTab = tab },
-                                    shape = CircleShape,
-                                    color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                                    modifier = Modifier.fillMaxHeight()
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp)
+                            Row(
+                                modifier = Modifier.padding(3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                val photosLabel = if (estimatedMedia.isNotEmpty()) {
+                                    "Photos (${estimatedMedia.size})"
+                                } else {
+                                    "Photos"
+                                }
+                                listOf(
+                                    AiEstimationSubTab.PHOTOS to photosLabel,
+                                    AiEstimationSubTab.SETTINGS to "Settings"
+                                ).forEach { (tab, label) ->
+                                    val isSelected = activeSubTab == tab
+                                    Surface(
+                                        onClick = { activeSubTab = tab },
+                                        shape = CircleShape,
+                                        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                        modifier = Modifier.fillMaxHeight()
                                     ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -398,133 +486,290 @@ fun PhotoMapAiEstimationTabContent(
                 }
             }
 
-            if (activeSubTab == AiEstimationSubTab.RESULTS && hasResults) {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (batchState.isRunning || batchState.isApplying) {
-                        item(key = "ai_results_progress_card") {
-                            AiBatchStatusCard(
-                                batchState = batchState,
-                                onStart = { AiLocationEstimationManager.startBatchEstimation(context, mediaItems) },
-                                onStop = { AiLocationEstimationManager.cancelBatch(context) },
-                                onClear = { AiLocationEstimationManager.clearResults() }
-                            )
-                        }
-                    }
-
-                    item(key = "ai_results_apply_card") {
-                        AiSeparatedCard(title = "Apply Target") {
-                            FileToolScrollableChoicePillRow(
-                                options = AiApplyTarget.entries,
-                                selectedOption = applyTarget,
-                                labelFor = { it.label },
-                                onSelect = { applyTarget = it }
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedButton(
-                                    onClick = { AiLocationEstimationManager.clearResults() },
-                                    enabled = !batchState.isRunning && !batchState.isApplying,
-                                    shape = CircleShape,
-                                    modifier = Modifier.height(44.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteSweep,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Clear", fontWeight = FontWeight.Medium)
-                                }
-                                Button(
-                                    onClick = {
-                                        AiLocationEstimationManager.applyEstimates(
-                                            context = context,
-                                            mediaByUri = mediaByUri,
-                                            estimates = batchState.estimates,
-                                            writeToFileMode = applyTarget.writeMode,
-                                            onCompleted = { msg ->
-                                                onRefreshMap()
-                                                onShowMessage(msg)
-                                            }
-                                        )
-                                    },
-                                    enabled = !batchState.isApplying && batchState.estimates.isNotEmpty(),
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
-                                ) {
-                                    if (batchState.isApplying) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.inverseOnSurface
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Applying…")
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Apply ${batchState.estimates.size}",
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    items(batchState.estimates, key = { it.mediaUri }) { est ->
-                        val item = mediaByUri[est.mediaUri]
-                        val showMiniMap = expandedMapUri == est.mediaUri
-                        AiEstimateResultCard(
-                            estimate = est,
-                            item = item,
-                            showMiniMap = showMiniMap,
-                            onToggleMiniMap = {
-                                expandedMapUri = if (showMiniMap) null else est.mediaUri
+            if (activeSubTab == AiEstimationSubTab.PHOTOS && hasAnyEstimates) {
+                if (estimatedMedia.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (totalEstimatedCount > 0) {
+                                "No AI-estimated media in this area"
+                            } else {
+                                "No AI-estimated media yet"
                             },
-                            onOpenPhoto = { item?.let(onOpenPhoto) },
-                            onConfirm = {
-                                AiLocationEstimationManager.applyEstimates(
-                                    context = context,
-                                    mediaByUri = mediaByUri,
-                                    estimates = listOf(est),
-                                    writeToFileMode = applyTarget.writeMode,
-                                    onCompleted = { msg ->
-                                        onRefreshMap()
-                                        onShowMessage(msg)
-                                    }
-                                )
-                            },
-                            onReject = {
-                                AiLocationEstimationManager.rejectEstimate(context, est)
-                                onShowMessage("Rejected estimate")
-                            }
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                } else {
+                    val aiDayGroups = remember(estimatedMedia) {
+                        val grouped = LinkedHashMap<String, MutableList<MediaItem>>()
+                        estimatedMedia
+                            .map { it.first }
+                            .sortedByDescending { item ->
+                                if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+                            }
+                            .forEach { item ->
+                                val ts = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+                                val dayLabel = formatAiEstimateLocalDate(ts)
+                                grouped.getOrPut(dayLabel) { mutableListOf() }.add(item)
+                            }
+                        grouped.entries.map { it.key to it.value.toList() }
+                    }
 
-                    item(key = "ai_results_bottom_spacer") {
-                        Spacer(Modifier.height(10.dp))
+                    LazyVerticalGrid(
+                        flingBehavior = rememberGalleryFlingBehavior(),
+                        state = photosGridState,
+                        columns = GridCells.Adaptive(minSize = 104.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("photo_map_ai_photos_grid"),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 6.dp,
+                            bottom = if (selectionMode) 88.dp else 12.dp
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (batchState.isRunning || batchState.isApplying) {
+                            item(key = "ai_grid_progress_card", span = { GridItemSpan(maxLineSpan) }) {
+                                AiBatchStatusCard(
+                                    batchState = batchState,
+                                    onStart = { AiLocationEstimationManager.startBatchEstimation(context, mediaItems) },
+                                    onStop = { AiLocationEstimationManager.cancelBatch(context) },
+                                    onClear = { AiLocationEstimationManager.clearResults() }
+                                )
+                            }
+                        }
+
+                        if (batchState.estimates.isNotEmpty()) {
+                            item(key = "ai_grid_apply_card", span = { GridItemSpan(maxLineSpan) }) {
+                                AiSeparatedCard(title = "Confirm / Write Metadata") {
+                                    FileToolScrollableChoicePillRow(
+                                        options = AiApplyTarget.entries,
+                                        selectedOption = applyTarget,
+                                        labelFor = { it.label },
+                                        onSelect = { applyTarget = it }
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { AiLocationEstimationManager.clearResults() },
+                                            enabled = !batchState.isRunning && !batchState.isApplying,
+                                            shape = CircleShape,
+                                            modifier = Modifier.height(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteSweep,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Clear", fontWeight = FontWeight.Medium)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                AiLocationEstimationManager.applyEstimates(
+                                                    context = context,
+                                                    mediaByUri = mediaByUri,
+                                                    estimates = batchState.estimates,
+                                                    writeToFileMode = applyTarget.writeMode,
+                                                    onCompleted = { msg ->
+                                                        onRefreshMap()
+                                                        onShowMessage(msg)
+                                                    }
+                                                )
+                                            },
+                                            enabled = !batchState.isApplying && batchState.estimates.isNotEmpty(),
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(40.dp)
+                                        ) {
+                                            if (batchState.isApplying) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(15.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.inverseOnSurface
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Confirming…")
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Confirm ${batchState.estimates.size}",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        aiDayGroups.forEach { (day, entries) ->
+                            item(key = "ai_heading_$day", span = { GridItemSpan(maxLineSpan) }) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = day,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = "${entries.size}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            gridItems(entries, key = { it.uri }) { photo ->
+                                val isSelected = photo.uri in selectedUris
+                                val batchEst = batchEstimateByUri[photo.uri]
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(
+                                                    width = 2.dp,
+                                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                                    shape = RoundedCornerShape(12.dp)
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (selectionMode) {
+                                                    onToggleSelect(photo.uri)
+                                                } else {
+                                                    onOpenPhoto(photo)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onToggleSelect(photo.uri)
+                                            }
+                                        )
+                                ) {
+                                    AsyncImage(
+                                        model = remember(
+                                            photo.uri,
+                                            photo.dateModifiedSeconds,
+                                            photo.sizeBytes,
+                                            photo.durationMillis,
+                                            photo.isVideo,
+                                            context
+                                        ) {
+                                            ThumbnailUtils.buildThumbnailRequest(
+                                                context = context,
+                                                uri = photo.uri,
+                                                cacheVersion = ThumbnailUtils.thumbnailVersionToken(photo)
+                                            )
+                                        },
+                                        contentDescription = photo.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.22f))
+                                        )
+                                    }
+                                    if (photo.isVideo) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(32.dp),
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.58f)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Outlined.PlayArrow,
+                                                    contentDescription = "Video",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (selectionMode) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.inverseSurface
+                                            } else {
+                                                Color.Black.copy(alpha = 0.35f)
+                                            },
+                                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(6.dp)
+                                                .size(22.dp)
+                                        ) {
+                                            if (isSelected) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else if (batchEst != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.Black.copy(alpha = 0.62f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(5.dp)
+                                        ) {
+                                            Text(
+                                                text = batchEst.verificationGrade.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             } else {
@@ -533,7 +778,7 @@ fun PhotoMapAiEstimationTabContent(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(settingsScrollState)
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {

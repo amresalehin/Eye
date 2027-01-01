@@ -13,6 +13,9 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.osmdroid.util.GeoPoint
 import java.io.File
 import com.amresalehin.emre.core.catalog.MediaItem
@@ -43,6 +46,10 @@ class PhotoMapLocationCache(context: Context) :
                 source == "rts_knot" ||
                 source == "rts_interpolated" ||
                 source == "rts_boundary"
+
+        val isAiEstimated: Boolean
+            get() = source.startsWith("estimated_ai_") ||
+                source.startsWith("user_confirmed_ai_")
     }
     data class CachedGeocodePlace(val placeName: String, val subtitle: String = "")
 
@@ -83,6 +90,7 @@ class PhotoMapLocationCache(context: Context) :
     fun invalidateUnlocatedEntries() {
         runCatching {
             writableDatabase.delete("photo_locations", "latitude IS NULL OR longitude IS NULL", null)
+            notifyChanged()
         }
     }
 
@@ -95,6 +103,7 @@ class PhotoMapLocationCache(context: Context) :
             db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
             db.execSQL("VACUUM")
             db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            notifyChanged()
         }
     }
 
@@ -150,6 +159,7 @@ class PhotoMapLocationCache(context: Context) :
             } finally {
                 db.endTransaction()
             }
+            notifyChanged()
         }
     }
 
@@ -268,6 +278,7 @@ class PhotoMapLocationCache(context: Context) :
         writableDatabase.insertWithOnConflict(
             "photo_locations", null, values, SQLiteDatabase.CONFLICT_REPLACE
         )
+        notifyChanged()
     }
 
     /**
@@ -313,6 +324,7 @@ class PhotoMapLocationCache(context: Context) :
         } finally {
             db.endTransaction()
         }
+        notifyChanged()
     }
 
     /**
@@ -458,6 +470,13 @@ class PhotoMapLocationCache(context: Context) :
     }
 
     companion object {
+        private val _cacheVersion = MutableStateFlow(0L)
+        val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+
+        private fun notifyChanged() {
+            _cacheVersion.value = _cacheVersion.value + 1L
+        }
+
         @Volatile
         private var sharedInstance: PhotoMapLocationCache? = null
         @Volatile

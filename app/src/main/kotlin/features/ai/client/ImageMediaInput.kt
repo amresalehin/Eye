@@ -496,7 +496,9 @@ internal object AiVisionMediaSupport {
         }
         val origW = boundsOpts.outWidth
         val origH = boundsOpts.outHeight
-        if (origW <= 0 || origH <= 0) return null
+        if (origW <= 0 || origH <= 0) {
+            return decodeVideoFrameScaledBitmap(context, uri, localFile, maxDimension)
+        }
 
         var sampleSize = 1
         while (origW / sampleSize > maxDimension * 2 || origH / sampleSize > maxDimension * 2) {
@@ -531,6 +533,40 @@ internal object AiVisionMediaSupport {
             }
         } else {
             rotated
+        }
+    }
+
+    private fun decodeVideoFrameScaledBitmap(
+        context: Context,
+        uri: Uri,
+        localFile: File?,
+        maxDimension: Int
+    ): Bitmap? {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            if (localFile != null) {
+                retriever.setDataSource(localFile.absolutePath)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            val frame = retriever.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(0L)
+                ?: return null
+            val longest = max(frame.width, frame.height)
+            if (longest > maxDimension) {
+                val scale = maxDimension.toFloat() / longest.toFloat()
+                val targetW = (frame.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (frame.height * scale).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(frame, targetW, targetH, true).also {
+                    if (it !== frame) frame.recycle()
+                }
+            } else {
+                frame
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 

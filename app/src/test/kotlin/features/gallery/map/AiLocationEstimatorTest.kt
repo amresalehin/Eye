@@ -67,6 +67,47 @@ class AiLocationEstimatorTest {
     }
 
     @Test
+    fun defaultOptionsDoNotSkipScreenshotsMessagingOrDownloads() {
+        val defaults = AiLocationEstimationOptions()
+        assertFalse(defaults.skipScreenshotsAndDownloads)
+        assertTrue(defaults.allowFileTimeFallback)
+        assertEquals(360, defaults.maxTemporalGapMinutes)
+        assertTrue(PhotoMapLocationCache.CachedLocation(GeoPoint(22.5, 88.3), source = "estimated_ai_temporal").isAiEstimated)
+        assertTrue(PhotoMapLocationCache.CachedLocation(GeoPoint(22.5, 88.3), source = "estimated_ai_temporal").isEstimated)
+        assertTrue(PhotoMapLocationCache.CachedLocation(GeoPoint(22.5, 88.3), source = "user_confirmed_ai_temporal").isAiEstimated)
+        assertFalse(PhotoMapLocationCache.CachedLocation(GeoPoint(22.5, 88.3), source = PhotoMapLocationCache.SOURCE_EXIF).isAiEstimated)
+
+        val seedVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f, 0f, 0f)))
+        val screenshot = fakeMedia(
+            uri = "content://media/external/images/media/10",
+            name = "Screenshot_20261010.png",
+            relativePath = "Pictures/Screenshots/"
+        )
+        val whatsapp = fakeMedia(
+            uri = "content://media/external/images/media/11",
+            name = "IMG-20261010-WA0001.jpg",
+            relativePath = "Android/media/com.whatsapp/WhatsApp Images/"
+        )
+        val downloaded = fakeMedia(
+            uri = "content://media/external/images/media/12",
+            name = "received_12345.jpg",
+            relativePath = "Download/"
+        )
+        val vectors = mapOf(
+            "seed" to seedVec,
+            screenshot.uri to seedVec,
+            whatsapp.uri to seedVec,
+            downloaded.uri to seedVec
+        )
+        val matches = AiLocationSignalExtractors.findVisuallyMatchingUnlocatedPhotos(
+            seedUri = "seed",
+            allVectors = vectors,
+            unlocatedItems = listOf(screenshot, whatsapp, downloaded)
+        )
+        assertEquals(3, matches.size)
+    }
+
+    @Test
     fun temporalEstimatorHandlesStationaryStayAndCustomPlace() {
         val t0 = 1_760_000_000_000L
         val anchors = listOf(
@@ -551,7 +592,7 @@ class AiLocationEstimatorTest {
     }
 
     @Test
-    fun sameSpotVisualMatcherFindsUnlocatedMatchesAndSkipsScreenshots() {
+    fun sameSpotVisualMatcherFindsUnlocatedMatchesIncludingScreenshots() {
         val seedVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f, 0f, 0f)))
         val matchVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.96f, 0.28f, 0f, 0f)))
         val unrelatedVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0f, 1f, 0f, 0f)))
@@ -577,9 +618,9 @@ class AiLocationEstimatorTest {
             unlocatedItems = listOf(matchingPhoto, unrelatedPhoto, screenshot),
             minSimilarity = 0.82f
         )
-        assertEquals(1, matches.size)
-        assertEquals(matchingPhoto.uri, matches.first().first.uri)
-        assertTrue(matches.first().second >= 0.82f)
+        assertEquals(2, matches.size)
+        assertEquals(setOf(matchingPhoto.uri, screenshot.uri), matches.map { it.first.uri }.toSet())
+        assertTrue(matches.all { it.second >= 0.82f })
     }
 
     @Test

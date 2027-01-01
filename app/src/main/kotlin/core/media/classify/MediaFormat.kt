@@ -3,6 +3,7 @@ package com.amresalehin.emre.core.media
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Address
 import android.location.Geocoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -111,22 +112,127 @@ fun hasMediaLocationPermission(context: Context): Boolean {
     }
 }
 
+private val PLUS_CODE_REGEX = Regex("^[A-Z0-9]{2,8}\\+[A-Z0-9]{2,4}$", RegexOption.IGNORE_CASE)
+
+private fun isUsableAddressToken(token: String?): Boolean {
+    val clean = token?.trim().orEmpty()
+    if (clean.isBlank()) return false
+    if (clean.equals("Unnamed Road", ignoreCase = true)) return false
+    if (PLUS_CODE_REGEX.matches(clean)) return false
+    return true
+}
+
+private fun isUsablePlaceLabel(token: String?): Boolean {
+    if (!isUsableAddressToken(token)) return false
+    val clean = token!!.trim()
+    if (clean.all { it.isDigit() || it == '-' || it == '/' || it == '#' || it == ' ' }) return false
+    return true
+}
+
+private fun deduplicateParts(parts: List<String?>): List<String> {
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<String>()
+    for (raw in parts) {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isBlank()) continue
+        val key = clean.lowercase(Locale.ROOT)
+        if (seen.add(key)) {
+            result += clean
+        }
+    }
+    return result
+}
+
+private fun addressSpecificityScore(address: Address): Int {
+    var score = 0
+    if (isUsablePlaceLabel(address.premises)) score += 5
+    if (isUsablePlaceLabel(address.featureName) &&
+        !address.featureName.equals(address.locality, ignoreCase = true) &&
+        !address.featureName.equals(address.adminArea, ignoreCase = true) &&
+        !address.featureName.equals(address.countryName, ignoreCase = true)
+    ) score += 4
+    if (isUsableAddressToken(address.thoroughfare)) score += 4
+    if (isUsableAddressToken(address.subLocality)) score += 3
+    if (isUsableAddressToken(address.locality)) score += 2
+    val line0 = runCatching { address.getAddressLine(0) }.getOrNull()
+    if (!line0.isNullOrBlank()) {
+        val usableLineParts = line0.split(",").map { it.trim() }.count { isUsableAddressToken(it) }
+        score += usableLineParts.coerceAtMost(5)
+    }
+    return score
+}
+
+internal fun formatDetailedAddress(address: Address): String? {
+    val premises = address.premises?.trim()?.takeIf { isUsablePlaceLabel(it) }
+    val thoroughfare = address.thoroughfare?.trim()?.takeIf { isUsableAddressToken(it) }
+    val subThoroughfare = address.subThoroughfare?.trim()?.takeIf { isUsableAddressToken(it) }
+    val streetLine = when {
+        subThoroughfare != null && thoroughfare != null &&
+            !thoroughfare.startsWith(subThoroughfare, ignoreCase = true) -> "$subThoroughfare $thoroughfare"
+        thoroughfare != null -> thoroughfare
+        else -> null
+    }
+    val subLocality = address.subLocality?.trim()?.takeIf { isUsableAddressToken(it) }
+    val locality = address.locality?.trim()?.takeIf { isUsableAddressToken(it) }
+    val subAdminArea = address.subAdminArea?.trim()?.takeIf { isUsableAddressToken(it) }
+    val adminArea = address.adminArea?.trim()?.takeIf { isUsableAddressToken(it) }
+    val postalCode = address.postalCode?.trim()?.takeIf { it.isNotBlank() }
+    val countryName = address.countryName?.trim()?.takeIf { isUsableAddressToken(it) }
+
+    val feature = address.featureName?.trim()?.takeIf { name ->
+        isUsablePlaceLabel(name) &&
+            !name.equals(premises, ignoreCase = true) &&
+            !name.equals(thoroughfare, ignoreCase = true) &&
+            !name.equals(subThoroughfare, ignoreCase = true) &&
+            !name.equals(streetLine, ignoreCase = true) &&
+            !name.equals(subLocality, ignoreCase = true) &&
+            !name.equals(locality, ignoreCase = true) &&
+            !name.equals(subAdminArea, ignoreCase = true) &&
+            !name.equals(adminArea, ignoreCase = true) &&
+            !name.equals(postalCode, ignoreCase = true) &&
+            !name.equals(countryName, ignoreCase = true)
+    }
+
+    val hasFineDetail = premises != null || feature != null || streetLine != null || subLocality != null
+    if (!hasFineDetail) {
+        val line0 = runCatching { address.getAddressLine(0) }.getOrNull().orEmpty()
+        val lineParts = deduplicateParts(
+            line0.split(",").mapNotNull { segment ->
+                val trimmed = segment.trim()
+                val withoutLeadingPlusCode = trimmed.split(Regex("\\s+"), limit = 2).let { tokens ->
+                    if (tokens.size == 2 && PLUS_CODE_REGEX.matches(tokens[0])) tokens[1].trim() else trimmed
+                }
+                withoutLeadingPlusCode.takeIf { isUsableAddressToken(it) }
+            }
+        )
+        if (lineParts.size >= 3) {
+            return lineParts.joinToString(", ")
+        }
+    }
+
+    val structured = deduplicateParts(
+        listOf(
+            premises,
+            feature,
+            streetLine,
+            subLocality,
+            locality,
+            subAdminArea,
+            adminArea,
+            countryName
+        )
+    )
+    return structured.joinToString(", ").takeIf { it.isNotBlank() }
+}
+
 fun reverseGeocodeLocation(context: Context, latitude: Double, longitude: Double): String? {
     if (!Geocoder.isPresent()) return null
     return runCatching {
         @Suppress("DEPRECATION")
-        Geocoder(context, Locale.getDefault()).getFromLocation(latitude, longitude, 1)
-            ?.firstOrNull()
-            ?.let { address ->
-                listOfNotNull(
-                    address.subLocality,
-                    address.locality,
-                    address.subAdminArea,
-                    address.adminArea,
-                    address.countryName
-                ).map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString(", ")
-                    .takeIf { it.isNotBlank() }
-            }
+        val addresses = Geocoder(context, Locale.getDefault()).getFromLocation(latitude, longitude, 3)
+            .orEmpty()
+        val best = addresses.maxByOrNull { addressSpecificityScore(it) } ?: return@runCatching null
+        formatDetailedAddress(best)
     }.getOrNull()
 }
 
@@ -139,32 +245,28 @@ fun getPlaceDisplayName(context: Context, latitude: Double, longitude: Double): 
     if (!Geocoder.isPresent()) return null
     return runCatching {
         @Suppress("DEPRECATION")
-        val addresses = Geocoder(context, Locale.getDefault()).getFromLocation(latitude, longitude, 1)
-        val address = addresses?.firstOrNull() ?: return null
+        val addresses = Geocoder(context, Locale.getDefault()).getFromLocation(latitude, longitude, 3).orEmpty()
+        val address = addresses.maxByOrNull { addressSpecificityScore(it) } ?: return null
 
-        val feature = address.featureName?.takeIf { name ->
-            name.isNotBlank() && !name.all { it.isDigit() || it == '-' || it == '/' || it == ' ' }
-        }
+        val feature = (address.premises ?: address.featureName)?.trim()?.takeIf { isUsablePlaceLabel(it) }
+        val streetOrArea = address.thoroughfare?.trim()?.takeIf { isUsableAddressToken(it) }
+            ?: address.subLocality?.trim()?.takeIf { isUsableAddressToken(it) }
         val locality = address.locality ?: address.subLocality ?: address.subAdminArea
         val adminOrCountry = address.adminArea ?: address.countryName
 
-        val parts = listOfNotNull(
-            feature.takeIf { it != locality && it != adminOrCountry },
-            locality,
-            adminOrCountry.takeIf { it != locality }
-        ).distinct()
+        val parts = deduplicateParts(
+            listOf(
+                feature?.takeIf { !it.equals(locality, ignoreCase = true) && !it.equals(adminOrCountry, ignoreCase = true) },
+                streetOrArea?.takeIf { !it.equals(locality, ignoreCase = true) },
+                locality,
+                adminOrCountry?.takeIf { !it.equals(locality, ignoreCase = true) }
+            )
+        )
 
         if (parts.isNotEmpty()) {
             parts.joinToString(", ")
         } else {
-            listOfNotNull(
-                address.subLocality,
-                address.locality,
-                address.subAdminArea,
-                address.adminArea,
-                address.countryName
-            ).map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString(", ")
-                .takeIf { it.isNotBlank() }
+            formatDetailedAddress(address)
         }
     }.getOrNull()
 }
@@ -218,13 +320,28 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
         null
     }
 
-    val resolvedLat = unified.latitude ?: timelineEstimate?.latitude ?: cachedFallback?.point?.latitude
-    val resolvedLon = unified.longitude ?: timelineEstimate?.longitude ?: cachedFallback?.point?.longitude
+    val aiInMemoryEstimate = if (unified.latitude == null || unified.longitude == null) {
+        if (timelineEstimate == null && cachedFallback?.point == null) {
+            com.amresalehin.emre.gallery.map.AiLocationEstimationManager.singleStates.value[item.uri]?.estimate
+                ?: com.amresalehin.emre.gallery.map.AiLocationEstimationManager.batchState.value.estimates
+                    .firstOrNull { it.mediaUri == item.uri }
+        } else {
+            null
+        }
+    } else {
+        null
+    }
+
+    val resolvedLat = unified.latitude ?: timelineEstimate?.latitude ?: cachedFallback?.point?.latitude ?: aiInMemoryEstimate?.latitude
+    val resolvedLon = unified.longitude ?: timelineEstimate?.longitude ?: cachedFallback?.point?.longitude ?: aiInMemoryEstimate?.longitude
     val isEstimatedLocation = (unified.latitude == null || unified.longitude == null) && (
         timelineEstimate != null ||
-            cachedFallback?.source == com.amresalehin.emre.gallery.map.PhotoMapLocationCache.SOURCE_ESTIMATED
+            cachedFallback?.isEstimated == true ||
+            aiInMemoryEstimate != null
         )
-    val estimatedAccuracyMeters = timelineEstimate?.accuracyMeters ?: cachedFallback?.accuracyMeters
+    val estimatedAccuracyMeters = timelineEstimate?.accuracyMeters
+        ?: cachedFallback?.accuracyMeters
+        ?: aiInMemoryEstimate?.cep50Meters
 
     if (resolvedLat != null && resolvedLon != null) {
         values["latitude"] = resolvedLat.toString()

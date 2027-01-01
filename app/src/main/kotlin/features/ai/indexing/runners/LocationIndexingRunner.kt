@@ -21,7 +21,7 @@ internal class LocationIndexingRunner(
         val appCtx = runnerContext.appContext
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
 
-        val photos = runnerContext.loadPhotos()
+        val photos = runnerContext.loadAllVisibleMedia()
         val cache = PhotoMapLocationCache.getInstance(appCtx)
         if (rescanAll) {
             withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { cache.clearAll() }

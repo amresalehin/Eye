@@ -1,6 +1,8 @@
 package com.amresalehin.emre.ai.embeddings
 
 import com.amresalehin.emre.ai.gallery3d.*
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 
 
@@ -263,10 +265,11 @@ internal class MediaKnowledgeVectorSearchEngine(
     }
 
     /**
-     * Computes top-[topK] cosine-similarity document pairs across up to [maxDocs] indexed
-     * documents using already-cached Int8 chunk embeddings (zero ONNX inference).
-     * Evaluates only the upper triangle (2x fewer dot products) with fixed-size primitive
-     * top-K slots per document. Returns deduplicated undirected pairs `(uriA, uriB, similarity)`.
+     * Computes top-[topK] cosine-similarity document pairs across all indexed documents
+     * (uncapped by default) using already-cached Int8 chunk embeddings (zero ONNX inference).
+     * Partitions non-photo items before photos so the entire photo-to-photo triangle is
+     * skipped in O(1), and parallelizes across CPU cores for large vaults.
+     * Returns deduplicated undirected pairs `(uriA, uriB, similarity)`.
      */
     fun findTopSimilarDocumentPairs(
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
@@ -274,72 +277,96 @@ internal class MediaKnowledgeVectorSearchEngine(
         includeCrossModalPhotos: Boolean = true,
         topK: Int = 3,
         minSimilarity: Float = 0.60f,
-        maxDocs: Int = 400
+        maxDocs: Int = Int.MAX_VALUE
     ): List<Triple<String, String, Float>> {
         if (topK <= 0 || maxDocs <= 1) return emptyList()
         val chunksByUri = vectorCache.loadAllChunkVectors(modelId)
         if (chunksByUri.size < 2) return emptyList()
 
-        val uriList = ArrayList<String>(minOf(chunksByUri.size, maxDocs))
-        val vecList = ArrayList<Array<QuantizedVector>>(minOf(chunksByUri.size, maxDocs))
-        val isPhotoList = ArrayList<Boolean>(minOf(chunksByUri.size, maxDocs))
-        // Prioritize documents first so photos never crowd out notes/files
+        fun sampleChunks(chunks: List<CachedChunkVector>, maxRep: Int): Array<QuantizedVector> {
+            val n = chunks.size
+            if (n <= maxRep) return Array(n) { chunks[it].embedding }
+            return when (maxRep) {
+                2 -> arrayOf(chunks[0].embedding, chunks[n - 1].embedding)
+                else -> arrayOf(chunks[0].embedding, chunks[n / 2].embedding, chunks[n - 1].embedding)
+            }
+        }
+
+        val initialCap = minOf(chunksByUri.size, maxDocs)
+        val uriList = ArrayList<String>(initialCap)
+        val vecList = ArrayList<Array<QuantizedVector>>(initialCap)
+        val photoUris = ArrayList<String>()
+        val photoVecs = ArrayList<Array<QuantizedVector>>()
+
+        // 1. Non-photo documents/notes first (always participate in all pairs)
         for ((uri, chunks) in chunksByUri) {
             if (chunks.isEmpty()) continue
             if (!isDocumentUri(uri)) continue
             uriList.add(uri)
-            isPhotoList.add(false)
-            val cnt = minOf(chunks.size, 3)
-            vecList.add(Array(cnt) { chunks[it].embedding })
+            vecList.add(sampleChunks(chunks, 3))
             if (uriList.size >= maxDocs) break
         }
+        // 2. Non-document items: non-photo media go into non-photo partition, photos go into photo partition
         if (!onlyFilesAndNotes && uriList.size < maxDocs) {
             for ((uri, chunks) in chunksByUri) {
                 if (chunks.isEmpty() || isDocumentUri(uri)) continue
-                uriList.add(uri)
-                isPhotoList.add(isPhotoUri(uri))
-                val cnt = minOf(chunks.size, 3)
-                vecList.add(Array(cnt) { chunks[it].embedding })
-                if (uriList.size >= maxDocs) break
+                if (isPhotoUri(uri)) {
+                    photoUris.add(uri)
+                    photoVecs.add(sampleChunks(chunks, 3))
+                } else {
+                    uriList.add(uri)
+                    vecList.add(sampleChunks(chunks, 3))
+                    if (uriList.size >= maxDocs) break
+                }
             }
         } else if (includeCrossModalPhotos && uriList.size < maxDocs) {
-            val photoCap = minOf(maxDocs, uriList.size + 160)
             for ((uri, chunks) in chunksByUri) {
-                if (chunks.isEmpty()) continue
-                if (!isPhotoUri(uri)) continue
-                uriList.add(uri)
-                isPhotoList.add(true)
-                val cnt = minOf(chunks.size, 2)
-                vecList.add(Array(cnt) { chunks[it].embedding })
-                if (uriList.size >= photoCap) break
+                if (chunks.isEmpty() || !isPhotoUri(uri)) continue
+                photoUris.add(uri)
+                photoVecs.add(sampleChunks(chunks, 2))
             }
         }
+
+        val nonPhotoCount = uriList.size
+        val remaining = (maxDocs - nonPhotoCount).coerceAtLeast(0)
+        val photosToAdd = minOf(photoUris.size, remaining)
+        for (p in 0 until photosToAdd) {
+            uriList.add(photoUris[p])
+            vecList.add(photoVecs[p])
+        }
+
         val m = uriList.size
-        if (m < 2) return emptyList()
+        if (m < 2 || nonPhotoCount == 0) return emptyList()
 
         val uris = uriList.toTypedArray()
         val vecs = vecList.toTypedArray()
-        val isPhoto = BooleanArray(m) { isPhotoList[it] }
         val nbrIdx = IntArray(m * topK) { -1 }
         val nbrSim = FloatArray(m * topK) { Float.NEGATIVE_INFINITY }
         val nbrCount = IntArray(m)
 
-        fun offerNeighbor(owner: Int, other: Int, sim: Float) {
+        fun offerNeighborInto(
+            tIdx: IntArray,
+            tSim: FloatArray,
+            tCount: IntArray,
+            owner: Int,
+            other: Int,
+            sim: Float
+        ) {
             val baseOff = owner * topK
-            val count = nbrCount[owner]
-            if (count == topK && sim <= nbrSim[baseOff + topK - 1]) return
+            val count = tCount[owner]
+            if (count == topK && sim <= tSim[baseOff + topK - 1]) return
             var pos = count
-            while (pos > 0 && nbrSim[baseOff + pos - 1] < sim) {
+            while (pos > 0 && tSim[baseOff + pos - 1] < sim) {
                 if (pos < topK) {
-                    nbrSim[baseOff + pos] = nbrSim[baseOff + pos - 1]
-                    nbrIdx[baseOff + pos] = nbrIdx[baseOff + pos - 1]
+                    tSim[baseOff + pos] = tSim[baseOff + pos - 1]
+                    tIdx[baseOff + pos] = tIdx[baseOff + pos - 1]
                 }
                 pos--
             }
             if (pos < topK) {
-                nbrSim[baseOff + pos] = sim
-                nbrIdx[baseOff + pos] = other
-                if (count < topK) nbrCount[owner] = count + 1
+                tSim[baseOff + pos] = sim
+                tIdx[baseOff + pos] = other
+                if (count < topK) tCount[owner] = count + 1
             }
         }
 
@@ -352,17 +379,62 @@ internal class MediaKnowledgeVectorSearchEngine(
             return false
         }
 
-        // Upper triangle only: exact 2x fewer Int8 dot products; skip photo-to-photo spam
-        for (i in 0 until m) {
-            val chunksA = vecs[i]
-            val photoA = isPhoto[i]
-            for (j in i + 1 until m) {
-                if (photoA && isPhoto[j]) continue
-                val sim = maxPairwiseChunkSim(chunksA, vecs[j])
-                if (sim >= minSimilarity) {
-                    offerNeighbor(i, j, sim)
-                    offerNeighbor(j, i, sim)
+        // Partitioned upper triangle: i iterates ONLY [0, nonPhotoCount), skipping the entire
+        // photo-to-photo triangle with zero wasted iterations. Parallelized for large vaults.
+        val workers = if (nonPhotoCount >= 64) {
+            Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        } else {
+            1
+        }
+        if (workers == 1) {
+            for (i in 0 until nonPhotoCount) {
+                val chunksA = vecs[i]
+                for (j in i + 1 until m) {
+                    val sim = maxPairwiseChunkSim(chunksA, vecs[j])
+                    if (sim >= minSimilarity) {
+                        offerNeighborInto(nbrIdx, nbrSim, nbrCount, i, j, sim)
+                        offerNeighborInto(nbrIdx, nbrSim, nbrCount, j, i, sim)
+                    }
                 }
+            }
+        } else {
+            val pool = Executors.newFixedThreadPool(workers)
+            try {
+                val futures = ArrayList<Future<Triple<IntArray, FloatArray, IntArray>>>(workers)
+                for (w in 0 until workers) {
+                    futures.add(pool.submit<Triple<IntArray, FloatArray, IntArray>> {
+                        val localIdx = IntArray(m * topK) { -1 }
+                        val localSim = FloatArray(m * topK) { Float.NEGATIVE_INFINITY }
+                        val localCount = IntArray(m)
+                        var i = w
+                        while (i < nonPhotoCount) {
+                            if (Thread.currentThread().isInterrupted) break
+                            val chunksA = vecs[i]
+                            for (j in i + 1 until m) {
+                                val sim = maxPairwiseChunkSim(chunksA, vecs[j])
+                                if (sim >= minSimilarity) {
+                                    offerNeighborInto(localIdx, localSim, localCount, i, j, sim)
+                                    offerNeighborInto(localIdx, localSim, localCount, j, i, sim)
+                                }
+                            }
+                            i += workers
+                        }
+                        Triple(localIdx, localSim, localCount)
+                    })
+                }
+                for (f in futures) {
+                    val (lIdx, lSim, lCount) = f.get()
+                    for (owner in 0 until m) {
+                        val c = lCount[owner]
+                        if (c == 0) continue
+                        val baseOff = owner * topK
+                        for (k in 0 until c) {
+                            offerNeighborInto(nbrIdx, nbrSim, nbrCount, owner, lIdx[baseOff + k], lSim[baseOff + k])
+                        }
+                    }
+                }
+            } finally {
+                pool.shutdownNow()
             }
         }
 

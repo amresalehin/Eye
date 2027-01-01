@@ -56,7 +56,6 @@ object AiVlmGeolocator {
         priorLat: Double? = null,
         priorLon: Double? = null
     ): LocationSignalCandidate? = withContext(Dispatchers.IO) {
-        if (item.isVideo) return@withContext null
         val activeConfig = config ?: resolveVisionConfig(context) ?: return@withContext null
         if (!activeConfig.enabled) return@withContext null
 

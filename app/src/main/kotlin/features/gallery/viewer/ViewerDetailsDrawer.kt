@@ -349,6 +349,29 @@ fun rememberViewerDetailsState(
     }
 
     LaunchedEffect(item.uri) {
+        var first = true
+        PhotoMapLocationCache.cacheVersion.collect {
+            if (first) {
+                first = false
+            } else {
+                state.loadData()
+            }
+        }
+    }
+
+    LaunchedEffect(item.uri) {
+        var lastSig: Triple<Double?, Double?, Boolean>? = null
+        com.amresalehin.emre.gallery.map.AiLocationEstimationManager.singleStates.collect { map ->
+            val st = map[item.uri]
+            val sig = Triple(st?.estimate?.latitude, st?.estimate?.longitude, st?.isSavedConfirmed == true)
+            if (lastSig != null && sig != lastSig && st?.estimate != null) {
+                state.loadData()
+            }
+            lastSig = sig
+        }
+    }
+
+    LaunchedEffect(item.uri) {
         com.amresalehin.emre.ai.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
             if (mutatedUri == null || mutatedUri == item.uri) {
                 state.ocrResults = withContext(Dispatchers.IO) {

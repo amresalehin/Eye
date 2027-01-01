@@ -246,8 +246,8 @@ data class AiLocationEstimate(
  * Configuration controlling which signals run, physics verification, and strictness.
  */
 data class AiLocationEstimationOptions(
-    val skipScreenshotsAndDownloads: Boolean = true,
-    val maxTemporalGapMinutes: Int = 120,
+    val skipScreenshotsAndDownloads: Boolean = false,
+    val maxTemporalGapMinutes: Int = 360,
     val enableTemporalAnchors: Boolean = true,
     val enableCameraAwarePairing: Boolean = true,
     val enableVisualVpr: Boolean = true,
@@ -261,7 +261,7 @@ data class AiLocationEstimationOptions(
     val enablePhysicsVerification: Boolean = true,
     val strictPrecisionMode: Boolean = false,
     val minConfidenceToKeep: Float = 0.35f,
-    val allowFileTimeFallback: Boolean = false
+    val allowFileTimeFallback: Boolean = true
 )
 
 /**

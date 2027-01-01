@@ -60,6 +60,16 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        viewModelScope.launch {
+            var first = true
+            PhotoMapLocationCache.cacheVersion.collect {
+                if (first) {
+                    first = false
+                } else if (currentMedia.isNotEmpty()) {
+                    PhotoMapBackgroundIndexer.refreshFromCache(appContext)
+                }
+            }
+        }
     }
 
     suspend fun getLocationForMedia(context: Context, item: MediaItem): GeoPoint? =
@@ -82,12 +92,15 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         observeJob = viewModelScope.launch {
             PhotoMapBackgroundIndexer.snapshot.collect { snap ->
                 val items = currentMedia
-                val located = withContext(Dispatchers.Default) {
-                    items.mapNotNull { item -> snap.cachedLocations[item.uri]?.let { item to it } }
+                val (located, aiLocated) = withContext(Dispatchers.Default) {
+                    val all = items.mapNotNull { item -> snap.cachedLocations[item.uri]?.let { item to it } }
+                    val ai = items.mapNotNull { item -> snap.aiEstimatedLocations[item.uri]?.let { item to it } }
+                    all to ai
                 }
                 _uiState.update {
                     it.copy(
                         locatedMedia = located,
+                        aiEstimatedMedia = aiLocated,
                         scanProgress = snap.scanProgress,
                         scanTotal = snap.scanTotal,
                         loading = snap.isIndexing

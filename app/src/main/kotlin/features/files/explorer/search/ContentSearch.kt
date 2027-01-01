@@ -309,7 +309,7 @@ object FileContentSearchEngine {
                 }
                 "html", "htm", "xhtml" -> {
                     val raw = readPlainTextUncapped(file) ?: return ""
-                    stripXmlOrHtmlTags(raw)
+                    stripXmlOrHtmlTags(raw, maxChars = Int.MAX_VALUE)
                 }
                 in WORD_ZIP_EXTENSIONS -> extractWordDocxText(file, maxChars = Int.MAX_VALUE, maxEntryBytes = Int.MAX_VALUE)
                 in EXCEL_ZIP_EXTENSIONS -> extractExcelXlsxText(file, maxChars = Int.MAX_VALUE, maxEntryBytes = Int.MAX_VALUE)

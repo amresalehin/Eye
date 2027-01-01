@@ -366,7 +366,7 @@ object KnowledgeGraphExtractor {
         context: Context,
         topK: Int = 5,
         minSimilarity: Float? = null,
-        maxDocs: Int = 5_000
+        maxDocs: Int = Int.MAX_VALUE
     ): Int = withContext(Dispatchers.IO) {
         if (topK <= 0) return@withContext 0
         val appCtx = context.applicationContext

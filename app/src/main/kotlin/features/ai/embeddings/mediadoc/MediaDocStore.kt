@@ -193,7 +193,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         includeCrossModalPhotos: Boolean = true,
         topK: Int = 3,
         minSimilarity: Float = 0.60f,
-        maxDocs: Int = 400
+        maxDocs: Int = Int.MAX_VALUE
     ): List<Triple<String, String, Float>> = vectorSearch.findTopSimilarDocumentPairs(modelId = modelId, onlyFilesAndNotes = onlyFilesAndNotes, includeCrossModalPhotos = includeCrossModalPhotos, topK = topK, minSimilarity = minSimilarity, maxDocs = maxDocs)
 
 

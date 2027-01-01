@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -574,13 +576,13 @@ internal fun VaultWorkspaceEditorDialog(
                     MediaKnowledgeStore.getInstance(context).listIndexedDocuments(
                         modelId = profile.knowledgeModelId,
                         onlyFilesAndNotes = !includeMedia,
-                        limit = if (includeMedia) Int.MAX_VALUE else 100
+                        limit = Int.MAX_VALUE
                     ).filter { doc ->
                         !includeMedia ||
                             doc.mediaUri.startsWith("file://", ignoreCase = true) ||
                             doc.mediaUri.startsWith("note://", ignoreCase = true) ||
                             com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(doc.fileFingerprint)
-                    }.take(200)
+                    }
                 }.getOrDefault(emptyList())
                 attached to library
             }
@@ -850,32 +852,72 @@ internal fun VaultWorkspaceEditorDialog(
                         )
                         val unattached = libraryDocs.filter { lib -> attachedDocs.none { it.docUri == lib.mediaUri } }
                         if (unattached.isNotEmpty()) {
-                            Box {
-                                TextButton(onClick = { showAddDocMenu = true }) {
-                                    Text("Add")
+                            TextButton(onClick = { showAddDocMenu = true }) {
+                                Text("Add")
+                            }
+                            if (showAddDocMenu) {
+                                var addDocQuery by remember { mutableStateOf("") }
+                                val matchingUnattached = remember(unattached, addDocQuery) {
+                                    val q = addDocQuery.trim()
+                                    if (q.isEmpty()) unattached
+                                    else unattached.filter { it.title.contains(q, ignoreCase = true) || it.mediaUri.contains(q, ignoreCase = true) }
                                 }
-                                DropdownMenu(
-                                    expanded = showAddDocMenu,
-                                    onDismissRequest = { showAddDocMenu = false }
-                                ) {
-                                    unattached.forEach { libDoc ->
-                                        DropdownMenuItem(
-                                            text = { Text(libDoc.title, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) },
-                                            onClick = {
-                                                showAddDocMenu = false
-                                                scope.launch {
-                                                    withContext(Dispatchers.IO) {
-                                                        VaultWorkspaceStore.getInstance(context).attachDocumentsToWorkspace(
-                                                            existing.id,
-                                                            listOf(libDoc.mediaUri to libDoc.title)
+                                AlertDialog(
+                                    onDismissRequest = { showAddDocMenu = false },
+                                    title = { Text("Add document (${unattached.size})") },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            EmreTextField(
+                                                value = addDocQuery,
+                                                onValueChange = { addDocQuery = it },
+                                                placeholder = { Text("Search documents...") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            LazyColumn(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(max = 320.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                items(matchingUnattached, key = { it.mediaUri }) { libDoc ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable {
+                                                                showAddDocMenu = false
+                                                                scope.launch {
+                                                                    withContext(Dispatchers.IO) {
+                                                                        VaultWorkspaceStore.getInstance(context).attachDocumentsToWorkspace(
+                                                                            existing.id,
+                                                                            listOf(libDoc.mediaUri to libDoc.title)
+                                                                        )
+                                                                    }
+                                                                    docsTick++
+                                                                }
+                                                            }
+                                                    ) {
+                                                        Text(
+                                                            text = libDoc.title,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                                                .basicMarquee(iterations = Int.MAX_VALUE)
                                                         )
                                                     }
-                                                    docsTick++
                                                 }
                                             }
-                                        )
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { showAddDocMenu = false }) { Text("Close") }
                                     }
-                                }
+                                )
                             }
                         }
                     }

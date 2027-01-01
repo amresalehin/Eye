@@ -529,6 +529,7 @@ data class MapPlaceItem(
  */
 data class PhotoMapUiState(
     val locatedMedia: List<Pair<MediaItem, GeoPoint>> = emptyList(),
+    val aiEstimatedMedia: List<Pair<MediaItem, GeoPoint>> = emptyList(),
     val loading: Boolean = true,
     val scanProgress: Int = 0,
     val scanTotal: Int = 0,

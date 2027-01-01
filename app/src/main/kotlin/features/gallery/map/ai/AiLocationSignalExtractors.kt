@@ -251,8 +251,6 @@ object AiLocationSignalExtractors {
         val hits = ArrayList<Pair<MediaItem, Float>>()
         for (item in unlocatedItems) {
             if (item.uri == seedUri) continue
-            val elig = classifyEligibility(item)
-            if (!elig.eligibleForVisualAndVlm) continue
             val vec = allVectors[item.uri] ?: continue
             if (vec.dim != seedVec.dim) continue
             val sim = SemanticVectorMath.dotProductQuantized(seedVec, vec)

@@ -1826,13 +1826,13 @@ internal fun AiKnowledgeIndexingScreen(
                 MediaKnowledgeStore.getInstance(context).listIndexedDocuments(
                     modelId = profile.knowledgeModelId,
                     onlyFilesAndNotes = !includeMedia,
-                    limit = if (includeMedia) Int.MAX_VALUE else 100
+                    limit = Int.MAX_VALUE
                 ).filter { doc ->
                     !includeMedia ||
                         doc.mediaUri.startsWith("file://", ignoreCase = true) ||
                         doc.mediaUri.startsWith("note://", ignoreCase = true) ||
                         com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(doc.fileFingerprint)
-                }.take(200)
+                }
             }.getOrDefault(emptyList())
             val ws = runCatching {
                 VaultWorkspaceStore.getInstance(context).listWorkspaces().filterNot { it.isDefault }
@@ -2205,8 +2205,29 @@ internal fun AiKnowledgeIndexingScreen(
                 }
             }
             if (indexedDocs.isNotEmpty()) {
+                var docSearchQuery by remember { mutableStateOf("") }
+                var visibleDocCount by remember(indexedDocs.size, docSearchQuery) { mutableIntStateOf(50) }
+                val filteredDocs = remember(indexedDocs, docSearchQuery) {
+                    val q = docSearchQuery.trim()
+                    if (q.isEmpty()) indexedDocs
+                    else indexedDocs.filter { it.title.contains(q, ignoreCase = true) || it.mediaUri.contains(q, ignoreCase = true) }
+                }
+                val displayedDocs = remember(filteredDocs, visibleDocCount) {
+                    if (filteredDocs.size <= visibleDocCount) filteredDocs else filteredDocs.subList(0, visibleDocCount)
+                }
+                if (indexedDocs.size > 20) {
+                    EmreTextField(
+                        value = docSearchQuery,
+                        onValueChange = { docSearchQuery = it },
+                        placeholder = { Text("Filter ${indexedDocs.size} indexed items...") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
                 AiCardDivider()
-                indexedDocs.forEachIndexed { idx, doc ->
+                displayedDocs.forEachIndexed { idx, doc ->
                     if (idx > 0) AiCardDivider()
                     Row(
                         modifier = Modifier
@@ -2280,6 +2301,34 @@ internal fun AiKnowledgeIndexingScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                    }
+                }
+                if (displayedDocs.size < filteredDocs.size) {
+                    AiCardDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val remaining = filteredDocs.size - displayedDocs.size
+                        OutlinedButton(
+                            onClick = { visibleDocCount += 100 },
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text("Show more ($remaining left)", style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (remaining > 100) {
+                            OutlinedButton(
+                                onClick = { visibleDocCount = filteredDocs.size },
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text("Show all", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }

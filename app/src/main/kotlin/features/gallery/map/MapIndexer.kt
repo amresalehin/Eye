@@ -20,6 +20,7 @@ import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 
 data class MapBackgroundIndexSnapshot(
     val cachedLocations: Map<String, GeoPoint> = emptyMap(),
+    val aiEstimatedLocations: Map<String, GeoPoint> = emptyMap(),
     val isIndexing: Boolean = false,
     val scanProgress: Int = 0,
     val scanTotal: Int = 0,
@@ -59,6 +60,33 @@ object PhotoMapBackgroundIndexer {
         }
     }
 
+    fun refreshFromCache(context: Context) {
+        val appContext = context.applicationContext
+        scope.launch {
+            val cached = runCatching {
+                PhotoMapLocationCache.getInstance(appContext).loadAll()
+            }.getOrDefault(emptyMap())
+            val locatedMap = HashMap<String, GeoPoint>(cached.size)
+            val aiMap = HashMap<String, GeoPoint>()
+            var aiCount = 0
+            for ((uri, entry) in cached) {
+                entry.point?.let { pt ->
+                    locatedMap[uri] = pt
+                    if (entry.isEstimated) aiCount++
+                    if (entry.isAiEstimated) aiMap[uri] = pt
+                }
+            }
+            _snapshot.update { prev ->
+                prev.copy(
+                    cachedLocations = locatedMap,
+                    aiEstimatedLocations = aiMap,
+                    aiEstimatedCount = aiCount,
+                    version = prev.version + 1L
+                )
+            }
+        }
+    }
+
     fun ensureIndexing(
         context: Context,
         media: List<MediaItem>,
@@ -87,11 +115,13 @@ object PhotoMapBackgroundIndexer {
                 val hasLocationPermission = locationCache.prepareForMediaLocationPermission(appContext)
                 val cached = locationCache.loadAll()
                 val locatedMap = HashMap<String, GeoPoint>(cached.size)
+                val aiEstimatedMap = HashMap<String, GeoPoint>()
                 var existingAiCount = 0
                 for ((uri, entry) in cached) {
                     entry.point?.let {
                         locatedMap[uri] = it
                         if (entry.isEstimated) existingAiCount++
+                        if (entry.isAiEstimated) aiEstimatedMap[uri] = it
                     }
                 }
                 val containsContentUris = media.any {
@@ -102,6 +132,7 @@ object PhotoMapBackgroundIndexer {
                     _snapshot.update { prev ->
                         prev.copy(
                             cachedLocations = HashMap(locatedMap),
+                            aiEstimatedLocations = HashMap(aiEstimatedMap),
                             isIndexing = false,
                             scanProgress = 0,
                             scanTotal = 0,
@@ -164,6 +195,7 @@ object PhotoMapBackgroundIndexer {
                         _snapshot.update { prev ->
                             prev.copy(
                                 cachedLocations = copyMap,
+                                aiEstimatedLocations = HashMap(aiEstimatedMap),
                                 isIndexing = currentScanned < uncachedItems.size,
                                 scanProgress = currentScanned,
                                 scanTotal = uncachedItems.size,
@@ -188,6 +220,7 @@ object PhotoMapBackgroundIndexer {
                 if (newlyEstimated.isNotEmpty()) {
                     for ((uri, pt) in newlyEstimated) {
                         locatedMap[uri] = pt
+                        aiEstimatedMap[uri] = pt
                     }
                     existingAiCount += newlyEstimated.size
                 }
@@ -196,6 +229,7 @@ object PhotoMapBackgroundIndexer {
                 _snapshot.update { prev ->
                     prev.copy(
                         cachedLocations = HashMap(locatedMap),
+                        aiEstimatedLocations = HashMap(aiEstimatedMap),
                         isIndexing = false,
                         scanProgress = uncachedItems.size,
                         scanTotal = uncachedItems.size,

@@ -162,6 +162,18 @@ object AiLocationEstimationManager {
                     allMedia = allMedia
                 )
                 if (result != null) {
+                    runCatching {
+                        val cache = PhotoMapLocationCache.getInstance(appCtx)
+                        val existing = cache.get(uri)
+                        if (existing == null || existing.point == null || existing.isEstimated) {
+                            cache.save(
+                                uri = uri,
+                                point = GeoPoint(result.latitude, result.longitude),
+                                source = "estimated_ai_${result.primarySource.storageKey}",
+                                accuracyMeters = result.cep50Meters
+                            )
+                        }
+                    }
                     val label = result.placeName ?: String.format(java.util.Locale.US, "%.4f, %.4f", result.latitude, result.longitude)
                     updateSingleState(uri) {
                         it.copy(
@@ -831,10 +843,7 @@ object AiLocationEstimationManager {
             customPlaces = customPlaces,
             personIdsByMediaUri = socialIndex.personIdsByMediaUri
         )
-        val eligibleUnlocated = unlocated.filter { item ->
-            val elig = AiLocationSignalExtractors.classifyEligibility(item)
-            elig.eligibleForTemporalAndSocial || elig.eligibleForVisualAndVlm
-        }
+        val eligibleUnlocated = unlocated
         if (eligibleUnlocated.isEmpty()) return emptyMap()
 
         val rawVectors = runCatching {
@@ -845,7 +854,8 @@ object AiLocationEstimationManager {
         val candidateVectors = pruneVectorsForCandidates(rawVectors, eligibleUnlocated)
 
         val offlineStrictOptions = AiLocationEstimationOptions(
-            skipScreenshotsAndDownloads = true,
+            skipScreenshotsAndDownloads = false,
+            maxTemporalGapMinutes = 360,
             enableTemporalAnchors = true,
             enableCameraAwarePairing = true,
             enableVisualVpr = true,
@@ -854,8 +864,9 @@ object AiLocationEstimationManager {
             enableSocialCooccurrence = true,
             enableVlmReasoning = false,
             enablePhysicsVerification = true,
-            strictPrecisionMode = true,
-            minConfidenceToKeep = 0.72f
+            strictPrecisionMode = false,
+            minConfidenceToKeep = 0.45f,
+            allowFileTimeFallback = true
         )
 
         val newlySaved = Collections.synchronizedMap(HashMap<String, GeoPoint>())
@@ -1156,6 +1167,9 @@ object AiLocationEstimationManager {
 
                 val results = ArrayList<AiLocationEstimate>()
                 val resultsLock = Any()
+                val batchCache = PhotoMapLocationCache.getInstance(appCtx)
+                val pendingCacheWrites = ArrayList<Pair<String, PhotoMapLocationCache.CachedLocation>>(32)
+                val cacheWriteLock = Any()
                 val vlmCallsAtomic = AtomicInteger(0)
                 val processedAtomic = AtomicInteger(0)
                 val nextIdx = AtomicInteger(0)
@@ -1197,8 +1211,26 @@ object AiLocationEstimationManager {
                                         ?: customPlaces.firstOrNull { it.contains(beforeSignals.latitude, beforeSignals.longitude) }?.name
                                         ?: PlaceLocationResolver.getCachedPlaceForPoint(beforeSignals.latitude, beforeSignals.longitude)
                                         ?: OfflineGeoNamesIndex.nearestPlace(beforeSignals.latitude, beforeSignals.longitude)?.displayName
+                                    val enriched = beforeSignals.copy(placeName = place)
                                     synchronized(resultsLock) {
-                                        results.add(beforeSignals.copy(placeName = place))
+                                        results.add(enriched)
+                                    }
+                                    var flushChunk: List<Pair<String, PhotoMapLocationCache.CachedLocation>>? = null
+                                    synchronized(cacheWriteLock) {
+                                        pendingCacheWrites.add(
+                                            item.uri to PhotoMapLocationCache.CachedLocation(
+                                                point = GeoPoint(enriched.latitude, enriched.longitude),
+                                                source = "estimated_ai_${enriched.primarySource.storageKey}",
+                                                accuracyMeters = enriched.cep50Meters
+                                            )
+                                        )
+                                        if (pendingCacheWrites.size >= 32) {
+                                            flushChunk = ArrayList(pendingCacheWrites)
+                                            pendingCacheWrites.clear()
+                                        }
+                                    }
+                                    if (flushChunk != null) {
+                                        runCatching { batchCache.saveBatch(flushChunk!!) }
                                     }
                                 }
                                 val done = processedAtomic.incrementAndGet()
@@ -1233,6 +1265,17 @@ object AiLocationEstimationManager {
                             }
                         }
                     }.awaitAll()
+                }
+
+                val remainingWrites = synchronized(cacheWriteLock) {
+                    if (pendingCacheWrites.isNotEmpty()) {
+                        ArrayList(pendingCacheWrites).also { pendingCacheWrites.clear() }
+                    } else {
+                        null
+                    }
+                }
+                if (remainingWrites != null) {
+                    runCatching { batchCache.saveBatch(remainingWrites) }
                 }
 
                 val vlmCalls = vlmCallsAtomic.get()
@@ -1540,7 +1583,6 @@ object AiLocationEstimationManager {
         val shouldRunVlm = options.enableVlmReasoning &&
             allowVisual &&
             visionConfig != null &&
-            !item.isVideo &&
             (!options.vlmOnlyWhenLowConfidence ||
                 preliminary == null ||
                 preliminary.confidenceScore < 0.78f ||

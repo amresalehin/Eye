@@ -944,32 +944,34 @@ fun PhotoMapScreen(
         filteredTimelineEstimates.filter { it.id !in timelineExcludedIds }
     }
 
-    // Reverse-geocode top review items asynchronously for place-name verification
+    // Reverse-geocode all unresolved review items asynchronously in smooth batches of 8
     LaunchedEffect(selectedTab, filteredTimelineEstimates) {
         if (selectedTab != PhotoMapTab.TIMELINE || filteredTimelineEstimates.isEmpty()) return@LaunchedEffect
-        val toResolve = filteredTimelineEstimates.take(12).filter { it.id !in timelinePlaceNames }
+        val toResolve = filteredTimelineEstimates.filter { it.id !in timelinePlaceNames }
         if (toResolve.isEmpty()) return@LaunchedEffect
-        val resolved = withContext(Dispatchers.IO) {
-            if (!Geocoder.isPresent()) return@withContext emptyMap<String, String>()
-            val geocoder = Geocoder(context, Locale.getDefault())
-            val out = LinkedHashMap<String, String>()
-            for (est in toResolve) {
-                runCatching {
-                    @Suppress("DEPRECATION")
-                    val addrs = geocoder.getFromLocation(est.latitude, est.longitude, 1)
-                    val addr = addrs?.firstOrNull()
-                    val label = listOfNotNull(
-                        addr?.subLocality,
-                        addr?.locality ?: addr?.subAdminArea,
-                        addr?.adminArea
-                    ).distinct().take(2).joinToString(", ")
-                    if (label.isNotBlank()) out[est.id] = label
+        if (!Geocoder.isPresent()) return@LaunchedEffect
+        for (chunk in toResolve.chunked(8)) {
+            val resolved = withContext(Dispatchers.IO) {
+                val geocoder = Geocoder(context, Locale.getDefault())
+                val out = LinkedHashMap<String, String>(chunk.size)
+                for (est in chunk) {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        val addrs = geocoder.getFromLocation(est.latitude, est.longitude, 1)
+                        val addr = addrs?.firstOrNull()
+                        val label = listOfNotNull(
+                            addr?.subLocality,
+                            addr?.locality ?: addr?.subAdminArea,
+                            addr?.adminArea
+                        ).distinct().take(2).joinToString(", ")
+                        if (label.isNotBlank()) out[est.id] = label
+                    }
                 }
+                out
             }
-            out
-        }
-        if (resolved.isNotEmpty()) {
-            timelinePlaceNames = timelinePlaceNames + resolved
+            if (resolved.isNotEmpty()) {
+                timelinePlaceNames = timelinePlaceNames + resolved
+            }
         }
     }
 
@@ -981,15 +983,37 @@ fun PhotoMapScreen(
         }
         if (activeEstimates.isNotEmpty()) activeEstimates else mapOnlyEstimatedMedia
     }
-    val aiEstimatedLocatedMedia = remember(aiBatchState.estimates, mediaByUri) {
-        aiBatchState.estimates.mapNotNull { est ->
-            val item = mediaByUri[est.mediaUri] ?: return@mapNotNull null
-            item to GeoPoint(est.latitude, est.longitude)
+    val aiEstimatedLocatedMedia = remember(aiBatchState.estimates, uiState.aiEstimatedMedia, mediaByUri) {
+        val merged = LinkedHashMap<String, Pair<MediaItem, GeoPoint>>()
+        for (est in aiBatchState.estimates) {
+            val item = mediaByUri[est.mediaUri] ?: continue
+            merged[est.mediaUri] = item to GeoPoint(est.latitude, est.longitude)
+        }
+        for ((item, pt) in uiState.aiEstimatedMedia) {
+            if (!merged.containsKey(item.uri)) {
+                merged[item.uri] = item to pt
+            }
+        }
+        merged.values.toList()
+    }
+    val viewportAiEstimatedMedia = remember(aiEstimatedLocatedMedia, uiState.visibleBounds) {
+        val bounds = uiState.visibleBounds
+        if (bounds == null) {
+            aiEstimatedLocatedMedia
+        } else {
+            aiEstimatedLocatedMedia.filter { (_, pt) ->
+                pt.latitude <= bounds.latNorth && pt.latitude >= bounds.latSouth &&
+                    if (bounds.lonWest <= bounds.lonEast) {
+                        pt.longitude >= bounds.lonWest && pt.longitude <= bounds.lonEast
+                    } else {
+                        pt.longitude >= bounds.lonWest || pt.longitude <= bounds.lonEast
+                    }
+            }
         }
     }
     val mapLocatedMedia = when {
         selectedTab == PhotoMapTab.TIMELINE && placeEditor == null -> timelineEstimatedLocatedMedia
-        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null && aiEstimatedLocatedMedia.isNotEmpty() -> aiEstimatedLocatedMedia
+        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> aiEstimatedLocatedMedia
         else -> displayedLocatedMedia
     }
 
@@ -1711,6 +1735,16 @@ fun PhotoMapScreen(
                 selectedTab == PhotoMapTab.AI_ESTIMATE -> {
                     PhotoMapAiEstimationTabContent(
                         mediaItems = media,
+                        estimatedMedia = viewportAiEstimatedMedia,
+                        totalEstimatedCount = aiEstimatedLocatedMedia.size,
+                        selectedUris = selectedMediaUris,
+                        onToggleSelect = { uri ->
+                            selectedMediaUris = if (uri in selectedMediaUris) {
+                                selectedMediaUris - uri
+                            } else {
+                                selectedMediaUris + uri
+                            }
+                        },
                         onOpenPhoto = onOpen,
                         onRefreshMap = { viewModel.loadAndScanMedia(media, forceRescan = false) },
                         onShowMessage = { msg ->
@@ -1755,7 +1789,7 @@ fun PhotoMapScreen(
             )
         }
 
-        val selectablePool = remember(selectedTab, uiState.drawerMedia, filteredTimelineEstimates, uiState.visibleBounds, mediaByUri) {
+        val selectablePool = remember(selectedTab, uiState.drawerMedia, filteredTimelineEstimates, viewportAiEstimatedMedia, uiState.visibleBounds, mediaByUri) {
             when (selectedTab) {
                 PhotoMapTab.EXPLORE -> uiState.drawerMedia.map { it.first }
                 PhotoMapTab.TIMELINE -> {
@@ -1774,6 +1808,7 @@ fun PhotoMapScreen(
                     }
                     viewportEstimates.mapNotNull { mediaByUri[it.id] }
                 }
+                PhotoMapTab.AI_ESTIMATE -> viewportAiEstimatedMedia.map { it.first }
                 else -> emptyList()
             }
         }

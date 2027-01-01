@@ -1061,7 +1061,6 @@ fun PhotoMapScreen(
             when (aiMediaScope) {
                 TimelineMediaScope.ALL -> true
                 TimelineMediaScope.PHOTOS_ONLY -> !item.isVideo
-                TimelineMediaScope.VIDEOS_ONLY -> item.isVideo
             }
         }
     }
@@ -1088,7 +1087,6 @@ fun PhotoMapScreen(
             when (aiMediaScope) {
                 TimelineMediaScope.ALL -> true
                 TimelineMediaScope.PHOTOS_ONLY -> !item.isVideo
-                TimelineMediaScope.VIDEOS_ONLY -> item.isVideo
             }
         }
     }

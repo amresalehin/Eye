@@ -6,7 +6,9 @@ import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
 import com.amresalehin.emre.people.engine.DecodedOrientedImage
 import com.amresalehin.emre.people.engine.DetailedDownloadProgress
 import com.amresalehin.emre.people.engine.FaceClustering
@@ -21,6 +23,7 @@ import com.amresalehin.emre.people.engine.YoloFaceEngineFactory
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -53,7 +56,7 @@ data class FaceIndexProgress(
  *    - 1 ONNX inference consumer runs XNNPACK-accelerated detection + batched 5-point embedding
  *    - 1 async thumbnail writer persists 256x256 JPEG avatar crops off the inference thread
  *    - Batched SQLite transactions commit 16 items per transaction
- * 3. Assigns each face inline during inference via low-RAM [InlineFaceAssigner] (~2-3 MB cap)
+ * 3. Assigns each face inline during inference via uncapped low-RAM [InlineFaceAssigner]
  *    with a chunked end-of-scan border-rescue pass for deferred blurry faces
  */
 class FaceIndexingRepository(
@@ -167,6 +170,11 @@ class FaceIndexingRepository(
             return@withContext result
         }
 
+        val isBuffaloL = engineId == BuffaloLFaceEngine.ENGINE_ID
+        val effectiveDbBatchSize = if (isBuffaloL) BUFFALO_DB_BATCH_SIZE else DB_BATCH_SIZE
+        val effectivePrefetchSize = if (isBuffaloL) BUFFALO_PREFETCH_BUFFER_SIZE else PREFETCH_BUFFER_SIZE
+        val effectiveDecodeMaxDim = DECODE_MAX_DIM
+
         engineFactory.create(appContext).use { engine ->
             val inlineAssigner = InlineFaceAssigner(
                 distanceThreshold = recognitionDistance.toDouble(),
@@ -175,7 +183,8 @@ class FaceIndexingRepository(
             var deferredBorderFaces = 0
             var runningTotalFaces = activeStore.indexedFaceCount(engineId)
             var lastProgressEmitMs = 0L
-            val pendingDbBatch = ArrayList<FaceClusterStore.MediaFacesBatchEntry>(DB_BATCH_SIZE)
+            var lastLivePeopleNotifyMs = System.currentTimeMillis()
+            val pendingDbBatch = ArrayList<FaceClusterStore.MediaFacesBatchEntry>(effectiveDbBatchSize)
 
             fun flushDbBatch() {
                 val dirtySummaries = inlineAssigner.drainDirtySummaries()
@@ -190,6 +199,13 @@ class FaceIndexingRepository(
                         hasDeferredBorderFaces = deferredBorderFaces > 0
                     )
                     pendingDbBatch.clear()
+                    val nowNotify = System.currentTimeMillis()
+                    if ((dirtySummaries.isNotEmpty() || merges.isNotEmpty()) &&
+                        (nowNotify - lastLivePeopleNotifyMs) >= LIVE_PEOPLE_NOTIFY_INTERVAL_MS
+                    ) {
+                        lastLivePeopleNotifyMs = nowNotify
+                        FaceStoreEvents.notifyPeopleUpdated()
+                    }
                 }
             }
 
@@ -201,7 +217,7 @@ class FaceIndexingRepository(
                 workQueue.close()
 
                 val decodedChannel = Channel<DecodedPendingItem>(
-                    capacity = PREFETCH_BUFFER_SIZE,
+                    capacity = effectivePrefetchSize,
                     onUndeliveredElement = { undelivered ->
                         undelivered.decoded?.bitmap?.let { bmp ->
                             if (!bmp.isRecycled) bmp.recycle()
@@ -224,7 +240,7 @@ class FaceIndexingRepository(
                     }
                 }
 
-                val decoderWorkerCount = if (pending.size <= 1) 1 else DECODER_WORKERS
+                val decoderWorkerCount = if (pending.size <= 1 || isBuffaloL) 1 else DECODER_WORKERS
                 val decoderJobs = List(decoderWorkerCount) {
                     launch(Dispatchers.IO) {
                         for (item in workQueue) {
@@ -238,7 +254,7 @@ class FaceIndexingRepository(
                                         FaceImageDecoder.decodeOrientedImage(
                                             context = appContext,
                                             uri = Uri.parse(item.uri),
-                                            maxDimension = 1024,
+                                            maxDimension = effectiveDecodeMaxDim,
                                             skipVideoCheck = true,
                                             requireOriginal = false
                                         )
@@ -319,7 +335,7 @@ class FaceIndexingRepository(
                                     try {
                                         val detections = withTimeout(PHOTO_FACE_TIMEOUT_MS) {
                                             UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                withInferencePriority {
                                                     engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
                                                 }
                                             }
@@ -378,7 +394,7 @@ class FaceIndexingRepository(
                         }
 
                         processed++
-                        if (pendingDbBatch.size >= DB_BATCH_SIZE) {
+                        if (pendingDbBatch.size >= effectiveDbBatchSize) {
                             flushDbBatch()
                         }
 
@@ -396,17 +412,23 @@ class FaceIndexingRepository(
                                     failed = failed,
                                     currentItemName = itemName,
                                     currentItemStatus = "$processed / ${candidates.size}",
+                                    // Keep clusteringStage PENDING during live inline scanning so the UI
+                                    // shows active scan % + Pause/Stop instead of locking on "Clustering…".
                                     detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
                                     embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                                    clusteringStage = StageProgress(StageState.RUNNING, runningTotalFaces, runningTotalFaces, scanPct)
+                                    clusteringStage = StageProgress(StageState.PENDING, runningTotalFaces, runningTotalFaces, scanPct)
                                 )
                             )
                         }
                     }
                 } finally {
-                    flushDbBatch()
-                    thumbChannel.close()
-                    thumbWriterJob.join()
+                    withContext(NonCancellable) {
+                        runCatching { flushDbBatch() }
+                        runCatching { workQueue.close() }
+                        runCatching { decodedChannel.cancel() }
+                        runCatching { thumbChannel.close() }
+                        runCatching { thumbWriterJob.join() }
+                    }
                 }
             }
 
@@ -521,11 +543,32 @@ class FaceIndexingRepository(
         )
     }
 
+    /**
+     * Runs ONNX inference at mild nice (+2) so it yields smoothly to the UI/RenderThread
+     * without entering Android's `THREAD_PRIORITY_BACKGROUND` cgroup (which pins threads
+     * strictly to LITTLE efficiency cores and makes Buffalo-L ResNet-50 3x-5x slower).
+     */
+    private inline fun <T> withInferencePriority(block: () -> T): T {
+        val prevPriority = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 2) }
+        return try {
+            block()
+        } finally {
+            if (prevPriority != null) {
+                runCatching { Process.setThreadPriority(prevPriority) }
+            }
+        }
+    }
+
     companion object {
         private const val DECODER_WORKERS = 2
         private const val PREFETCH_BUFFER_SIZE = 4
+        private const val BUFFALO_PREFETCH_BUFFER_SIZE = 2
+        private const val DECODE_MAX_DIM = 1024
         private const val THUMB_WRITER_BUFFER_SIZE = 16
         private const val DB_BATCH_SIZE = 32
+        private const val BUFFALO_DB_BATCH_SIZE = 16
+        private const val LIVE_PEOPLE_NOTIFY_INTERVAL_MS = 10_000L
         private const val PROGRESS_THROTTLE_MS = 150L
         private const val VIDEO_FRAME_MAX_DIM = 960
         private const val PHOTO_FACE_TIMEOUT_MS = 45_000L

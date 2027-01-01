@@ -209,7 +209,7 @@ fun FaceRecognitionCard(
             isDownloading -> "Downloading model · $downloadPercent%"
             !isModelInstalled -> "Model not downloaded"
             isClusteringActive -> currentFindingState.groupingStatus.ifBlank {
-                currentClusteringState.statusMessage ?: "Clustering faces…"
+                currentClusteringState.statusMessage ?: "Regrouping faces…"
             }
             isScanningPaused -> buildString {
                 append("Paused")
@@ -409,7 +409,7 @@ fun FaceRecognitionCard(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = "Clustering…",
+                                        text = "Regrouping…",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.primary
@@ -803,9 +803,9 @@ fun FaceRecognitionCard(
                         )
                         add(
                             IndexingCardAction(
-                                label = if (currentClusteringState.summaries.isNotEmpty()) "Regroup" else "Group",
+                                label = "Regroup",
                                 leadingIcon = Icons.Outlined.Face,
-                                enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
+                                enabled = (currentFindingState.totalDetected > 0 || currentClusteringState.summaries.isNotEmpty()) &&
                                     !isClusteringActive && !currentFindingState.isRunning,
                                 onClick = {
                                     onClusterFaces(
@@ -918,7 +918,7 @@ fun FaceRecognitionCard(
                     }
                     Column {
                         Text(
-                            text = "Cluster distance threshold: ${"%.2f".format(distanceDraft)}",
+                            text = "Grouping distance threshold: ${"%.2f".format(distanceDraft)}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )

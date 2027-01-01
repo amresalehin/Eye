@@ -240,10 +240,13 @@ class YoloFacePipeline(context: Context) : FaceEngine {
     init {
         var det: OrtSession? = null
         try {
-            OrtSession.SessionOptions().use { opts ->
-                configureFastSessionOptions(opts)
-                det = env.createSession(YoloFaceModelManager.getDetectorFile(context).absolutePath, opts)
-                embedderSession = env.createSession(YoloFaceModelManager.getEmbedderFile(context).absolutePath, opts)
+            OrtSession.SessionOptions().use { detOpts ->
+                configureFastSessionOptions(detOpts)
+                det = env.createSession(YoloFaceModelManager.getDetectorFile(context).absolutePath, detOpts)
+            }
+            OrtSession.SessionOptions().use { embOpts ->
+                configureFastSessionOptions(embOpts)
+                embedderSession = env.createSession(YoloFaceModelManager.getEmbedderFile(context).absolutePath, embOpts)
             }
             detectorSession = requireNotNull(det)
             detectorInputName = detectorSession.inputNames.first()
@@ -550,16 +553,40 @@ class YoloFacePipeline(context: Context) : FaceEngine {
         internal fun configureFastSessionOptions(opts: OrtSession.SessionOptions) {
             val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
             val threads = max(2, min(4, cores / 2))
-            opts.setIntraOpNumThreads(threads)
             opts.setInterOpNumThreads(1)
             opts.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
-            opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
             runCatching { opts.setMemoryPatternOptimization(true) }
             runCatching { opts.setCPUArenaAllocator(true) }
             runCatching { opts.addConfigEntry("session.intra_op.allow_spinning", "0") }
-            // XNNPACK delivers 2x-3x faster Conv2D/DepthwiseConv on ARM64 Android CPUs
-            // without NNAPI vendor driver precision bugs; falls back cleanly to CPU if absent.
-            runCatching { opts.addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }
+            runCatching { opts.addConfigEntry("session.set_denormal_as_zero", "1") }
+            // XNNPACK delivers 2x-3x faster Conv2D/DepthwiseConv on ARM64 Android CPUs.
+            // Per ONNX Runtime docs, set ORT's own intra-op threads to 1 when XNNPACK is active
+            // to avoid thread-pool contention between ORT and XNNPACK's internal pthreadpool.
+            val xnnpackEnabled = runCatching {
+                opts.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+                true
+            }.getOrDefault(false)
+            opts.setIntraOpNumThreads(if (xnnpackEnabled) 1 else threads)
+        }
+
+        /**
+         * Memory-safe ONNX Runtime session options for large FP32 models (e.g. Buffalo-L's 166 MB
+         * ResNet-50 `w600k_r50.onnx`). Disables XNNPACK weight pre-packing (~170+ MB duplicate
+         * native RAM) and disables the persistent CPU arena so activation buffers are freed
+         * immediately after each face instead of triggering Android LMKD / native OOM crashes.
+         */
+        internal fun configureLowRamSessionOptions(opts: OrtSession.SessionOptions) {
+            val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+            val threads = max(2, min(4, cores / 2))
+            opts.setIntraOpNumThreads(threads)
+            opts.setInterOpNumThreads(1)
+            opts.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+            opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+            runCatching { opts.setMemoryPatternOptimization(false) }
+            runCatching { opts.setCPUArenaAllocator(false) }
+            runCatching { opts.addConfigEntry("session.intra_op.allow_spinning", "0") }
+            runCatching { opts.addConfigEntry("session.set_denormal_as_zero", "1") }
         }
 
         internal fun extractFloatArray(value: ai.onnxruntime.OnnxValue?): FloatArray? {

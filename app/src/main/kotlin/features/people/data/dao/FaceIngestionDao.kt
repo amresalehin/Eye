@@ -173,7 +173,7 @@ internal class FaceIngestionDao(
      * without scanning the `faces` table, `media_uri` sets, or GPS caches.
      *
      * Always includes all established/locked clusters (`count >= 2` or named/pinned/hidden/me)
-     * plus at most all singletons most-recent singletons so heap usage stays strictly capped.
+     * plus all singletons (uncapped; ~540 B per cluster in packed Int8 + SimHash64).
      */
     fun loadInlineAssignerSeeds(
         engineId: String = YoloFaceConstants.ENGINE_ID
@@ -426,7 +426,9 @@ internal class FaceIngestionDao(
             db.endTransaction()
         }
         cache.invalidateCaches(engineId)
-        FaceStoreEvents.notifyAllUpdated()
+        // Avoid triggering full PeopleScreen + suggestion reload storms every 16-32 photos during
+        // active scanning; emit lightweight media update here and full notifyAllUpdated() at scan end.
+        FaceStoreEvents.notifyMediaUpdated()
     }
 
     /**

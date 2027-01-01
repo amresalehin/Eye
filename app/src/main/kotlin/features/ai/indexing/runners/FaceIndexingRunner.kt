@@ -34,7 +34,7 @@ internal class FaceIndexingRunner(
     ) {
         val appCtx = runnerContext.appContext
         val prevPriority = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
-        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 2) }
 
         val allPhotos = if (FaceRecognitionSettings.isVideoRecognitionEnabled(appCtx)) {
             runnerContext.loadAllVisibleMedia()

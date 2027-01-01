@@ -1090,7 +1090,9 @@ class InlineFaceAssigner(
         fun quantizeUnitVector(unitVec: FloatArray, dst: ByteArray, dstOffset: Int): Float {
             var maxAbs = 0f
             for (i in unitVec.indices) {
-                val a = abs(unitVec[i])
+                val v = unitVec[i]
+                if (!v.isFinite()) return 0f
+                val a = abs(v)
                 if (a > maxAbs) maxAbs = a
             }
             if (maxAbs <= 1e-12f) return 0f

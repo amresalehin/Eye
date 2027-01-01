@@ -29,9 +29,7 @@ internal class FaceIndexingController(
     private val scope: CoroutineScope,
     private val onRefreshCounts: () -> Unit
 ) {
-    private companion object {
-        const val MANUAL_CLUSTERING_STRATEGY_VERSION = 1
-    }
+    // Both YOLO and Buffalo-L share FaceClustering.STRATEGY_VERSION via live inline assignment.
 
     private val context: Context get() = runtime.appContext
 
@@ -92,7 +90,7 @@ internal class FaceIndexingController(
 
         if (targetState.processed >= effectiveFaceTotal && effectiveFaceTotal > 0) {
             val modelVersion = if (engineId == YoloFaceConstants.ENGINE_ID) YoloFaceConstants.MODEL_VERSION else BuffaloLFaceEngine.MODEL_VERSION
-            val strategyVersion = if (engineId == YoloFaceConstants.ENGINE_ID) FaceClustering.STRATEGY_VERSION else MANUAL_CLUSTERING_STRATEGY_VERSION.toString()
+            val strategyVersion = FaceClustering.STRATEGY_VERSION
             // Provide immediate visual feedback while checking whether clustering or rescan is needed.
             if (engineId == YoloFaceConstants.ENGINE_ID) {
                 runtime.uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(currentItemStatus = "Starting…", error = null)) }
@@ -307,11 +305,7 @@ internal class FaceIndexingController(
         } else {
             BuffaloLFaceEngine.MODEL_VERSION
         }
-        val strategyVersion = if (engineId == YoloFaceConstants.ENGINE_ID) {
-            FaceClustering.STRATEGY_VERSION
-        } else {
-            MANUAL_CLUSTERING_STRATEGY_VERSION.toString()
-        }
+        val strategyVersion = FaceClustering.STRATEGY_VERSION
 
         runtime.uiState.update {
             if (engineId == YoloFaceConstants.ENGINE_ID) {
@@ -511,11 +505,11 @@ internal class FaceIndexingController(
                             yoloClustering = it.yoloClustering.copy(
                                 summaries = emptyList(),
                                 isClusteringRunning = false,
-                                statusMessage = "Clusters reset. Stored facial embeddings preserved."
+                                statusMessage = "Groups reset. Stored facial embeddings preserved."
                             ),
                             yoloFaceFinding = it.yoloFaceFinding.copy(
                                 clusteringStage = StageProgress(),
-                                groupingStatus = "Clusters reset · ready to cluster"
+                                groupingStatus = "Groups reset · ready to regroup"
                             )
                         )
                     } else {
@@ -523,11 +517,11 @@ internal class FaceIndexingController(
                             clustering = it.clustering.copy(
                                 summaries = emptyList(),
                                 isClusteringRunning = false,
-                                statusMessage = "Clusters reset. Stored facial embeddings preserved."
+                                statusMessage = "Groups reset. Stored facial embeddings preserved."
                             ),
                             faceFinding = it.faceFinding.copy(
                                 clusteringStage = StageProgress(),
-                                groupingStatus = "Clusters reset · ready to cluster"
+                                groupingStatus = "Groups reset · ready to regroup"
                             )
                         )
                     }

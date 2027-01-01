@@ -206,7 +206,22 @@ fun KnowledgeVaultIndexingCard(
     }
 
     LaunchedEffect(Unit) {
-        KnowledgeLinkEvents.version.collect { refreshTick++ }
+        KnowledgeLinkEvents.version.collect {
+            UnifiedKnowledgeIndexer.invalidateCountCache()
+            refreshTick++
+        }
+    }
+    LaunchedEffect(Unit) {
+        com.amresalehin.emre.ai.settings.AiStoreEvents.updates.collect {
+            UnifiedKnowledgeIndexer.invalidateCountCache()
+            refreshTick++
+        }
+    }
+    LaunchedEffect(Unit) {
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.dataVersion.collect {
+            UnifiedKnowledgeIndexer.invalidateCountCache()
+            refreshTick++
+        }
     }
 
     // Stage 1 (Instant): discover top-level folders + indexed SQLite count without blocking on recursive storage walk.
@@ -296,7 +311,10 @@ fun KnowledgeVaultIndexingCard(
         val countedTotal = try {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context.applicationContext)
+                    UnifiedKnowledgeIndexer.countAllKnowledgeFiles(
+                        context.applicationContext,
+                        forceRefresh = true
+                    )
                 }.getOrDefault(fastSnapshot.totalFiles)
             }
         } finally {
@@ -1069,25 +1087,15 @@ fun KnowledgeVaultIndexingCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "AI-Described Media",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            )
-                            Text(
-                                text = "Index AI descriptions, OCR, people & EXIF",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "AI-Described Media",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
                         Switch(
                             checked = includeAiMedia,
                             onCheckedChange = { enabled ->
@@ -1115,25 +1123,15 @@ fun KnowledgeVaultIndexingCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "OCR & Transcript-Only Media",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            )
-                            Text(
-                                text = "Include scans & transcripts without AI description",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "OCR & Transcript-Only Media",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
                         Switch(
                             checked = includeOcrOnlyMedia,
                             onCheckedChange = { enabled ->

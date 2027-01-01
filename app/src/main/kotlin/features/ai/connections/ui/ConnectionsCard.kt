@@ -140,6 +140,12 @@ fun KnowledgeGraphIndexingCard(
         KnowledgeGraphStore.getInstance(context.applicationContext)
     }
     val kgVersion by KnowledgeGraphEvents.version.collectAsState()
+    val knowledgeLinkVersion by com.amresalehin.emre.notes.KnowledgeLinkEvents.version.collectAsState()
+    val ocrDataVersion by com.amresalehin.emre.ai.ocr.OcrSyncEvents.dataVersion.collectAsState()
+    var aiMediaUpdateTick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        com.amresalehin.emre.ai.settings.AiStoreEvents.updates.collect { aiMediaUpdateTick++ }
+    }
     val allTaskStates by IndexingForegroundService.taskStates.collectAsState()
     val graphTask = allTaskStates[IndexingForegroundService.TASK_VISUAL_GRAPH]
 
@@ -158,6 +164,7 @@ fun KnowledgeGraphIndexingCard(
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }
+    var eligibleItemCount by remember { mutableStateOf(0) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var lastError by remember { mutableStateOf<String?>(null) }
     var isClearing by remember { mutableStateOf(false) }
@@ -174,11 +181,48 @@ fun KnowledgeGraphIndexingCard(
     val runModeLabel = graphTask?.stage.orEmpty()
     val failedCount = graphTask?.failed ?: 0
 
-    LaunchedEffect(kgVersion, restoreVersion, refreshTrigger, graphTask?.running, graphTask?.stage) {
-        val loadedStats = withContext(Dispatchers.IO) {
-            runCatching { kgStore.getGraphStats() }.getOrDefault(stats)
+    LaunchedEffect(
+        kgVersion,
+        knowledgeLinkVersion,
+        ocrDataVersion,
+        aiMediaUpdateTick,
+        restoreVersion,
+        refreshTrigger,
+        graphTask?.running,
+        graphTask?.stage
+    ) {
+        val (loadedStats, loadedEligible) = withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            val nextStats = runCatching { kgStore.getGraphStats() }.getOrDefault(stats)
+            val nextEligible = runCatching {
+                val profile = com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings.getSelectedProfile(appCtx)
+                val store = com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.getInstance(appCtx)
+                val kbConfig = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
+                val includeMedia = com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbConfig)
+                val docs = store.listIndexedDocuments(
+                    modelId = profile.knowledgeModelId,
+                    onlyFilesAndNotes = !includeMedia,
+                    limit = Int.MAX_VALUE
+                )
+                val docCount = docs.count { doc ->
+                    doc.mediaUri.startsWith("file://", ignoreCase = true) ||
+                        doc.mediaUri.startsWith("note://", ignoreCase = true)
+                }
+                val mediaCount = if (includeMedia) {
+                    val synthMedia = docs.count {
+                        com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isSynthesizedMediaFingerprint(it.fileFingerprint)
+                    }
+                    val eligibleMedia = com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.countEligibleMediaForKnowledge(appCtx, kbConfig)
+                    maxOf(synthMedia, eligibleMedia)
+                } else {
+                    0
+                }
+                docCount + mediaCount
+            }.getOrDefault(eligibleItemCount)
+            nextStats to nextEligible
         }
         stats = loadedStats
+        eligibleItemCount = loadedEligible
         autoIndexEnabled = GraphAiBehaviorSettings.load(context.applicationContext).autoIndexEnabled
     }
 
@@ -302,7 +346,12 @@ fun KnowledgeGraphIndexingCard(
             !isAiReady && stats.totalEntities == 0 -> "Configure AI model"
             !lastError.isNullOrBlank() -> lastError.orEmpty()
             stats.totalEntities > 0 || stats.totalRelations > 0 ->
-                "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
+                if (eligibleItemCount > 0) {
+                    "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links · ${numberFormat.format(eligibleItemCount)} items"
+                } else {
+                    "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
+                }
+            eligibleItemCount > 0 -> "Not built yet · ${numberFormat.format(eligibleItemCount)} items"
             else -> "Not built yet"
         }
         Column(modifier = Modifier.fillMaxWidth()) {

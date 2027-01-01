@@ -95,10 +95,11 @@ object UnifiedKnowledgeIndexer {
         maxFilesPerRoot: Int? = null,
         rescanAll: Boolean = false,
         precomputedTotalFiles: Int? = null,
+        initialCompletedFiles: Int = 0,
         beforeEachFile: (suspend () -> Unit)? = null,
         onProgress: (suspend (processed: Int, total: Int, currentName: String) -> Unit)? = null,
         onProgressWithFailures: (suspend (processed: Int, total: Int, failed: Int, currentName: String) -> Unit)? = null
-    ): Int = UnifiedKnowledgeFileIndexer.indexAllKnowledgeRoots(context = context, maxFilesPerRoot = maxFilesPerRoot, rescanAll = rescanAll, precomputedTotalFiles = precomputedTotalFiles, beforeEachFile = beforeEachFile, onProgress = onProgress, onProgressWithFailures = onProgressWithFailures)
+    ): Int = UnifiedKnowledgeFileIndexer.indexAllKnowledgeRoots(context = context, maxFilesPerRoot = maxFilesPerRoot, rescanAll = rescanAll, precomputedTotalFiles = precomputedTotalFiles, initialCompletedFiles = initialCompletedFiles, beforeEachFile = beforeEachFile, onProgress = onProgress, onProgressWithFailures = onProgressWithFailures)
 
 
     // Maintenance, pruning & file counting

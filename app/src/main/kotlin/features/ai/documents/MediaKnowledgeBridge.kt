@@ -68,7 +68,9 @@ object MediaKnowledgeBridge {
         }
         if (config.includeOcrOrTranscriptOnlyMedia) {
             runCatching {
-                eligible.addAll(TesseractOcr.readAllPreferredCachedTexts(appCtx).keys)
+                for ((uri, text) in TesseractOcr.readAllPreferredCachedTexts(appCtx)) {
+                    if (text.isNotBlank()) eligible.add(uri)
+                }
             }
             runCatching {
                 for (rec in SpeechTranscriptStore.load(appCtx)) {
@@ -143,64 +145,112 @@ object MediaKnowledgeBridge {
         val customPeopleMap = runCatching { prefsRepo.customPeopleMap.first() }.getOrDefault(emptyMap())
         val namedPeopleByUri = loadNamedPeopleByUri(appCtx, targetUris)
 
+        currentCoroutineContext().ensureActive()
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
         val existingHashes = if (rescanAll) {
             emptyMap()
         } else {
             runCatching { knowledgeStore.getIndexedHashes(profile.knowledgeModelId) }.getOrDefault(emptyMap())
         }
+        val existingFingerprints = if (rescanAll) {
+            emptyMap()
+        } else {
+            runCatching { knowledgeStore.getIndexedFingerprints(profile.knowledgeModelId) }.getOrDefault(emptyMap())
+        }
         val chunkWordLimit = if (config.chunkWordLimit > 0) config.chunkWordLimit else profile.chunkWordLimit
         val chunkWordOverlap = config.chunkWordOverlap.coerceAtLeast(0)
         val maxChunks = if (config.maxChunksPerFile > 0) config.maxChunksPerFile else Int.MAX_VALUE
 
+        val pendingBatch = ArrayList<Triple<MediaKnowledgeDocument, List<FloatArray>, String>>(8)
+        fun flushPendingBatch() {
+            if (pendingBatch.isEmpty()) return
+            val snapshot = pendingBatch.toList()
+            pendingBatch.clear()
+            try {
+                knowledgeStore.saveDocumentsBatch(snapshot, modelId = profile.knowledgeModelId)
+            } catch (err: Throwable) {
+                Log.w(TAG, "Batch media knowledge commit failed (${snapshot.size} docs), falling back: ${err.message}")
+                for ((doc, vecs, fp) in snapshot) {
+                    runCatching {
+                        knowledgeStore.saveDocumentWithEmbeddings(
+                            doc = doc,
+                            chunkEmbeddings = vecs,
+                            modelId = profile.knowledgeModelId,
+                            fileFingerprint = fp,
+                            docTitle = doc.title
+                        )
+                    }
+                }
+            }
+            val linkStore = runCatching { KnowledgeLinkStore.getInstance(appCtx) }.getOrNull()
+            if (linkStore != null) {
+                for ((doc, _, _) in snapshot) {
+                    runCatching {
+                        linkStore.syncLinksFromText(sourceUri = doc.mediaUri, text = doc.fullText)
+                    }
+                }
+            }
+        }
+
         var indexedCount = 0
-        for (uri in targetUris) {
-            currentCoroutineContext().ensureActive()
+        try {
+            for (uri in targetUris) {
+                currentCoroutineContext().ensureActive()
 
-            val item = mediaByUri[uri]
-            val analysis = aiByUri[uri]
-            val ocr = ocrByUri[uri]
-            val transcript = transcriptByUri[uri]
-            val doc = buildDocumentForMedia(
-                appCtx = appCtx,
-                uri = uri,
-                item = item,
-                analysis = analysis,
-                ocrText = ocr,
-                transcriptText = transcript,
-                exif = exifMap[uri],
-                cachedLocations = cachedLocations,
-                namedPeople = buildPeopleList(namedPeopleByUri[uri], customPeopleMap[uri]),
-                customTags = customTagsMap[uri].orEmpty(),
-                userNote = allNotes[uri],
-                chunkWordLimit = chunkWordLimit,
-                chunkWordOverlap = chunkWordOverlap,
-                maxChunks = maxChunks
-            )
-            if (doc == null) {
-                onItemOutcome?.invoke(item?.name ?: uri.substringAfterLast('/'), indexedCount, false)
-                continue
-            }
+                val item = mediaByUri[uri]
+                val analysis = aiByUri[uri]
+                val ocr = ocrByUri[uri]
+                val transcript = transcriptByUri[uri]
+                val doc = buildDocumentForMedia(
+                    appCtx = appCtx,
+                    uri = uri,
+                    item = item,
+                    analysis = analysis,
+                    ocrText = ocr,
+                    transcriptText = transcript,
+                    exif = exifMap[uri],
+                    cachedLocations = cachedLocations,
+                    namedPeople = buildPeopleList(namedPeopleByUri[uri], customPeopleMap[uri]),
+                    customTags = customTagsMap[uri].orEmpty(),
+                    userNote = allNotes[uri],
+                    chunkWordLimit = chunkWordLimit,
+                    chunkWordOverlap = chunkWordOverlap,
+                    maxChunks = maxChunks
+                )
+                if (doc == null) {
+                    onItemOutcome?.invoke(item?.name ?: uri.substringAfterLast('/'), indexedCount, false)
+                    continue
+                }
 
-            if (!rescanAll && existingHashes[uri] == doc.contentHash) {
-                onItemOutcome?.invoke(doc.title, indexedCount, false)
-                continue
-            }
+                if (!rescanAll &&
+                    existingHashes[uri] == doc.contentHash &&
+                    isSynthesizedMediaFingerprint(existingFingerprints[uri])
+                ) {
+                    onItemOutcome?.invoke(doc.title, indexedCount, false)
+                    continue
+                }
 
-            beforeEachItem?.invoke()
-            val saved = embedAndSaveSynthesizedDoc(
-                appCtx = appCtx,
-                knowledgeStore = knowledgeStore,
-                profile = profile,
-                doc = doc,
-                rescanAll = rescanAll
-            )
-            if (saved) {
-                indexedCount++
-                onItemOutcome?.invoke(doc.title, indexedCount, false)
-            } else {
-                onItemOutcome?.invoke(doc.title, indexedCount, true)
+                beforeEachItem?.invoke()
+                val vectors = embedSynthesizedDocVectors(
+                    appCtx = appCtx,
+                    knowledgeStore = knowledgeStore,
+                    profile = profile,
+                    doc = doc,
+                    rescanAll = rescanAll
+                )
+                if (vectors != null) {
+                    pendingBatch.add(Triple(doc, vectors, "$SYNTH_MEDIA_FINGERPRINT_PREFIX${doc.contentHash}"))
+                    if (pendingBatch.size >= 8) {
+                        flushPendingBatch()
+                    }
+                    indexedCount++
+                    onItemOutcome?.invoke(doc.title, indexedCount, false)
+                } else {
+                    onItemOutcome?.invoke(doc.title, indexedCount, true)
+                }
             }
+        } finally {
+            flushPendingBatch()
         }
         indexedCount
     }
@@ -354,13 +404,13 @@ object MediaKnowledgeBridge {
         )
     }
 
-    private suspend fun embedAndSaveSynthesizedDoc(
+    private suspend fun embedSynthesizedDocVectors(
         appCtx: Context,
         knowledgeStore: MediaKnowledgeStore,
         profile: com.amresalehin.emre.ai.embeddings.SemanticModelProfile,
         doc: MediaKnowledgeDocument,
         rescanAll: Boolean
-    ): Boolean {
+    ): List<FloatArray>? {
         val existingByHash = if (!rescanAll) {
             runCatching {
                 knowledgeStore.getChunkEmbeddingsByHash(doc.mediaUri, profile.knowledgeModelId)
@@ -436,9 +486,25 @@ object MediaKnowledgeBridge {
                     reason = err?.message ?: "Media knowledge embedding failed"
                 )
             }
-            return false
+            return null
         }
-        val vectors = assembled.map { it!! }
+        return assembled.map { it!! }
+    }
+
+    private suspend fun embedAndSaveSynthesizedDoc(
+        appCtx: Context,
+        knowledgeStore: MediaKnowledgeStore,
+        profile: com.amresalehin.emre.ai.embeddings.SemanticModelProfile,
+        doc: MediaKnowledgeDocument,
+        rescanAll: Boolean
+    ): Boolean {
+        val vectors = embedSynthesizedDocVectors(
+            appCtx = appCtx,
+            knowledgeStore = knowledgeStore,
+            profile = profile,
+            doc = doc,
+            rescanAll = rescanAll
+        ) ?: return false
         knowledgeStore.saveDocumentWithEmbeddings(
             doc = doc,
             chunkEmbeddings = vectors,

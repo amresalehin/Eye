@@ -318,6 +318,22 @@ internal class ConnectionsIndexingRunner(
     private suspend fun syncEligibleMediaForGraph(appCtx: android.content.Context) {
         val kbConfig = com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(appCtx)
         if (!com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.isMediaKnowledgeEnabled(kbConfig)) return
+        val eligibleMedia = runCatching {
+            com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.countEligibleMediaForKnowledge(appCtx, kbConfig)
+        }.getOrDefault(0)
+        if (eligibleMedia <= 0) return
+        runnerContext.updateState(
+            task = TASK_VISUAL_GRAPH,
+            running = true,
+            paused = false,
+            processed = 0,
+            total = eligibleMedia,
+            stage = "Preparing media",
+            currentItemName = "",
+            currentItemStatus = "",
+            error = null
+        )
+        var evaluated = 0
         runCatching {
             com.amresalehin.emre.ai.documents.MediaKnowledgeBridge.indexEligibleMediaIntoKnowledgeStore(
                 context = appCtx,
@@ -327,6 +343,18 @@ internal class ConnectionsIndexingRunner(
                     runnerContext.awaitResume(TASK_VISUAL_GRAPH)
                     runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
                     runnerContext.awaitMemoryHeadroom(TASK_VISUAL_GRAPH)
+                },
+                onItemOutcome = { itemName, _, _ ->
+                    evaluated++
+                    runnerContext.updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        paused = runnerContext.isPaused(TASK_VISUAL_GRAPH),
+                        processed = evaluated.coerceAtMost(eligibleMedia),
+                        total = maxOf(eligibleMedia, evaluated),
+                        stage = "Preparing media",
+                        currentItemName = itemName
+                    )
                 }
             )
         }.onFailure { err ->

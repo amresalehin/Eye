@@ -832,6 +832,62 @@ fun ViewerDetailsDrawer(
                             onAddTag = { showAddTagDialog = true },
                             onEditLocation = { showAddLocationDialog = true },
                             onEstimateLocation = { showAiLocationDialog = true },
+                            onConfirmEstimatedLocation = {
+                                coroutineScope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        val cache = PhotoMapLocationCache.getInstance(context.applicationContext)
+                                        val existing = cache.get(item.uri)
+                                        val pt = existing?.point
+                                        if (pt != null) {
+                                            val acc = existing.accuracyMeters ?: 50.0
+                                            cache.save(
+                                                uri = item.uri,
+                                                point = pt,
+                                                source = "user_confirmed_ai_cached",
+                                                accuracyMeters = acc
+                                            )
+                                            com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.getInstance(context.applicationContext)
+                                                .recordConfirmations(
+                                                    listOf(
+                                                        com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                                                            mediaUri = item.uri,
+                                                            latitude = pt.latitude,
+                                                            longitude = pt.longitude,
+                                                            accuracyMeters = acc,
+                                                            placeName = detailsState.metadata["location_place"],
+                                                            sourceKey = "cached_ai",
+                                                            confirmedAtMillis = System.currentTimeMillis()
+                                                        )
+                                                    )
+                                                )
+                                        }
+                                    }
+                                    detailsState.loadData()
+                                }
+                            },
+                            onRejectEstimatedLocation = {
+                                coroutineScope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        val cache = PhotoMapLocationCache.getInstance(context.applicationContext)
+                                        val existing = cache.get(item.uri)
+                                        val pt = existing?.point
+                                        if (pt != null) {
+                                            com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.getInstance(context.applicationContext)
+                                                .recordRejection(
+                                                    mediaUri = item.uri,
+                                                    latitude = pt.latitude,
+                                                    longitude = pt.longitude,
+                                                    suppressRadiusMeters = maxOf(
+                                                        com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS,
+                                                        existing.accuracyMeters ?: 1_500.0
+                                                    )
+                                                )
+                                        }
+                                        cache.deleteBatch(listOf(item.uri))
+                                    }
+                                    detailsState.loadData()
+                                }
+                            },
                             listState = overviewListState,
                             faceUiState = faceUiState,
                             selectedEngineId = selectedDrawerEngineId,
@@ -977,17 +1033,10 @@ fun ViewerDetailsDrawer(
         com.amresalehin.emre.gallery.map.ViewerAiLocationEstimateDialog(
             item = item,
             onDismiss = { showAiLocationDialog = false },
-            onApplyToMap = { est ->
-                showAiLocationDialog = false
+            onApplyToMap = { _ ->
+                // ViewerAiLocationEstimateDialog already saved as user_confirmed_ai_* and handles dismissal
+                // after optional one-tap propagation to visually matching photos.
                 coroutineScope.launch {
-                    withContext(Dispatchers.IO) {
-                        PhotoMapLocationCache.getInstance(context.applicationContext).save(
-                            uri = item.uri,
-                            point = est.toGeoPoint(),
-                            source = "estimated_ai_${est.primarySource.storageKey}",
-                            accuracyMeters = est.accuracyMeters
-                        )
-                    }
                     detailsState.loadData()
                 }
             },

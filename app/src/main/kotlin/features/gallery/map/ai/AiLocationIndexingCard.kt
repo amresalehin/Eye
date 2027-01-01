@@ -12,25 +12,28 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,7 +43,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,6 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -65,8 +71,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.amresalehin.emre.ai.indexing.IndexingCardIssuesSection
 import com.amresalehin.emre.core.catalog.MediaCatalogCache
 import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.people.ui.IndexingCardAction
 import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 import kotlinx.coroutines.Dispatchers
@@ -87,7 +95,7 @@ private fun LocationScannerIcon(tint: Color, modifier: Modifier = Modifier) {
             val w = size.width
             val h = size.height
 
-            // Scanner-frame corners matching sibling indexing cards
+            // Match the scanner-frame geometry used by sibling indexing cards
             drawLine(tint, Offset(0f, 0f), Offset(cornerLength, 0f), strokeWidth)
             drawLine(tint, Offset(0f, 0f), Offset(0f, cornerLength), strokeWidth)
 
@@ -100,7 +108,7 @@ private fun LocationScannerIcon(tint: Color, modifier: Modifier = Modifier) {
             drawLine(tint, Offset(w, h), Offset(w - cornerLength, h), strokeWidth)
             drawLine(tint, Offset(w, h), Offset(w, h - cornerLength), strokeWidth)
 
-            // Centered 13dp map pin glyph
+            // Centered 14dp map pin glyph matching sibling icon scale
             val cx = w / 2f
             val pinTop = 5.4.dp.toPx()
             val pinRadius = 4.0.dp.toPx()
@@ -145,17 +153,16 @@ private data class LocationIndexStats(
     val verifiedGpsCount: Int = 0,
     val userConfirmedCount: Int = 0,
     val aiEstimatedCount: Int = 0,
-    val unlocatedCount: Int = 0,
-    val rejectedGuardsCount: Int = 0
+    val unlocatedCount: Int = 0
 ) {
     val totalLocated: Int
         get() = verifiedGpsCount + userConfirmedCount + aiEstimatedCount
 }
 
 /**
- * AI Location Estimation & GPS Indexing status card for `IndexingStatusScreen`.
  * Pixel-aligned with `OcrIndexingCard`, `AiIndexingCard`, `SemanticIndexingCard`,
- * `FaceRecognitionCard`, `KnowledgeVaultIndexingCard`, `SpeechIndexingCard`, and `BookmarkIndexingCard`.
+ * `FaceRecognitionCard`, `KnowledgeVaultIndexingCard`, `KnowledgeGraphIndexingCard`,
+ * `SpeechIndexingCard`, and `BookmarkIndexingCard`.
  */
 @Composable
 fun LocationEstimationIndexingCard(
@@ -177,11 +184,15 @@ fun LocationEstimationIndexingCard(
     var localRefreshNonce by remember { mutableIntStateOf(0) }
     var stats by remember { mutableStateOf(LocationIndexStats()) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var dismissedError by remember { mutableStateOf<String?>(null) }
     var isClearing by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
 
     val isBatchRunning = batchState.isRunning || batchState.isApplying
     val isBgIndexing = mapBgSnapshot.isIndexing
-    val isActive = isBatchRunning || isBgIndexing || isClearing
+    val isTaskActive = isBatchRunning || isBgIndexing
+    val isActivelyRunning = isTaskActive || isClearing
+    val visibleError = batchState.error?.takeIf { it.isNotBlank() && it != dismissedError }
 
     LaunchedEffect(
         media.size,
@@ -199,10 +210,6 @@ fun LocationEstimationIndexingCard(
             val confirmedUris = UserConfirmedAnchorStore.getInstance(context)
                 .loadAllConfirmed()
                 .mapTo(HashSet()) { it.mediaUri }
-            val rejectedCount = UserConfirmedAnchorStore.getInstance(context)
-                .loadAllRejectionsByUri()
-                .values
-                .sumOf { it.size }
 
             var gps = 0
             var confirmed = 0
@@ -226,8 +233,7 @@ fun LocationEstimationIndexingCard(
                 verifiedGpsCount = gps,
                 userConfirmedCount = confirmed,
                 aiEstimatedCount = estimated,
-                unlocatedCount = unlocated,
-                rejectedGuardsCount = rejectedCount
+                unlocatedCount = unlocated
             )
         }
     }
@@ -241,9 +247,9 @@ fun LocationEstimationIndexingCard(
             (stats.totalLocated.toFloat() / stats.totalPhotos.toFloat()).coerceIn(0f, 1f)
         else -> 0f
     }
-    val animatedProgress by animateFloatAsState(targetValue = rawProgress, label = "loc_idx_progress")
+    val animatedProgress by animateFloatAsState(targetValue = rawProgress, label = "location_idx_progress")
     val progressPercent = (rawProgress * 100f).roundToInt().coerceIn(0, 100)
-    val isCompleted = !isActive && stats.totalPhotos > 0 && stats.unlocatedCount == 0
+    val isCompleted = !isActivelyRunning && stats.totalPhotos > 0 && stats.unlocatedCount == 0
 
     val subtitleText = when {
         isClearing -> "Clearing unconfirmed estimates…"
@@ -262,7 +268,7 @@ fun LocationEstimationIndexingCard(
             }
         }
         isBgIndexing -> buildString {
-            append("Scanning map GPS · ")
+            append("Scanning GPS · ")
             append(numberFormat.format(mapBgSnapshot.scanProgress))
             if (mapBgSnapshot.scanTotal > 0) {
                 append(" / ")
@@ -273,7 +279,7 @@ fun LocationEstimationIndexingCard(
             append(numberFormat.format(stats.totalLocated))
             append(" / ")
             append(numberFormat.format(stats.totalPhotos))
-            append(" located")
+            append(" photos")
             if (stats.aiEstimatedCount > 0) {
                 append(" · ")
                 append(numberFormat.format(stats.aiEstimatedCount))
@@ -290,6 +296,7 @@ fun LocationEstimationIndexingCard(
 
     fun startEstimation() {
         statusNotice = null
+        dismissedError = null
         scope.launch {
             val items = withContext(Dispatchers.IO) {
                 media.ifEmpty {
@@ -333,7 +340,7 @@ fun LocationEstimationIndexingCard(
             .testTag("location_estimation_indexing_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: Scanner Pin Icon, Title + Marquee Subtitle, Dynamic Corner Box, Expand Chevron
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box, Expand Chevron
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -355,7 +362,7 @@ fun LocationEstimationIndexingCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Location AI",
+                        text = "Location",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -388,7 +395,7 @@ fun LocationEstimationIndexingCard(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
-                            contentDescription = "Stop",
+                            contentDescription = "Cancel",
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
                         )
@@ -396,6 +403,7 @@ fun LocationEstimationIndexingCard(
                     Spacer(Modifier.width(6.dp))
                 }
 
+                // Dynamic Corner Box matching sibling cards
                 Surface(
                     onClick = {
                         when {
@@ -405,14 +413,14 @@ fun LocationEstimationIndexingCard(
                     },
                     enabled = !batchState.isApplying && !isClearing && stats.totalPhotos > 0,
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isActive) {
+                    color = if (isActivelyRunning) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (isActive) {
+                        if (isActivelyRunning) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                         } else {
                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
@@ -429,13 +437,29 @@ fun LocationEstimationIndexingCard(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         when {
-                            isActive -> {
+                            isClearing -> {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(13.dp),
                                     strokeWidth = 2.dp,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Clearing",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                            isTaskActive -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(5.dp))
                                 Text(
                                     text = "$progressPercent%",
                                     style = MaterialTheme.typography.labelMedium.copy(
@@ -502,8 +526,8 @@ fun LocationEstimationIndexingCard(
                 }
             }
 
-            // Inset 2dp progress divider matching sibling cards
-            if (expanded || rawProgress > 0f || isActive) {
+            // Minimalist Divider with integrated 2dp Progress Indicator matching sibling cards
+            if (expanded || rawProgress > 0f || isActivelyRunning) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -516,7 +540,7 @@ fun LocationEstimationIndexingCard(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    if (isActive && rawProgress <= 0f) {
+                    if (isActivelyRunning && rawProgress <= 0f) {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -537,64 +561,145 @@ fun LocationEstimationIndexingCard(
                 }
             }
 
+            // Unified Minimal Body matching sibling cards (ConnectionsCard / BookmarkIndexingCard)
             AnimatedVisibility(visible = expanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Compact breakdown row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LocationStatPill(
-                            label = "GPS",
-                            value = numberFormat.format(stats.verifiedGpsCount),
-                            modifier = Modifier.weight(1f)
+                    IndexingCardIssuesSection(
+                        failedCount = 0,
+                        errorMessage = visibleError,
+                        isRunning = isTaskActive,
+                        numberFormat = numberFormat,
+                        itemWordSingular = "photo",
+                        itemWordPlural = "photos",
+                        failedVerb = "failed",
+                        onDismiss = if (visibleError != null) {
+                            { dismissedError = batchState.error }
+                        } else null,
+                        sectionTestTag = "location_error_section",
+                        countTestTag = "location_error_count_text",
+                        messageTestTag = "location_error_message",
+                        dismissActionTestTag = "location_error_dismiss_button",
+                        dismissIconTestTag = "location_error_dismiss_icon"
+                    )
+
+                    // Engine Mode segmented pill capsule matching sibling cards
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Engine",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         )
-                        LocationStatPill(
-                            label = "Verified",
-                            value = numberFormat.format(stats.userConfirmedCount),
-                            modifier = Modifier.weight(1f)
-                        )
-                        LocationStatPill(
-                            label = "AI Est.",
-                            value = numberFormat.format(stats.aiEstimatedCount),
-                            modifier = Modifier.weight(1f)
-                        )
-                        LocationStatPill(
-                            label = "Missing",
-                            value = numberFormat.format(stats.unlocatedCount),
-                            modifier = Modifier.weight(1f)
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                        ) {
+                            CenteredScrollablePillRow(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp),
+                                rowModifier = Modifier.fillMaxHeight(),
+                                spacing = 4.dp,
+                                outlinedRow = false
+                            ) {
+                                val switchEnabled = !isActivelyRunning
+                                val contentAlpha = if (switchEnabled) 1f else 0.45f
+                                val modes = listOf(
+                                    false to "Offline",
+                                    true to "Offline + VLM"
+                                )
+                                modes.forEach { (useVlm, label) ->
+                                    val selected = batchState.options.enableVlmReasoning == useVlm
+                                    Surface(
+                                        onClick = {
+                                            AiLocationEstimationManager.updateOptions {
+                                                it.copy(enableVlmReasoning = useVlm)
+                                            }
+                                        },
+                                        enabled = switchEnabled,
+                                        shape = CircleShape,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (switchEnabled) 1f else 0.6f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        modifier = Modifier
+                                            .height(38.dp)
+                                            .widthIn(min = 72.dp, max = 160.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 14.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = (if (selected) {
+                                                        MaterialTheme.colorScheme.inverseOnSurface
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }).copy(alpha = contentAlpha)
+                                                ),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    // Mode toggle pills: Strict Precision & VLM Assist
+                    // Strict Precision Switch row matching KnowledgeGraphIndexingCard's Auto-Index row
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LocationTogglePill(
-                            label = if (batchState.options.strictPrecisionMode) "Strict A/A+" else "Standard",
-                            selected = batchState.options.strictPrecisionMode,
-                            onClick = {
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !isActivelyRunning) {
                                 AiLocationEstimationManager.updateOptions {
                                     it.copy(strictPrecisionMode = !it.strictPrecisionMode)
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("location_strict_mode_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Strict Precision (A/A+)",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         )
-                        LocationTogglePill(
-                            label = if (batchState.options.enableVlmReasoning) "Offline + VLM" else "Offline Only",
-                            selected = batchState.options.enableVlmReasoning,
-                            onClick = {
+                        Switch(
+                            checked = batchState.options.strictPrecisionMode,
+                            enabled = !isActivelyRunning,
+                            onCheckedChange = { enabled ->
                                 AiLocationEstimationManager.updateOptions {
-                                    it.copy(enableVlmReasoning = !it.enableVlmReasoning)
+                                    it.copy(strictPrecisionMode = enabled)
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
                     }
 
@@ -609,159 +714,115 @@ fun LocationEstimationIndexingCard(
                         )
                     }
 
-                    val actions = buildList {
-                        if (batchState.isRunning) {
-                            add(
-                                IndexingCardAction(
-                                    label = "Stop",
-                                    onClick = { AiLocationEstimationManager.cancelBatch() },
-                                    isDestructive = true,
-                                    leadingIcon = Icons.Outlined.Close
+                    Spacer(Modifier.height(2.dp))
+
+                    IndexingCardActionButtonGrid(
+                        modifier = Modifier.testTag("location_actions_grid"),
+                        actions = buildList {
+                            if (batchState.isRunning) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Stop",
+                                        leadingIcon = Icons.Default.Stop,
+                                        isDestructive = true,
+                                        onClick = { AiLocationEstimationManager.cancelBatch() },
+                                        testTag = "location_action_stop"
+                                    )
                                 )
-                            )
-                        } else {
+                            }
                             add(
                                 IndexingCardAction(
-                                    label = "Estimate",
+                                    label = if (isCompleted) "Re-scan" else "Estimate",
+                                    leadingIcon = Icons.Outlined.Refresh,
+                                    enabled = !isActivelyRunning && stats.totalPhotos > 0,
                                     onClick = { startEstimation() },
-                                    enabled = !batchState.isApplying && !isClearing && stats.totalPhotos > 0,
-                                    leadingIcon = Icons.Outlined.AutoAwesome
+                                    testTag = "location_action_estimate"
                                 )
                             )
-                        }
-
-                        if (batchState.estimates.isNotEmpty()) {
-                            add(
-                                IndexingCardAction(
-                                    label = "Apply (${batchState.estimates.size})",
-                                    onClick = { applyPendingEstimates() },
-                                    enabled = !batchState.isRunning && !batchState.isApplying,
-                                    leadingIcon = Icons.Outlined.Check
+                            if (batchState.estimates.isNotEmpty()) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Apply (${batchState.estimates.size})",
+                                        leadingIcon = Icons.Outlined.Check,
+                                        enabled = !isActivelyRunning,
+                                        onClick = { applyPendingEstimates() },
+                                        testTag = "location_action_apply"
+                                    )
                                 )
-                            )
-                        }
-
-                        if (onOpenMap != null) {
-                            add(
-                                IndexingCardAction(
-                                    label = "Open Map",
-                                    onClick = onOpenMap,
-                                    leadingIcon = Icons.Outlined.LocationOn
+                            }
+                            if (onOpenMap != null) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Map",
+                                        leadingIcon = Icons.Outlined.LocationOn,
+                                        onClick = onOpenMap,
+                                        testTag = "location_action_map"
+                                    )
                                 )
-                            )
-                        }
-
-                        if (onOpenAiSettings != null) {
-                            add(
-                                IndexingCardAction(
-                                    label = "AI Settings",
-                                    onClick = onOpenAiSettings,
-                                    leadingIcon = Icons.Outlined.Settings
+                            }
+                            if (stats.aiEstimatedCount > 0 || batchState.estimates.isNotEmpty()) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Reset",
+                                        leadingIcon = Icons.Outlined.DeleteOutline,
+                                        isDestructive = true,
+                                        enabled = !isActivelyRunning,
+                                        onClick = { showResetDialog = true },
+                                        testTag = "location_action_reset"
+                                    )
                                 )
-                            )
+                            }
+                            if (onOpenAiSettings != null) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Settings",
+                                        leadingIcon = Icons.Outlined.Settings,
+                                        onClick = onOpenAiSettings,
+                                        testTag = "location_action_settings"
+                                    )
+                                )
+                            }
                         }
-
-                        add(
-                            IndexingCardAction(
-                                label = "Clear AI",
-                                onClick = {
-                                    scope.launch {
-                                        isClearing = true
-                                        val removed = AiLocationEstimationManager.clearUnconfirmedEstimates(context)
-                                        statusNotice = if (removed > 0) {
-                                            "Cleared $removed unconfirmed AI estimates (verified anchors kept)"
-                                        } else {
-                                            "No unconfirmed AI estimates to clear"
-                                        }
-                                        isClearing = false
-                                        localRefreshNonce++
-                                    }
-                                },
-                                enabled = !isActive && (stats.aiEstimatedCount > 0 || batchState.estimates.isNotEmpty()),
-                                isDestructive = true,
-                                leadingIcon = Icons.Outlined.DeleteSweep
-                            )
-                        )
-                    }
-
-                    IndexingCardActionButtonGrid(actions = actions)
+                    )
                 }
             }
         }
     }
-}
 
-@Composable
-private fun LocationStatPill(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                maxLines = 1
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun LocationTogglePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) {
-            MaterialTheme.colorScheme.inverseSurface
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        border = BorderStroke(
-            1.dp,
-            if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        ),
-        modifier = modifier.height(34.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.Medium,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.inverseOnSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("Reset AI Locations") },
+            text = {
+                Text("Clear unconfirmed AI-estimated coordinates? Your original EXIF GPS tags and user-confirmed anchors will be preserved.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isClearing,
+                    onClick = {
+                        showResetDialog = false
+                        if (isClearing) return@TextButton
+                        scope.launch {
+                            isClearing = true
+                            val removed = AiLocationEstimationManager.clearUnconfirmedEstimates(context)
+                            statusNotice = if (removed > 0) {
+                                "Cleared $removed unconfirmed AI estimates"
+                            } else {
+                                "No unconfirmed AI estimates to clear"
+                            }
+                            isClearing = false
+                            localRefreshNonce++
+                        }
                     }
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+                ) {
+                    Text("Reset", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

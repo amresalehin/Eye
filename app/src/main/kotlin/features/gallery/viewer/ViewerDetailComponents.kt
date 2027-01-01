@@ -758,6 +758,7 @@ fun FaceErrorDetailsDialog(
  * 4. Location (monochrome preview box + place name, preview opens map, edit control in header/card opens edit dialog, placeholder if none)
  * 5. Metadata (compact heading with downward chevron, no duplicate fields, thin dividers)
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverviewTabContent(
     item: MediaItem,
@@ -772,6 +773,8 @@ fun OverviewTabContent(
     onAddTag: () -> Unit,
     onEditLocation: () -> Unit,
     onEstimateLocation: () -> Unit = {},
+    onConfirmEstimatedLocation: () -> Unit = {},
+    onRejectEstimatedLocation: () -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     onScanPeople: () -> Unit = {},
     isScanningPeople: Boolean = false,
@@ -964,6 +967,88 @@ fun OverviewTabContent(
                                         maxLines = 1,
                                         softWrap = false,
                                         modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (metadata["location_estimated"] == "true") {
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = onConfirmEstimatedLocation,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.inverseSurface
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "Confirm",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onRejectEstimatedLocation,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "Wrong",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onEstimateLocation,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "Re-estimate",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -1321,9 +1406,9 @@ fun OverviewTabContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
+                            onClick = onEstimateLocation,
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.inverseSurface,
-                            modifier = Modifier.clickable { onEstimateLocation() }
+                            color = MaterialTheme.colorScheme.inverseSurface
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1345,10 +1430,10 @@ fun OverviewTabContent(
                             }
                         }
                         Surface(
+                            onClick = onEditLocation,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                            modifier = Modifier.clickable { onEditLocation() }
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),

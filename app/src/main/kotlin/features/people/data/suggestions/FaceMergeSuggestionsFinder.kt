@@ -30,10 +30,15 @@ internal class FaceMergeSuggestionsFinder(
 
     fun getCachedMergeSuggestions(engineId: String): List<MergeSuggestion>? {
         val entry = cache.mergeSuggestionsCacheByEngine[engineId] ?: return null
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentFaceMembershipVersion()
         val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId)
         val maxDistBits = defaultMergeMaxDistance(engineId).toBits()
-        return if (entry.version == v && entry.minFaces == minFaces && entry.maxDistanceBits == maxDistBits) {
+        return if (
+            entry.isComplete &&
+            entry.version == v &&
+            entry.minFaces == minFaces &&
+            entry.maxDistanceBits == maxDistBits
+        ) {
             entry.items
         } else {
             null
@@ -45,34 +50,40 @@ internal class FaceMergeSuggestionsFinder(
         maxDistance: Double,
         limit: Int
     ): List<MergeSuggestion> {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentFaceMembershipVersion()
         val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId)
         val maxDistBits = maxDistance.toBits()
-        val isDefaultQuery = limit == Int.MAX_VALUE && maxDistBits == defaultMergeMaxDistance(engineId).toBits()
-        if (isDefaultQuery) {
+        val isDefaultDistance = maxDistBits == defaultMergeMaxDistance(engineId).toBits()
+        if (isDefaultDistance) {
             val cached = cache.mergeSuggestionsCacheByEngine[engineId]
             if (cached != null &&
+                cached.isComplete &&
                 cached.version == v &&
                 cached.minFaces == minFaces &&
                 cached.maxDistanceBits == maxDistBits
             ) {
-                return cached.items
+                return if (limit in 1 until cached.items.size) cached.items.take(limit) else cached.items
             }
         }
         val engineLock = computeLocks.computeIfAbsent(engineId) { Any() }
         return synchronized(engineLock) {
-            val vLocked = FaceStoreEvents.currentVersion()
-            if (isDefaultQuery) {
+            val vLocked = FaceStoreEvents.currentFaceMembershipVersion()
+            if (isDefaultDistance) {
                 val cachedAfterLock = cache.mergeSuggestionsCacheByEngine[engineId]
                 if (cachedAfterLock != null &&
+                    cachedAfterLock.isComplete &&
                     cachedAfterLock.version == vLocked &&
                     cachedAfterLock.minFaces == minFaces &&
                     cachedAfterLock.maxDistanceBits == maxDistBits
                 ) {
-                    return@synchronized cachedAfterLock.items
+                    return@synchronized if (limit in 1 until cachedAfterLock.items.size) {
+                        cachedAfterLock.items.take(limit)
+                    } else {
+                        cachedAfterLock.items
+                    }
                 }
             }
-            computeMergeSuggestionsLocked(engineId, vLocked, minFaces, maxDistance, maxDistBits, limit, isDefaultQuery)
+            computeMergeSuggestionsLocked(engineId, vLocked, minFaces, maxDistance, maxDistBits, limit, isDefaultDistance)
         }
     }
 
@@ -83,25 +94,37 @@ internal class FaceMergeSuggestionsFinder(
         maxDistance: Double,
         maxDistBits: Long,
         limit: Int,
-        isDefaultQuery: Boolean
+        isDefaultDistance: Boolean
     ): List<MergeSuggestion> {
         val visible = queryDao.loadVisiblePeopleCached(engineId).filter { it.entityType != "pet" }
         if (visible.size < 2) {
-            if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+            if (isDefaultDistance && FaceStoreEvents.currentFaceMembershipVersion() == v) {
                 persistence.persistMergeSuggestions(engineId, minFaces, maxDistBits, emptyList())
-                cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, emptyList())
+                cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(
+                    version = v,
+                    minFaces = minFaces,
+                    maxDistanceBits = maxDistBits,
+                    items = emptyList(),
+                    isComplete = true
+                )
             }
             return emptyList()
         }
         val byId = visible.associateBy { it.id }
 
-        if (isDefaultQuery) {
+        if (isDefaultDistance) {
             val persisted = persistence.readPersistedMergeSuggestions(engineId, minFaces, maxDistBits, byId)
             if (persisted != null) {
-                if (FaceStoreEvents.currentVersion() == v) {
-                    cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, persisted)
+                if (FaceStoreEvents.currentFaceMembershipVersion() == v) {
+                    cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(
+                        version = v,
+                        minFaces = minFaces,
+                        maxDistanceBits = maxDistBits,
+                        items = persisted,
+                        isComplete = true
+                    )
                 }
-                return persisted
+                return if (limit in 1 until persisted.size) persisted.take(limit) else persisted
             }
         }
 
@@ -118,9 +141,15 @@ internal class FaceMergeSuggestionsFinder(
         val personProtos = centroidCalculator.computePersonPrototypes(engineId, byId.keys)
         val n = personProtos.size
         if (n < 2) {
-            if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+            if (isDefaultDistance && FaceStoreEvents.currentFaceMembershipVersion() == v) {
                 persistence.persistMergeSuggestions(engineId, minFaces, maxDistBits, emptyList())
-                cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, emptyList())
+                cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(
+                    version = v,
+                    minFaces = minFaces,
+                    maxDistanceBits = maxDistBits,
+                    items = emptyList(),
+                    isComplete = true
+                )
             }
             return emptyList()
         }
@@ -190,13 +219,18 @@ internal class FaceMergeSuggestionsFinder(
         val sortedAll = suggestions
             .sortedBy { it.distance }
             .filter { seenKeys.add("${it.target.id}\u0000${it.source.id}") }
-        val result = if (limit in 1 until Int.MAX_VALUE) sortedAll.take(limit) else sortedAll
-
-        if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
-            persistence.persistMergeSuggestions(engineId, minFaces, maxDistBits, result)
-            cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, result)
+        // Always persist and cache the COMPLETE uncapped list (sortedAll), never a limited slice
+        if (isDefaultDistance && FaceStoreEvents.currentFaceMembershipVersion() == v) {
+            persistence.persistMergeSuggestions(engineId, minFaces, maxDistBits, sortedAll)
+            cache.mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(
+                version = v,
+                minFaces = minFaces,
+                maxDistanceBits = maxDistBits,
+                items = sortedAll,
+                isComplete = true
+            )
         }
-        return result
+        return if (limit in 1 until sortedAll.size) sortedAll.take(limit) else sortedAll
     }
 
     companion object {

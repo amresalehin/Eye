@@ -57,7 +57,7 @@ internal class FaceSocialGraphDao(
             "SELECT person_id FROM people WHERE engine_id = ? AND is_me = 1 LIMIT 1",
             arrayOf(engineId)
         ) ?: return null
-        return queryDao.loadAllPeople(engineId).firstOrNull { it.id == meId }
+        return queryDao.loadPeopleByIds(listOf(meId), engineId).firstOrNull()
     }
 
     fun upsertPersonRelation(
@@ -135,7 +135,8 @@ internal class FaceSocialGraphDao(
         val peopleById = if (missingIds.isEmpty()) {
             cachedById
         } else {
-            queryDao.loadAllPeople(engineId).associateBy { it.id }
+            val loadedMissing = queryDao.loadPeopleByIds(missingIds, engineId).associateBy { it.id }
+            cachedById + loadedMissing
         }
         val out = ArrayList<PersonRelation>(raw.size)
         for (r in raw) {

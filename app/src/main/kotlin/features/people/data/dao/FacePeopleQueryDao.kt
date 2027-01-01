@@ -27,7 +27,7 @@ internal class FacePeopleQueryDao(
 
     fun loadVisiblePeopleCached(engineId: String = YoloFaceConstants.ENGINE_ID): List<PersonSummary> {
         val cacheKey = FaceRecognitionSettings.normalizeEngineId(engineId)
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentPeopleVersion()
         val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, cacheKey)
         val cached = cache.visibleCacheByEngine[cacheKey]
         if (cached != null && cached.first == v && cached.second == minFaces) return cached.third
@@ -47,6 +47,109 @@ internal class FacePeopleQueryDao(
 
     fun loadAllPeople(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): List<PersonSummary> =
         loadPeople(engineId = engineId, includeHidden = true, minFacesForUnnamed = 1)
+
+    fun loadPeopleByIds(personIds: Collection<String>, engineId: String): List<PersonSummary> {
+        val ids = personIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return emptyList()
+        data class RawRow(
+            val pid: String,
+            val name: String,
+            val isHidden: Boolean,
+            val isPinned: Boolean,
+            val isMe: Boolean,
+            val isPet: Boolean,
+            val entityType: String,
+            val petSpecies: String,
+            val autoDetectedPet: Boolean,
+            val petConfidence: Float,
+            val updatedAt: Long,
+            val coverFaceId: String?,
+            val faceCount: Int,
+            val clusterCount: Int
+        )
+        val rawRows = ArrayList<RawRow>(ids.size)
+        val neededIds = HashSet<String>(ids.size * 2)
+        val db = readableDb()
+        for (chunk in ids.chunked(200)) {
+            val ph = chunk.joinToString(",") { "?" }
+            val args = ArrayList<String>(chunk.size + 1)
+            args.add(engineId)
+            args.addAll(chunk)
+            val sql = """
+                SELECT p.person_id, p.display_name, p.is_hidden, p.is_pinned, p.is_me,
+                       COALESCE(p.is_pet, 0), COALESCE(p.entity_type, 'human'),
+                       COALESCE(p.pet_species, ''), COALESCE(p.auto_detected_pet, 0),
+                       COALESCE(p.pet_confidence, 0.0), p.updated_at, p.cover_face_id,
+                       COALESCE(cnt.face_count, 0), COALESCE(cnt.cluster_count, 0)
+                FROM people p
+                LEFT JOIN (
+                    SELECT cp.person_id AS person_id,
+                           COUNT(DISTINCT fc.face_id) AS face_count,
+                           COUNT(DISTINCT cp.cluster_id) AS cluster_count
+                    FROM cluster_person cp
+                    LEFT JOIN face_clusters fc ON fc.cluster_id = cp.cluster_id
+                    WHERE cp.engine_id = ?
+                    GROUP BY cp.person_id
+                ) cnt ON cnt.person_id = p.person_id
+                WHERE p.person_id IN ($ph)
+            """.trimIndent()
+            db.rawQuery(sql, args.toTypedArray()).use { c ->
+                while (c.moveToNext()) {
+                    val pid = c.getString(0) ?: continue
+                    val isPet = c.getInt(5) != 0
+                    val entityType = c.getString(6).orEmpty().ifBlank { if (isPet) "pet" else "human" }
+                    neededIds.add(pid)
+                    rawRows.add(
+                        RawRow(
+                            pid = pid,
+                            name = c.getString(1).orEmpty(),
+                            isHidden = c.getInt(2) != 0,
+                            isPinned = c.getInt(3) != 0,
+                            isMe = c.getInt(4) != 0,
+                            isPet = isPet || entityType == "pet",
+                            entityType = entityType,
+                            petSpecies = c.getString(7).orEmpty(),
+                            autoDetectedPet = c.getInt(8) != 0,
+                            petConfidence = c.getFloat(9),
+                            updatedAt = c.getLong(10),
+                            coverFaceId = c.getString(11),
+                            faceCount = c.getInt(12),
+                            clusterCount = c.getInt(13)
+                        )
+                    )
+                }
+            }
+        }
+        val portraitsByPerson = if (neededIds.isEmpty()) emptyMap() else batchPickPortraitFaces(engineId, neededIds)
+        val out = ArrayList<PersonSummary>(rawRows.size)
+        for (r in rawRows) {
+            val portrait = portraitsByPerson[r.pid] ?: pickPortraitFace(r.pid, r.coverFaceId, engineId)
+            out.add(
+                PersonSummary(
+                    id = r.pid,
+                    displayName = r.name,
+                    faceCount = r.faceCount,
+                    sampleUri = portrait?.mediaUri,
+                    isHidden = r.isHidden,
+                    isNamed = r.name.isNotBlank(),
+                    clusterCount = r.clusterCount,
+                    updatedAt = r.updatedAt,
+                    engineId = engineId,
+                    portraitUri = portrait?.mediaUri,
+                    portraitFaceIndex = portrait?.faceIndex,
+                    portraitBounds = portrait?.let { RectF(it.boxLeft, it.boxTop, it.boxRight, it.boxBottom) },
+                    isPinned = r.isPinned,
+                    isMe = r.isMe,
+                    isPet = r.isPet,
+                    entityType = r.entityType,
+                    petSpecies = r.petSpecies,
+                    autoDetectedPet = r.autoDetectedPet,
+                    petConfidence = r.petConfidence
+                )
+            )
+        }
+        return out
+    }
 
     private fun loadPeople(
         engineId: String,
@@ -532,7 +635,7 @@ internal class FacePeopleQueryDao(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): List<DetectedMediaFace>? {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentMediaVersion()
         val entry = cache.mediaFacesCache["$engineId|$mediaUri"]
         return if (entry != null && entry.first == v) entry.second else null
     }
@@ -541,7 +644,7 @@ internal class FacePeopleQueryDao(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): List<DetectedMediaFace> {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentMediaVersion()
         val key = "$engineId|$mediaUri"
         cache.mediaFacesCache[key]?.let { if (it.first == v) return it.second }
         val sql = """
@@ -575,7 +678,7 @@ internal class FacePeopleQueryDao(
                 )
             }
         }
-        if (FaceStoreEvents.currentVersion() == v) {
+        if (FaceStoreEvents.currentMediaVersion() == v) {
             cache.trimMediaCachesIfNeeded()
             cache.mediaFacesCache[key] = v to out
         }

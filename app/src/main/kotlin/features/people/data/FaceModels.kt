@@ -230,8 +230,24 @@ data class FaceClusterSummary(
  */
 object FaceStoreEvents {
     private val versionCounter = AtomicLong(0L)
+    private val peopleVersionCounter = AtomicLong(0L)
+    private val faceMembershipVersionCounter = AtomicLong(0L)
+    private val mediaVersionCounter = AtomicLong(0L)
+
     private val _versionFlow = MutableStateFlow(0L)
     val versionFlow: StateFlow<Long> = _versionFlow.asStateFlow()
+
+    /** Advances on any People change (profile metadata OR cluster/face membership), NOT on media-only indexing. */
+    private val _peopleVersionFlow = MutableStateFlow(0L)
+    val peopleVersionFlow: StateFlow<Long> = _peopleVersionFlow.asStateFlow()
+
+    /** Advances ONLY on structural face/cluster membership or suggestion-affecting changes (NOT media-only or profile metadata edits). */
+    private val _faceMembershipVersionFlow = MutableStateFlow(0L)
+    val faceMembershipVersionFlow: StateFlow<Long> = _faceMembershipVersionFlow.asStateFlow()
+
+    /** Advances on media-level face detection/indexing changes or full store updates. */
+    private val _mediaVersionFlow = MutableStateFlow(0L)
+    val mediaVersionFlow: StateFlow<Long> = _mediaVersionFlow.asStateFlow()
 
     private val _peopleUpdates = MutableSharedFlow<Long>(extraBufferCapacity = 8)
     val peopleUpdates: SharedFlow<Long> = _peopleUpdates.asSharedFlow()
@@ -239,12 +255,26 @@ object FaceStoreEvents {
     private val _mediaUpdates = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val mediaUpdates: SharedFlow<String> = _mediaUpdates.asSharedFlow()
 
+    private fun advanceFlow(counter: AtomicLong, flow: MutableStateFlow<Long>, version: Long) {
+        val next = counter.accumulateAndGet(version) { cur, candidate -> if (candidate > cur) candidate else cur }
+        if (next > flow.value) {
+            flow.value = next
+        }
+    }
+
     fun currentVersion(): Long = versionCounter.get()
+
+    fun currentPeopleVersion(): Long = peopleVersionCounter.get()
+
+    fun currentFaceMembershipVersion(): Long = faceMembershipVersionCounter.get()
+
+    fun currentMediaVersion(): Long = mediaVersionCounter.get()
 
     fun publishPeopleUpdated(version: Long) {
         if (version > _versionFlow.value) {
             _versionFlow.value = version
         }
+        advanceFlow(peopleVersionCounter, _peopleVersionFlow, version)
         _peopleUpdates.tryEmit(version)
     }
 
@@ -254,7 +284,10 @@ object FaceStoreEvents {
 
     fun notifyMediaUpdated(mediaUri: String = "") {
         val v = versionCounter.incrementAndGet()
-        _versionFlow.value = v
+        if (v > _versionFlow.value) {
+            _versionFlow.value = v
+        }
+        advanceFlow(mediaVersionCounter, _mediaVersionFlow, v)
         _mediaUpdates.tryEmit(mediaUri)
     }
 
@@ -264,6 +297,9 @@ object FaceStoreEvents {
         if (version > _versionFlow.value) {
             _versionFlow.value = version
         }
+        advanceFlow(peopleVersionCounter, _peopleVersionFlow, version)
+        advanceFlow(faceMembershipVersionCounter, _faceMembershipVersionFlow, version)
+        advanceFlow(mediaVersionCounter, _mediaVersionFlow, version)
         _peopleUpdates.tryEmit(version)
         _mediaUpdates.tryEmit("")
     }

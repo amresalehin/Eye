@@ -26,12 +26,15 @@ internal class FaceSuggestionsPersistence(
     private val cache: FaceClusterCache,
     private val queryDao: FacePeopleQueryDao
 ) {
+    private fun mergeMetaToken(minFaces: Int, maxDistBits: Long): String =
+        "v2|complete|$minFaces|$maxDistBits"
+
     fun hasPersistedMergeSuggestions(
         engineId: String,
         minFaces: Int,
         maxDistBits: Long
     ): Boolean {
-        val expected = "$minFaces|$maxDistBits"
+        val expected = mergeMetaToken(minFaces, maxDistBits)
         return runCatching {
             getFaceMeta(readableDb(), metaKey(engineId, META_MERGE_SUGGESTIONS)) == expected
         }.getOrDefault(false)
@@ -69,18 +72,19 @@ internal class FaceSuggestionsPersistence(
         mergeDistBits: Long,
         reviewDistBits: Long
     ) {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentFaceMembershipVersion()
         val visible = runCatching { queryDao.loadVisiblePeopleCached(engineId) }.getOrDefault(emptyList())
         runCatching {
-            val expectedMerge = "$minFaces|$mergeDistBits"
-            if (cache.mergeSuggestionsCacheByEngine[engineId]?.version != v &&
+            val expectedMerge = mergeMetaToken(minFaces, mergeDistBits)
+            val existingMerge = cache.mergeSuggestionsCacheByEngine[engineId]
+            if ((existingMerge == null || !existingMerge.isComplete || existingMerge.version != v) &&
                 getFaceMeta(readableDb(), metaKey(engineId, META_MERGE_SUGGESTIONS)) == expectedMerge
             ) {
                 val byId = visible.associateBy { it.id }
                 val persistedMerges = readPersistedMergeSuggestions(engineId, minFaces, mergeDistBits, byId)
-                if (persistedMerges != null && FaceStoreEvents.currentVersion() == v) {
+                if (persistedMerges != null && FaceStoreEvents.currentFaceMembershipVersion() == v) {
                     cache.mergeSuggestionsCacheByEngine[engineId] =
-                        MergeSuggestionsCacheEntry(v, minFaces, mergeDistBits, persistedMerges)
+                        MergeSuggestionsCacheEntry(v, minFaces, mergeDistBits, persistedMerges, isComplete = true)
                 }
             }
         }
@@ -92,12 +96,12 @@ internal class FaceSuggestionsPersistence(
                 .map { it.id }
                 .toList()
             for (pid in topHumanIds) {
-                if (FaceStoreEvents.currentVersion() != v) break
+                if (FaceStoreEvents.currentFaceMembershipVersion() != v) break
                 val key = "$engineId|$pid"
                 val existing = cache.reviewSuggestionsCacheByPerson[key]
                 if (existing != null && existing.version == v && existing.maxDistanceBits == reviewDistBits) continue
                 val persisted = readPersistedReviewSuggestions(engineId, pid, reviewDistBits) ?: continue
-                if (FaceStoreEvents.currentVersion() == v) {
+                if (FaceStoreEvents.currentFaceMembershipVersion() == v) {
                     cache.reviewSuggestionsCacheByPerson[key] =
                         com.amresalehin.emre.people.data.ReviewSuggestionsCacheEntry(v, engineId, reviewDistBits, persisted)
                 }
@@ -112,12 +116,13 @@ internal class FaceSuggestionsPersistence(
         byId: Map<String, PersonSummary>
     ): List<MergeSuggestion>? {
         val db = readableDb()
-        val expectedMeta = "$minFaces|$maxDistBits"
+        val expectedMeta = mergeMetaToken(minFaces, maxDistBits)
         if (getFaceMeta(db, metaKey(engineId, META_MERGE_SUGGESTIONS)) != expectedMeta) {
             return null
         }
         val out = ArrayList<MergeSuggestion>()
         val seenKeys = HashSet<String>()
+        var hasStaleReference = false
         db.rawQuery(
             """
             SELECT source_person_id, target_person_id, distance
@@ -131,8 +136,12 @@ internal class FaceSuggestionsPersistence(
                 val srcId = c.getString(0) ?: continue
                 val tgtId = c.getString(1) ?: continue
                 if (srcId == tgtId) continue
-                val src = byId[srcId] ?: continue
-                val tgt = byId[tgtId] ?: continue
+                val src = byId[srcId]
+                val tgt = byId[tgtId]
+                if (src == null || tgt == null) {
+                    hasStaleReference = true
+                    break
+                }
                 val dist = c.getFloat(2).coerceAtLeast(0f)
                 val key = "${tgt.id}\u0000${src.id}"
                 if (seenKeys.add(key)) {
@@ -140,7 +149,7 @@ internal class FaceSuggestionsPersistence(
                 }
             }
         }
-        return out
+        return if (hasStaleReference) null else out
     }
 
     fun persistMergeSuggestions(
@@ -177,7 +186,7 @@ internal class FaceSuggestionsPersistence(
                 } finally {
                     insertStmt.close()
                 }
-                setFaceMeta(db, metaKey(engineId, META_MERGE_SUGGESTIONS), "$minFaces|$maxDistBits")
+                setFaceMeta(db, metaKey(engineId, META_MERGE_SUGGESTIONS), mergeMetaToken(minFaces, maxDistBits))
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()

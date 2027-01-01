@@ -147,7 +147,7 @@ internal class FaceCorrectionHistoryDao(
     fun getCachedRecentCorrections(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
     ): List<CorrectionEntry>? {
-        val currentVersion = FaceStoreEvents.currentVersion()
+        val currentVersion = FaceStoreEvents.currentPeopleVersion()
         val cached = cache.recentCorrectionsCacheByEngine[engineId]
         return if (cached != null && cached.first == currentVersion) cached.second else null
     }
@@ -156,7 +156,7 @@ internal class FaceCorrectionHistoryDao(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
         limit: Int = Int.MAX_VALUE
     ): List<CorrectionEntry> {
-        val currentVersion = FaceStoreEvents.currentVersion()
+        val currentVersion = FaceStoreEvents.currentPeopleVersion()
         val cached = cache.recentCorrectionsCacheByEngine[engineId]
         if (cached != null && cached.first == currentVersion) {
             return if (limit in 1 until cached.second.size) cached.second.take(limit) else cached.second
@@ -475,7 +475,7 @@ internal class FaceCorrectionHistoryDao(
             )
         }
 
-        if (limit == Int.MAX_VALUE && FaceStoreEvents.currentVersion() == currentVersion) {
+        if (limit == Int.MAX_VALUE && FaceStoreEvents.currentPeopleVersion() == currentVersion) {
             cache.recentCorrectionsCacheByEngine[engineId] = currentVersion to list
         }
         return list

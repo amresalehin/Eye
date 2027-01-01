@@ -261,7 +261,8 @@ fun PeopleScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val restoreVersion by BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
-    val storeVersion by FaceStoreEvents.versionFlow.collectAsStateWithLifecycle()
+    val peopleVersion by FaceStoreEvents.peopleVersionFlow.collectAsStateWithLifecycle()
+    val faceMembershipVersion by FaceStoreEvents.faceMembershipVersionFlow.collectAsStateWithLifecycle()
     val activeEngineId by remember(context) { FaceRecognitionSettings.activeEngineFlow(context) }.collectAsStateWithLifecycle()
     val store = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     val photoByUri = remember(media) { media.associateBy { it.uri } }
@@ -285,22 +286,22 @@ fun PeopleScreen(
     val hasUndoHistory = recentCorrections.isNotEmpty()
     var queryMatchedPersonIds by remember { mutableStateOf<Set<String>?>(null) }
 
-    var personFaces by remember(selectedPersonId, storeVersion, restoreVersion) {
+    var personFaces by remember(selectedPersonId, faceMembershipVersion, restoreVersion) {
         val cached = selectedPersonId?.let { store.getCachedFacesForPerson(it) }.orEmpty()
         mutableStateOf(cached)
     }
-    var personMediaUris by remember(selectedPersonId, storeVersion, restoreVersion) {
+    var personMediaUris by remember(selectedPersonId, faceMembershipVersion, restoreVersion) {
         val cached = selectedPersonId?.let { store.getCachedFacesForPerson(it) }.orEmpty()
         mutableStateOf<Set<String>>(cached.mapTo(LinkedHashSet()) { it.mediaUri })
     }
-    var isLoadingPersonFaces by remember(selectedPersonId, storeVersion, restoreVersion) {
+    var isLoadingPersonFaces by remember(selectedPersonId, faceMembershipVersion, restoreVersion) {
         val needsLoad = selectedPersonId != null && store.getCachedFacesForPerson(selectedPersonId!!) == null
         mutableStateOf(needsLoad)
     }
     var personRelations by remember(selectedPersonId) { mutableStateOf<List<PersonRelation>>(emptyList()) }
     var personFacts by remember(selectedPersonId) { mutableStateOf<List<PersonFact>>(emptyList()) }
     var personCoAppearances by remember(selectedPersonId) { mutableStateOf<List<CoAppearanceSummary>>(emptyList()) }
-    var coAppearancesLoadedFor by remember(selectedPersonId, storeVersion) { mutableStateOf<String?>(null) }
+    var coAppearancesLoadedFor by remember(selectedPersonId, faceMembershipVersion) { mutableStateOf<String?>(null) }
     var soloMediaUris by remember(selectedPersonId) { mutableStateOf<Set<String>>(emptySet()) }
     var groupMediaUris by remember(selectedPersonId) { mutableStateOf<Set<String>>(emptySet()) }
     var personReviewSuggestions by remember(selectedPersonId, restoreVersion, activeEngineId) {
@@ -534,7 +535,8 @@ fun PeopleScreen(
 
     var hasAnyCorrections by remember { mutableStateOf(false) }
 
-    LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId) {
+    // Profile & people-list refresh: keys on peopleVersion (ignores unrelated media-only indexing ticks)
+    LaunchedEffect(peopleVersion, restoreVersion, isVisible, activeEngineId) {
         if (!isVisible) return@LaunchedEffect
         // Stage 1: render visible people immediately (0ms from RAM cache or 1-row SQLite snapshot)
         val vis = if (store.isVisiblePeopleCacheFresh(activeEngineId)) {
@@ -558,26 +560,16 @@ fun PeopleScreen(
     }
 
     // Load full correction history lazily only when the History tab is open
-    LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
+    LaunchedEffect(peopleVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
         if (!isVisible || activeTab != PeopleTab.HISTORY) return@LaunchedEffect
         recentCorrections = withContext(Dispatchers.IO) {
             runCatching { store.getRecentCorrections(activeEngineId) }.getOrDefault(emptyList())
         }
     }
 
-    // Background-prewarm face lists for the top 8 visible people (bounded LRU in store) so opening is instant
-    LaunchedEffect(visiblePeople, activeEngineId, isVisible, selectedPersonId) {
-        if (!isVisible || selectedPersonId != null || visiblePeople.isEmpty()) return@LaunchedEffect
-        delay(180L)
-        val topIds = visiblePeople.take(8).map { it.id }
-        withContext(Dispatchers.IO) {
-            runCatching { store.prewarmFacesForPeople(topIds) }
-        }
-    }
-
-    // Immediately warm persisted merge + review suggestions from SQLite into memory on open,
-    // and silently precompute any missing merge or per-person review suggestions in the background.
-    LaunchedEffect(isVisible, activeEngineId, restoreVersion, visiblePeople.size >= 2) {
+    // Warm persisted suggestions from SQLite on open, and defer background precomputation so it
+    // never overlaps with foreground Merge tab or Person Review loads.
+    LaunchedEffect(isVisible, activeEngineId, faceMembershipVersion, restoreVersion, visiblePeople.size >= 2) {
         if (!isVisible || visiblePeople.isEmpty()) return@LaunchedEffect
         val (mergeReady, reviewReady) = withContext(Dispatchers.IO) {
             runCatching { store.warmPersistedSuggestionsIntoMemory(activeEngineId) }
@@ -599,7 +591,9 @@ fun PeopleScreen(
                 isLoadingPersonReviewSuggestions = false
             }
         }
-        if (!mergeReady) {
+        // Only run background precompute when no foreground Merge/Review tab is already driving the load
+        if (!mergeReady && activeTab != PeopleTab.MERGE) {
+            delay(350L)
             val computedMerge = withContext(Dispatchers.Default) {
                 runCatching { store.findMergeSuggestions(activeEngineId) }.getOrNull()
             }
@@ -608,7 +602,8 @@ fun PeopleScreen(
                 isLoadingMergeSuggestions = false
             }
         }
-        if (!reviewReady) {
+        if (!reviewReady && selectedPersonId == null) {
+            delay(350L)
             withContext(Dispatchers.Default) {
                 runCatching { store.precomputeReviewSuggestionsOnly(activeEngineId) }
             }
@@ -622,7 +617,7 @@ fun PeopleScreen(
     }
 
     // Serve precomputed merge suggestions instantly when the user opens the Merge tab (never wiping on transient errors)
-    LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
+    LaunchedEffect(faceMembershipVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
         if (!isVisible || activeTab != PeopleTab.MERGE) return@LaunchedEffect
         val cached = store.getCachedMergeSuggestions(activeEngineId)
         if (cached != null) {
@@ -646,7 +641,7 @@ fun PeopleScreen(
     }
 
     // Load per-person review suggestions for the active person detail screen (drives Review tab + badge)
-    LaunchedEffect(selectedPersonId, storeVersion, restoreVersion, isVisible, activeEngineId) {
+    LaunchedEffect(selectedPersonId, faceMembershipVersion, restoreVersion, isVisible, activeEngineId) {
         val pid = selectedPersonId
         if (!isVisible || pid == null) {
             if (pid == null) {
@@ -680,7 +675,7 @@ fun PeopleScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, storeVersion, activeEngineId) {
+    LaunchedEffect(searchQuery, peopleVersion, activeEngineId) {
         val q = searchQuery.trim()
         if (q.isEmpty()) {
             queryMatchedPersonIds = null
@@ -694,20 +689,19 @@ fun PeopleScreen(
         }
     }
 
-    LaunchedEffect(selectedPersonId, storeVersion, restoreVersion) {
+    // Face-grid refresh: keys ONLY on faceMembershipVersion so renaming, cover edits, pin, Me, Pet,
+    // relations/facts edits, and media-only indexing NEVER re-query face lists or solo/group splits.
+    LaunchedEffect(selectedPersonId, faceMembershipVersion, restoreVersion) {
         val pid = selectedPersonId
         if (pid == null) {
             personFaces = emptyList()
             personMediaUris = emptySet()
             isLoadingPersonFaces = false
-            personRelations = emptyList()
-            personFacts = emptyList()
             personCoAppearances = emptyList()
             coAppearancesLoadedFor = null
             soloMediaUris = emptySet()
             groupMediaUris = emptySet()
         } else {
-            // Stage 1: only query faces if not already served synchronously from cache
             val cachedFaces = store.getCachedFacesForPerson(pid)
             if (cachedFaces == null) {
                 isLoadingPersonFaces = true
@@ -730,20 +724,33 @@ fun PeopleScreen(
             } else {
                 isLoadingPersonFaces = false
             }
-            // Stage 2: lightweight relations/facts + deferred solo/group split (never blocks first frame)
+            delay(180L)
+            val (solos, groups) = withContext(Dispatchers.IO) {
+                runCatching { store.splitSoloAndGroupMediaUris(pid) }.getOrDefault(emptySet<String>() to emptySet())
+            }
+            if (selectedPersonId == pid) {
+                soloMediaUris = solos
+                groupMediaUris = groups
+            }
+        }
+    }
+
+    // Profile metadata refresh (relations & facts): lightweight and decoupled from face-grid queries
+    LaunchedEffect(selectedPersonId, peopleVersion, restoreVersion) {
+        val pid = selectedPersonId
+        if (pid == null) {
+            personRelations = emptyList()
+            personFacts = emptyList()
+        } else {
             val (rels, facts) = withContext(Dispatchers.IO) {
                 val r = runCatching { store.relationsForPerson(pid) }.getOrDefault(emptyList())
                 val f = runCatching { store.factsForPerson(pid) }.getOrDefault(emptyList())
                 r to f
             }
-            personRelations = rels
-            personFacts = facts
-            delay(180L)
-            val (solos, groups) = withContext(Dispatchers.IO) {
-                runCatching { store.splitSoloAndGroupMediaUris(pid) }.getOrDefault(emptySet<String>() to emptySet())
+            if (selectedPersonId == pid) {
+                personRelations = rels
+                personFacts = facts
             }
-            soloMediaUris = solos
-            groupMediaUris = groups
         }
     }
 

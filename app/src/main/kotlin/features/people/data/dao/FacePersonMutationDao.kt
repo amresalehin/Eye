@@ -65,7 +65,11 @@ internal class FacePersonMutationDao(
         db.update("people", cv, "person_id = ?", arrayOf(personId))
         val nextVersion = FaceStoreEvents.allocateNextVersion()
         cache.applyPeopleHiddenInPlace(engineId, listOf(personId), hidden, nextVersion)
-        FaceStoreEvents.publishPeopleUpdated(nextVersion)
+        if (hidden) {
+            FaceStoreEvents.publishPeopleUpdated(nextVersion)
+        } else {
+            FaceStoreEvents.publishAllUpdated(nextVersion)
+        }
     }
 
     fun setPersonPinned(personId: String, pinned: Boolean) {
@@ -105,7 +109,11 @@ internal class FacePersonMutationDao(
         for ((eng, ids) in byEngine) {
             cache.applyPeopleHiddenInPlace(eng, ids, hidden, nextVersion)
         }
-        FaceStoreEvents.publishPeopleUpdated(nextVersion)
+        if (hidden) {
+            FaceStoreEvents.publishPeopleUpdated(nextVersion)
+        } else {
+            FaceStoreEvents.publishAllUpdated(nextVersion)
+        }
     }
 
     fun setPeoplePinnedBatch(personIds: Collection<String>, pinned: Boolean) {

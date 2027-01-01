@@ -156,7 +156,7 @@ fun AlbumsScreen(
             }
         }
         suspend fun refreshPeople(prewarmScope: kotlinx.coroutines.CoroutineScope) {
-            val v = FaceStoreEvents.currentVersion()
+            val v = FaceStoreEvents.currentPeopleVersion()
             val resolved = withContext(Dispatchers.IO) {
                 faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
             }
@@ -164,7 +164,7 @@ fun AlbumsScreen(
             lastAppliedFaceVersion = v
             launchStripAvatarPrewarm(prewarmScope, resolved)
         }
-        val currentVersion = FaceStoreEvents.currentVersion()
+        val currentVersion = FaceStoreEvents.currentPeopleVersion()
         val cachedPeople = faceStore.getCachedVisiblePeople(selectedEngineId)
         if (cachedPeople != null) {
             if (detectedPeople != cachedPeople) {
@@ -179,7 +179,7 @@ fun AlbumsScreen(
                 launchStripAvatarPrewarm(this, cachedPeople)
             }
             launch {
-                FaceStoreEvents.versionFlow
+                FaceStoreEvents.peopleVersionFlow
                     .debounce(150L)
                     .collectLatest { version ->
                         if (version != lastAppliedFaceVersion) {

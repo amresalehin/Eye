@@ -237,7 +237,7 @@ object FaceRecognitionSettings {
             .putBoolean(KEY_THRESHOLD_MIGRATED_V2, true)
             .apply()
         if (kotlin.math.abs(prev - clamped) > 1e-4f) {
-            FaceStoreEvents.notifyPeopleUpdated()
+            FaceStoreEvents.notifyAllUpdated()
         }
     }
 
@@ -252,7 +252,7 @@ object FaceRecognitionSettings {
         val prev = prefs(context).getInt(key, YoloFaceConstants.DEFAULT_MIN_GROUP_FACES)
         prefs(context).edit().putInt(key, clamped).apply()
         if (prev != clamped) {
-            FaceStoreEvents.notifyPeopleUpdated()
+            FaceStoreEvents.notifyAllUpdated()
         }
     }
 

@@ -427,7 +427,7 @@ internal class FaceIngestionDao(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): Pair<Boolean, FaceClusterStore.MediaIndexedInfo?> {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentMediaVersion()
         val entry = cache.mediaIndexedInfoCache["$engineId|$mediaUri"]
         return if (entry != null && entry.first == v) true to entry.second else false to null
     }
@@ -436,7 +436,7 @@ internal class FaceIngestionDao(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): FaceClusterStore.MediaIndexedInfo? {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentMediaVersion()
         val key = "$engineId|$mediaUri"
         cache.mediaIndexedInfoCache[key]?.let { if (it.first == v) return it.second }
         var result: FaceClusterStore.MediaIndexedInfo? = null
@@ -455,7 +455,7 @@ internal class FaceIngestionDao(
                 )
             }
         }
-        if (FaceStoreEvents.currentVersion() == v) {
+        if (FaceStoreEvents.currentMediaVersion() == v) {
             cache.trimMediaCachesIfNeeded()
             cache.mediaIndexedInfoCache[key] = v to result
         }
@@ -524,7 +524,7 @@ internal class FaceIngestionDao(
         queryDao.loadVisiblePeopleCached(engineId).map { FaceClusterSummary(it.id, it.displayName, it.faceCount, it.sampleUri) }
 
     fun getCachedGroupingRequired(engineId: String = YoloFaceConstants.ENGINE_ID): Boolean? {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentFaceMembershipVersion()
         val entry = cache.groupingRequiredCacheByEngine[engineId]
         return if (entry != null && entry.first == v) entry.second else null
     }
@@ -534,7 +534,7 @@ internal class FaceIngestionDao(
         @Suppress("UNUSED_PARAMETER") modelVersion: String = YoloFaceConstants.MODEL_VERSION,
         @Suppress("UNUSED_PARAMETER") strategyVersion: String = FaceClustering.STRATEGY_VERSION
     ): Boolean {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentFaceMembershipVersion()
         cache.groupingRequiredCacheByEngine[engineId]?.let { if (it.first == v) return it.second }
         val db = readableDb()
         val required = if (getFaceMeta(db, metaKey(engineId, FACE_KEY_GROUPING_DIRTY)) == "1") {
@@ -545,7 +545,7 @@ internal class FaceIngestionDao(
                 arrayOf(engineId)
             ).use { it.moveToFirst() }
         }
-        if (FaceStoreEvents.currentVersion() == v) {
+        if (FaceStoreEvents.currentFaceMembershipVersion() == v) {
             cache.groupingRequiredCacheByEngine[engineId] = v to required
         }
         return required

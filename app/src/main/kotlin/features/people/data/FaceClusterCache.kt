@@ -12,7 +12,8 @@ internal data class MergeSuggestionsCacheEntry(
     val version: Long,
     val minFaces: Int,
     val maxDistanceBits: Long,
-    val items: List<MergeSuggestion>
+    val items: List<MergeSuggestion>,
+    val isComplete: Boolean = true
 )
 
 internal data class ReviewSuggestionsCacheEntry(
@@ -23,25 +24,39 @@ internal data class ReviewSuggestionsCacheEntry(
 )
 
 /**
- * Thread-safe bounded LRU map used for RAM-resident per-person caches so visiting many
- * people never leaks memory, without capping the number of faces or suggestions inside any person.
+ * Thread-safe heap-aware LRU map used for RAM-resident per-person caches so visiting many
+ * people never exhausts heap memory, while NEVER truncating the face or suggestion list of
+ * any individual person (always retaining at least the most recently accessed entry).
  */
-internal class BoundedLruMap<K, V>(private val maxEntries: Int) {
-    private val map = object : LinkedHashMap<K, V>(maxEntries + 1, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean =
-            size > maxEntries
-    }
+internal class HeapAwareLruMap<K, V>(
+    private val maxEntries: Int,
+    private val maxTotalItems: Int,
+    private val itemCount: (V) -> Int
+) {
+    private val map = LinkedHashMap<K, V>(maxEntries + 1, 0.75f, true)
+    private var totalItems: Int = 0
 
     @Synchronized
     operator fun get(key: K): V? = map[key]
 
     @Synchronized
     operator fun set(key: K, value: V) {
-        map[key] = value
+        val previous = map.put(key, value)
+        if (previous != null) {
+            totalItems -= itemCount(previous).coerceAtLeast(0)
+        }
+        totalItems += itemCount(value).coerceAtLeast(0)
+        trimToBudgetLocked()
     }
 
     @Synchronized
-    fun remove(key: K): V? = map.remove(key)
+    fun remove(key: K): V? {
+        val removed = map.remove(key)
+        if (removed != null) {
+            totalItems = (totalItems - itemCount(removed).coerceAtLeast(0)).coerceAtLeast(0)
+        }
+        return removed
+    }
 
     @Synchronized
     fun containsKey(key: K): Boolean = map.containsKey(key)
@@ -49,16 +64,36 @@ internal class BoundedLruMap<K, V>(private val maxEntries: Int) {
     @Synchronized
     fun clear() {
         map.clear()
+        totalItems = 0
     }
 
     @Synchronized
     fun keysSnapshot(): List<K> = ArrayList(map.keys)
 
     @Synchronized
+    fun totalCachedItems(): Int = totalItems
+
+    @Synchronized
+    fun size(): Int = map.size
+
+    @Synchronized
     fun removeIf(predicate: (Map.Entry<K, V>) -> Boolean) {
         val it = map.entries.iterator()
         while (it.hasNext()) {
-            if (predicate(it.next())) it.remove()
+            val entry = it.next()
+            if (predicate(entry)) {
+                totalItems = (totalItems - itemCount(entry.value).coerceAtLeast(0)).coerceAtLeast(0)
+                it.remove()
+            }
+        }
+    }
+
+    private fun trimToBudgetLocked() {
+        val it = map.entries.iterator()
+        while (it.hasNext() && map.size > 1 && (map.size > maxEntries || totalItems > maxTotalItems)) {
+            val eldest = it.next()
+            totalItems = (totalItems - itemCount(eldest.value).coerceAtLeast(0)).coerceAtLeast(0)
+            it.remove()
         }
     }
 }
@@ -74,8 +109,17 @@ internal class FaceClusterCache(
 ) {
     val visibleCacheByEngine = ConcurrentHashMap<String, Triple<Long, Int, List<PersonSummary>>>()
     val mergeSuggestionsCacheByEngine = ConcurrentHashMap<String, MergeSuggestionsCacheEntry>()
-    val reviewSuggestionsCacheByPerson = BoundedLruMap<String, ReviewSuggestionsCacheEntry>(MAX_CACHED_REVIEW_PEOPLE)
-    val personFacesCache = BoundedLruMap<String, List<StoredFace>>(MAX_CACHED_PERSON_FACE_LISTS)
+    private val faceCacheItemBudget = computeFaceCacheBudget()
+    val reviewSuggestionsCacheByPerson = HeapAwareLruMap<String, ReviewSuggestionsCacheEntry>(
+        maxEntries = MAX_CACHED_REVIEW_PEOPLE,
+        maxTotalItems = (faceCacheItemBudget / 2).coerceAtLeast(2_000),
+        itemCount = { it.items.size }
+    )
+    val personFacesCache = HeapAwareLruMap<String, List<StoredFace>>(
+        maxEntries = MAX_CACHED_PERSON_FACE_LISTS,
+        maxTotalItems = faceCacheItemBudget,
+        itemCount = { it.size }
+    )
     val recentCorrectionsCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<CorrectionEntry>>>()
     val groupingRequiredCacheByEngine = ConcurrentHashMap<String, Pair<Long, Boolean>>()
     val mediaFacesCache = ConcurrentHashMap<String, Pair<Long, List<DetectedMediaFace>>>()
@@ -136,17 +180,8 @@ internal class FaceClusterCache(
         personFacesCache.clear()
     }
 
-    private fun bumpSuggestionVersionsForEngine(engine: String, newVersion: Long) {
-        mergeSuggestionsCacheByEngine[engine]?.let { entry ->
-            mergeSuggestionsCacheByEngine[engine] = entry.copy(version = newVersion)
-        }
-        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
-            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
-            if (entry.engineId == engine) {
-                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
-            }
-        }
-    }
+    // Suggestion caches key on FaceStoreEvents.currentFaceMembershipVersion(), so profile metadata
+    // edits (rename, cover, pin, hide, Me, Pet) do not invalidate them and only patch display fields.
 
     /**
      * Updates RAM caches and visible-people snapshot in-place after changing a person's cover
@@ -208,14 +243,7 @@ internal class FaceClusterCache(
                     else -> s
                 }
             }
-            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = updated)
-        }
-
-        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
-            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
-            if (entry.engineId == engine) {
-                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
-            }
+            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(items = updated)
         }
     }
 
@@ -249,14 +277,7 @@ internal class FaceClusterCache(
                 val newSource = if (s.source.id in idSet) s.source.copy(isPinned = pinned, updatedAt = now) else s.source
                 if (newTarget !== s.target || newSource !== s.source) s.copy(source = newSource, target = newTarget) else s
             }
-            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = updated)
-        }
-
-        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
-            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
-            if (entry.engineId == engine) {
-                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
-            }
+            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(items = updated)
         }
     }
 
@@ -284,19 +305,12 @@ internal class FaceClusterCache(
             val mergeEntry = mergeSuggestionsCacheByEngine[engine]
             if (mergeEntry != null) {
                 val pruned = mergeEntry.items.filterNot { it.source.id in idSet || it.target.id in idSet }
-                mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = pruned)
+                mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(items = pruned)
             }
         } else {
-            // Unhiding brings people back into the visible list; refresh visible list cleanly on next read
+            // Unhiding brings people back into the visible list; refresh visible list and merge candidates cleanly
             invalidateVisiblePeopleOnly(engine)
             mergeSuggestionsCacheByEngine.remove(engine)
-        }
-
-        for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
-            val entry = reviewSuggestionsCacheByPerson[key] ?: continue
-            if (entry.engineId == engine) {
-                reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion)
-            }
         }
     }
 
@@ -329,7 +343,6 @@ internal class FaceClusterCache(
             writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
         }
 
-        bumpSuggestionVersionsForEngine(engine, newVersion)
     }
 
     /**
@@ -359,7 +372,6 @@ internal class FaceClusterCache(
             writeVisiblePeopleSnapshot(engine, visEntry.second, updatedList)
         }
 
-        bumpSuggestionVersionsForEngine(engine, newVersion)
     }
 
     /**
@@ -407,22 +419,26 @@ internal class FaceClusterCache(
             runCatching { writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engine)) }
         }
 
-        // 2. Prune merged sources from cached merge suggestions in-place (keeps cache fresh at newVersion)
+        // 2. Prune merged sources from cached merge suggestions in-place only if entry was complete
         val mergeEntry = mergeSuggestionsCacheByEngine[engine]
         if (mergeEntry != null) {
-            val seen = HashSet<String>()
-            val filtered = mergeEntry.items
-                .filterNot { it.source.id in sourceSet || it.target.id in sourceSet }
-                .map { s ->
-                    val ut = updatedTarget
-                    when {
-                        ut != null && s.target.id == targetPersonId -> s.copy(target = ut)
-                        ut != null && s.source.id == targetPersonId -> s.copy(source = ut)
-                        else -> s
+            if (mergeEntry.isComplete) {
+                val seen = HashSet<String>()
+                val filtered = mergeEntry.items
+                    .filterNot { it.source.id in sourceSet || it.target.id in sourceSet }
+                    .map { s ->
+                        val ut = updatedTarget
+                        when {
+                            ut != null && s.target.id == targetPersonId -> s.copy(target = ut)
+                            ut != null && s.source.id == targetPersonId -> s.copy(source = ut)
+                            else -> s
+                        }
                     }
-                }
-                .filter { seen.add("${it.target.id}\u0000${it.source.id}") }
-            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = filtered)
+                    .filter { seen.add("${it.target.id}\u0000${it.source.id}") }
+                mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = filtered)
+            } else {
+                mergeSuggestionsCacheByEngine.remove(engine)
+            }
         }
 
         // 3. Prune merged sources from per-person review suggestion caches
@@ -544,7 +560,7 @@ internal class FaceClusterCache(
                     else -> s
                 }
             }
-            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(version = newVersion, items = updated)
+            mergeSuggestionsCacheByEngine[engine] = mergeEntry.copy(items = updated)
         }
 
         for (key in reviewSuggestionsCacheByPerson.keysSnapshot()) {
@@ -553,7 +569,7 @@ internal class FaceClusterCache(
             val updated = entry.items.map { item ->
                 if (item.sourcePersonId == personId) item.copy(sourcePersonName = clean) else item
             }
-            reviewSuggestionsCacheByPerson[key] = entry.copy(version = newVersion, items = updated)
+            reviewSuggestionsCacheByPerson[key] = entry.copy(items = updated)
         }
     }
 
@@ -640,7 +656,7 @@ internal class FaceClusterCache(
         val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
         val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engine)
         val cached = visibleCacheByEngine[engine] ?: return false
-        return cached.first == FaceStoreEvents.currentVersion() && cached.second == minFaces
+        return cached.first == FaceStoreEvents.currentPeopleVersion() && cached.second == minFaces
     }
 
     fun getCachedFacesForPerson(personId: String): List<StoredFace>? = personFacesCache[personId]
@@ -741,5 +757,14 @@ internal class FaceClusterCache(
     companion object {
         private const val MAX_CACHED_PERSON_FACE_LISTS = 24
         private const val MAX_CACHED_REVIEW_PEOPLE = 24
+
+        private fun computeFaceCacheBudget(): Int {
+            val maxHeapBytes = Runtime.getRuntime().maxMemory()
+                .takeIf { it > 0L && it != Long.MAX_VALUE }
+                ?: (256L * 1024L * 1024L)
+            // Budget ~1.5% of max heap for RAM-cached StoredFace lists (~256 B per StoredFace),
+            // clamped to [4_000, 24_000] faces. Individual person lists are NEVER truncated.
+            return ((maxHeapBytes * 3L) / 200L / 256L).toInt().coerceIn(4_000, 24_000)
+        }
     }
 }

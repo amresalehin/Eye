@@ -9,6 +9,7 @@ import com.amresalehin.emre.people.data.FaceStoreEvents
 import com.amresalehin.emre.people.data.PersonReviewSuggestion
 import com.amresalehin.emre.people.data.ReviewSuggestionsCacheEntry
 import com.amresalehin.emre.people.data.StoredFace
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
 /**
@@ -23,12 +24,14 @@ internal class FaceReviewSuggestionsFinder(
     private val persistence: FaceSuggestionsPersistence,
     private val defaultReviewMaxDistance: (String) -> Double
 ) {
+    private val computeLocks = ConcurrentHashMap<String, Any>()
+
     fun getCachedReviewSuggestionsForPerson(
         personId: String,
         engineId: String
     ): List<PersonReviewSuggestion>? {
         val entry = cache.reviewSuggestionsCacheByPerson["$engineId|$personId"] ?: return null
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentFaceMembershipVersion()
         val maxDistBits = defaultReviewMaxDistance(engineId).toBits()
         return if (entry.version == v && entry.engineId == engineId && entry.maxDistanceBits == maxDistBits) {
             entry.items
@@ -40,11 +43,22 @@ internal class FaceReviewSuggestionsFinder(
     /**
      * Single-pass batch precomputation for ALL uncomputed visible human people in [engineId].
      * Scans `cluster_summary`, candidate faces, and unsummarized faces ONCE instead of repeating
-     * O(P * F) SQL queries and BLOB decodes per person.
+     * O(P * F) SQL queries and BLOB decodes per person. Serialized per engine so warm-up and
+     * foreground review queries never overlap redundantly.
      */
     fun precomputeReviewSuggestionsForEngine(
         engineId: String,
         maxPeople: Int = Int.MAX_VALUE
+    ) {
+        val engineLock = computeLocks.computeIfAbsent(engineId) { Any() }
+        synchronized(engineLock) {
+            precomputeReviewSuggestionsForEngineLocked(engineId, maxPeople)
+        }
+    }
+
+    private fun precomputeReviewSuggestionsForEngineLocked(
+        engineId: String,
+        maxPeople: Int
     ) {
         val allVisible = queryDao.loadVisiblePeopleCached(engineId)
             .filter { it.entityType != "pet" }
@@ -344,31 +358,83 @@ internal class FaceReviewSuggestionsFinder(
         maxDistance: Double,
         limit: Int
     ): List<PersonReviewSuggestion> {
-        val v = FaceStoreEvents.currentVersion()
+        val v = FaceStoreEvents.currentFaceMembershipVersion()
         val maxDistBits = maxDistance.toBits()
         val cacheKey = "$engineId|$personId"
-        val isDefaultQuery = limit == Int.MAX_VALUE && maxDistBits == defaultReviewMaxDistance(engineId).toBits()
-        if (isDefaultQuery) {
+        val isDefaultDistance = maxDistBits == defaultReviewMaxDistance(engineId).toBits()
+        if (isDefaultDistance) {
             val cached = cache.reviewSuggestionsCacheByPerson[cacheKey]
             if (cached != null &&
                 cached.version == v &&
                 cached.engineId == engineId &&
                 cached.maxDistanceBits == maxDistBits
             ) {
-                return cached.items
+                return if (limit in 1 until cached.items.size) cached.items.take(limit) else cached.items
             }
             val persisted = persistence.readPersistedReviewSuggestions(engineId, personId, maxDistBits)
             if (persisted != null) {
-                if (FaceStoreEvents.currentVersion() == v) {
+                if (FaceStoreEvents.currentFaceMembershipVersion() == v) {
                     cache.reviewSuggestionsCacheByPerson[cacheKey] = ReviewSuggestionsCacheEntry(v, engineId, maxDistBits, persisted)
                 }
-                return persisted
+                return if (limit in 1 until persisted.size) persisted.take(limit) else persisted
             }
         }
 
+        val engineLock = computeLocks.computeIfAbsent(engineId) { Any() }
+        return synchronized(engineLock) {
+            val vLocked = FaceStoreEvents.currentFaceMembershipVersion()
+            if (isDefaultDistance) {
+                val cachedAfterLock = cache.reviewSuggestionsCacheByPerson[cacheKey]
+                if (cachedAfterLock != null &&
+                    cachedAfterLock.version == vLocked &&
+                    cachedAfterLock.engineId == engineId &&
+                    cachedAfterLock.maxDistanceBits == maxDistBits
+                ) {
+                    return@synchronized if (limit in 1 until cachedAfterLock.items.size) {
+                        cachedAfterLock.items.take(limit)
+                    } else {
+                        cachedAfterLock.items
+                    }
+                }
+                val persistedAfterLock = persistence.readPersistedReviewSuggestions(engineId, personId, maxDistBits)
+                if (persistedAfterLock != null) {
+                    if (FaceStoreEvents.currentFaceMembershipVersion() == vLocked) {
+                        cache.reviewSuggestionsCacheByPerson[cacheKey] =
+                            ReviewSuggestionsCacheEntry(vLocked, engineId, maxDistBits, persistedAfterLock)
+                    }
+                    return@synchronized if (limit in 1 until persistedAfterLock.size) {
+                        persistedAfterLock.take(limit)
+                    } else {
+                        persistedAfterLock
+                    }
+                }
+            }
+            computeReviewSuggestionsForPersonLocked(
+                personId = personId,
+                engineId = engineId,
+                v = vLocked,
+                maxDistance = maxDistance,
+                maxDistBits = maxDistBits,
+                limit = limit,
+                cacheKey = cacheKey,
+                isDefaultDistance = isDefaultDistance
+            )
+        }
+    }
+
+    private fun computeReviewSuggestionsForPersonLocked(
+        personId: String,
+        engineId: String,
+        v: Long,
+        maxDistance: Double,
+        maxDistBits: Long,
+        limit: Int,
+        cacheKey: String,
+        isDefaultDistance: Boolean
+    ): List<PersonReviewSuggestion> {
         val personProto = centroidCalculator.computePersonPrototypes(engineId, setOf(personId))[personId]
         if (personProto == null || personProto.centroid.isEmpty()) {
-            if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+            if (isDefaultDistance && FaceStoreEvents.currentFaceMembershipVersion() == v) {
                 persistence.persistReviewSuggestions(engineId, personId, maxDistBits, emptyList())
                 cache.reviewSuggestionsCacheByPerson[cacheKey] = ReviewSuggestionsCacheEntry(v, engineId, maxDistBits, emptyList())
             }
@@ -569,13 +635,11 @@ internal class FaceReviewSuggestionsFinder(
         val sortedAll = bestByMedia.values
             .sortedBy { it.distance }
             .filter { seenFaceKeys.add("${it.face.mediaUri}#${it.face.faceIndex}") }
-        val result = if (limit in 1 until Int.MAX_VALUE) sortedAll.take(limit) else sortedAll
-
-        if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
-            persistence.persistReviewSuggestions(engineId, personId, maxDistBits, result)
-            cache.reviewSuggestionsCacheByPerson[cacheKey] = ReviewSuggestionsCacheEntry(v, engineId, maxDistBits, result)
+        if (isDefaultDistance && FaceStoreEvents.currentFaceMembershipVersion() == v) {
+            persistence.persistReviewSuggestions(engineId, personId, maxDistBits, sortedAll)
+            cache.reviewSuggestionsCacheByPerson[cacheKey] = ReviewSuggestionsCacheEntry(v, engineId, maxDistBits, sortedAll)
         }
-        return result
+        return if (limit in 1 until sortedAll.size) sortedAll.take(limit) else sortedAll
     }
 
     private fun bestPrototypeDot(proto: PersonPrototypes, normVec: FloatArray): Float {

@@ -837,4 +837,63 @@ class FaceClusterStoreFeaturesTest {
         assertTrue(store.hasPersistedMergeSuggestions(engineId))
         assertTrue(store.getCachedVisiblePeople(engineId)!!.first { it.id == pA.id }.isPet)
     }
+    @Test
+    fun mediaOnlyEventsDoNotInvalidatePeopleOrSuggestionCaches() {
+        val engineId = YoloFaceConstants.ENGINE_ID
+        val embA = FloatArray(128) { if (it == 0) 1f else 0f }
+        val embB = FloatArray(128) { if (it == 0) 0.96f else if (it == 1) 0.28f else 0f }
+        store.insertFaces(
+            listOf(
+                DetectedFaceInput("content://split/a1", 0, RectF(0f, 0f, 10f, 10f), embA, 0.9f, 5f, false),
+                DetectedFaceInput("content://split/a2", 0, RectF(0f, 0f, 10f, 10f), embA, 0.9f, 5f, false),
+                DetectedFaceInput("content://split/b1", 0, RectF(0f, 0f, 10f, 10f), embB, 0.9f, 5f, false),
+                DetectedFaceInput("content://split/b2", 0, RectF(0f, 0f, 10f, 10f), embB, 0.9f, 5f, false)
+            ),
+            engineId
+        )
+        store.runIncrementalClustering(engineId)
+        val people = store.loadVisiblePeopleCached(engineId)
+        assertTrue(people.isNotEmpty())
+        store.findMergeSuggestions(engineId)
+        store.findReviewSuggestionsForPerson(people.first().id, engineId)
+
+        val peopleV = FaceStoreEvents.currentPeopleVersion()
+        val membershipV = FaceStoreEvents.currentFaceMembershipVersion()
+
+        // Unrelated media-only indexing event must NOT invalidate People or suggestion caches
+        FaceStoreEvents.notifyMediaUpdated("content://split/unrelated")
+        assertEquals(peopleV, FaceStoreEvents.currentPeopleVersion())
+        assertEquals(membershipV, FaceStoreEvents.currentFaceMembershipVersion())
+        assertTrue(store.isVisiblePeopleCacheFresh(engineId))
+        assertNotNull(store.getCachedMergeSuggestions(engineId))
+        assertNotNull(store.getCachedReviewSuggestionsForPerson(people.first().id, engineId))
+
+        // Profile metadata edits advance peopleVersion but must NOT advance faceMembershipVersion
+        store.renamePerson(people.first().id, "Split Verified")
+        assertTrue(FaceStoreEvents.currentPeopleVersion() > peopleV)
+        assertEquals(membershipV, FaceStoreEvents.currentFaceMembershipVersion())
+        assertNotNull(store.getCachedMergeSuggestions(engineId))
+        assertNotNull(store.getCachedReviewSuggestionsForPerson(people.first().id, engineId))
+    }
+
+    @Test
+    fun heapAwareLruEvictsInactivePeopleWithoutTruncatingActivePerson() {
+        val lru = HeapAwareLruMap<String, List<Int>>(
+            maxEntries = 10,
+            maxTotalItems = 100,
+            itemCount = { it.size }
+        )
+        lru["p1"] = List(60) { it }
+        lru["p2"] = List(60) { it }
+        // Budget exceeded (120 > 100): p1 evicted, p2 retained in full
+        assertNull(lru["p1"])
+        assertEquals(60, lru["p2"]?.size)
+
+        // Single person exceeding entire budget is NEVER truncated and always retained
+        lru["huge"] = List(500) { it }
+        assertNull(lru["p2"])
+        assertEquals(500, lru["huge"]?.size)
+        assertEquals(500, lru.totalCachedItems())
+    }
 }
+

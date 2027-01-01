@@ -14,8 +14,17 @@ import kotlinx.coroutines.flow.map
 
 // ---- Recently Opened Files & Playback / PDF Resume ----
 
-fun TelegramDriveDatabase.recordFileOpened(file: TelegramDriveItem.File, openedAt: Long = System.currentTimeMillis()) = synchronized(this) {
+private fun nextMonotonicOpenedAt(db: SQLiteDatabase): Long {
+    val now = System.currentTimeMillis()
+    val maxExisting = db.rawQuery("SELECT MAX(openedAt) FROM recent_opened_files", null).use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+    }
+    return maxOf(now, maxExisting + 1L)
+}
+
+fun TelegramDriveDatabase.recordFileOpened(file: TelegramDriveItem.File, openedAt: Long = -1L) = synchronized(this) {
     val db = writableDatabase
+    val effectiveOpenedAt = if (openedAt >= 0L) openedAt else nextMonotonicOpenedAt(db)
     val existing = getResumeState(file.id, file.parentChatId)
     val cv = ContentValues().apply {
         put("fileId", file.id)
@@ -24,7 +33,7 @@ fun TelegramDriveDatabase.recordFileOpened(file: TelegramDriveItem.File, openedA
         put("mimeType", file.mimeType)
         put("size", file.size)
         put("thumbnailPath", file.thumbnailPath)
-        put("openedAt", openedAt)
+        put("openedAt", effectiveOpenedAt)
         put("resumePositionMs", existing?.resumePositionMs ?: 0L)
         put("durationMs", existing?.durationMs ?: 0L)
         put("resumePage", existing?.resumePage ?: 0)
@@ -38,7 +47,7 @@ fun TelegramDriveDatabase.recordFileOpened(file: TelegramDriveItem.File, openedA
             DELETE FROM recent_opened_files
             WHERE (fileId || '_' || parentChatId) NOT IN (
                 SELECT fileId || '_' || parentChatId FROM recent_opened_files
-                ORDER BY openedAt DESC
+                ORDER BY openedAt DESC, rowid DESC
                 LIMIT 100
             )
             """.trimIndent()
@@ -53,6 +62,7 @@ fun TelegramDriveDatabase.updatePlaybackPosition(
     positionMs: Long,
     durationMs: Long = 0L
 ) = synchronized(this) {
+    val db = writableDatabase
     val safePos = positionMs.coerceAtLeast(0L)
     val safeDur = durationMs.coerceAtLeast(0L)
     // Clear resume position if finished (>= 97% watched)
@@ -60,9 +70,9 @@ fun TelegramDriveDatabase.updatePlaybackPosition(
     val cv = ContentValues().apply {
         put("resumePositionMs", storedPos)
         if (safeDur > 0L) put("durationMs", safeDur)
-        put("openedAt", System.currentTimeMillis())
+        put("openedAt", nextMonotonicOpenedAt(db))
     }
-    val rows = writableDatabase.update(
+    val rows = db.update(
         "recent_opened_files",
         cv,
         "fileId = ? AND parentChatId = ?",
@@ -77,12 +87,13 @@ fun TelegramDriveDatabase.updatePdfPage(
     page: Int,
     totalPages: Int = 0
 ) = synchronized(this) {
+    val db = writableDatabase
     val cv = ContentValues().apply {
         put("resumePage", page.coerceAtLeast(0))
         if (totalPages > 0) put("totalPages", totalPages)
-        put("openedAt", System.currentTimeMillis())
+        put("openedAt", nextMonotonicOpenedAt(db))
     }
-    val rows = writableDatabase.update(
+    val rows = db.update(
         "recent_opened_files",
         cv,
         "fileId = ? AND parentChatId = ?",
@@ -103,7 +114,7 @@ fun TelegramDriveDatabase.getResumeState(fileId: Long, parentChatId: Long): Tele
 fun TelegramDriveDatabase.getRecentOpenedFilesSync(limit: Int = 20): List<TelegramRecentFile> {
     val list = mutableListOf<TelegramRecentFile>()
     readableDatabase.rawQuery(
-        "SELECT * FROM recent_opened_files ORDER BY openedAt DESC LIMIT ?",
+        "SELECT * FROM recent_opened_files ORDER BY openedAt DESC, rowid DESC LIMIT ?",
         arrayOf(limit.coerceAtLeast(1).toString())
     ).use { c ->
         while (c.moveToNext()) {

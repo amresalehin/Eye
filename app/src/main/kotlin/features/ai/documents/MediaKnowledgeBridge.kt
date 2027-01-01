@@ -68,7 +68,7 @@ object MediaKnowledgeBridge {
         }
         if (config.includeOcrOrTranscriptOnlyMedia) {
             runCatching {
-                eligible.addAll(TesseractOcr.readAllPreferredCachedTexts(appCtx).keys)
+                eligible.addAll(TesseractOcr.readAllCachedTexts(appCtx).keys)
             }
             runCatching {
                 for (rec in SpeechTranscriptStore.load(appCtx)) {
@@ -106,7 +106,7 @@ object MediaKnowledgeBridge {
         } else {
             emptyMap()
         }
-        val ocrByUri = runCatching { TesseractOcr.readAllPreferredCachedTexts(appCtx) }.getOrDefault(emptyMap())
+        val ocrByUri = runCatching { TesseractOcr.readAllCachedTexts(appCtx) }.getOrDefault(emptyMap())
         val transcriptByUri = buildTranscriptByContentUri(appCtx)
 
         val targetUris = LinkedHashSet<String>()
@@ -217,7 +217,7 @@ object MediaKnowledgeBridge {
         val analysis = runCatching { AiMetadataStore.getInstance(appCtx).getAnalysis(mediaUri) }.getOrNull()
         if (analysis == null || !analysis.isCompleted) return@withContext false
 
-        val ocr = runCatching { TesseractOcr.readAllPreferredCachedTexts(appCtx)[mediaUri] }.getOrNull()
+        val ocr = runCatching { TesseractOcr.readAllCachedTexts(appCtx)[mediaUri] }.getOrNull()
         val transcript = buildTranscriptByContentUri(appCtx)[mediaUri]
         val exif = runCatching { ExifMetadataCache.getInstance(appCtx).loadAll()[mediaUri] }.getOrNull()
         PlaceLocationResolver.hydrateFromDisk(appCtx)

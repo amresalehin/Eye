@@ -65,6 +65,33 @@ object AiLocationEstimationManager {
         }
     }
 
+
+    /**
+     * Removes only unconfirmed AI-estimated coordinates from [PhotoMapLocationCache],
+     * preserving all real EXIF GPS entries and user-confirmed ground-truth anchors.
+     */
+    suspend fun clearUnconfirmedEstimates(context: Context): Int = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val cache = PhotoMapLocationCache.getInstance(appCtx)
+        val estimatedUris = cache.loadAll()
+            .filterValues { it.isEstimated }
+            .keys
+        if (estimatedUris.isNotEmpty()) {
+            cache.deleteBatch(estimatedUris)
+        }
+        _batchState.update {
+            it.copy(
+                estimates = emptyList(),
+                statusMessage = if (estimatedUris.isNotEmpty()) {
+                    "Cleared ${estimatedUris.size} unconfirmed AI estimates"
+                } else {
+                    "No unconfirmed AI estimates to clear"
+                }
+            )
+        }
+        estimatedUris.size
+    }
+
     fun clearResults() {
         batchJob?.cancel()
         batchJob = null

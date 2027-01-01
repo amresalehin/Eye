@@ -311,29 +311,12 @@ object FileContentSearchEngine {
                     val raw = readPlainTextUncapped(file) ?: return ""
                     stripXmlOrHtmlTags(raw)
                 }
-                in WORD_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.equals("word/document.xml", ignoreCase = true) ||
-                        (name.startsWith("word/header", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true)) ||
-                        (name.startsWith("word/footer", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true))
-                }
-                in EXCEL_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.equals("xl/sharedStrings.xml", ignoreCase = true) ||
-                        (name.startsWith("xl/worksheets/sheet", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true))
-                }
-                in PPT_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    (name.startsWith("ppt/slides/slide", ignoreCase = true) ||
-                        name.startsWith("ppt/notesSlides/notesSlide", ignoreCase = true)) &&
-                        name.endsWith(".xml", ignoreCase = true)
-                }
-                in ODF_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.equals("content.xml", ignoreCase = true)
-                }
-                in EPUB_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.endsWith(".xhtml", ignoreCase = true) ||
-                        name.endsWith(".html", ignoreCase = true) ||
-                        name.endsWith(".htm", ignoreCase = true)
-                }
-                in PDF_EXTENSIONS -> extractPdfText(file)
+                in WORD_ZIP_EXTENSIONS -> extractWordDocxText(file, maxChars = Int.MAX_VALUE, maxEntryBytes = Int.MAX_VALUE)
+                in EXCEL_ZIP_EXTENSIONS -> extractExcelXlsxText(file, maxChars = Int.MAX_VALUE, maxEntryBytes = Int.MAX_VALUE)
+                in PPT_ZIP_EXTENSIONS -> extractPowerPointPptxText(file, maxChars = Int.MAX_VALUE, maxEntryBytes = Int.MAX_VALUE)
+                in ODF_ZIP_EXTENSIONS -> extractOpenDocumentText(file, ext, maxChars = Int.MAX_VALUE, maxEntryBytes = Int.MAX_VALUE)
+                in EPUB_EXTENSIONS -> extractEpubText(file, maxChars = Int.MAX_VALUE, maxEntryBytes = Int.MAX_VALUE)
+                in PDF_EXTENSIONS -> extractPdfText(file, maxChars = Int.MAX_VALUE, maxFileBytes = Long.MAX_VALUE)
                 else -> readPlainTextUncapped(file) ?: ""
             }
         } catch (_: OutOfMemoryError) {
@@ -390,28 +373,11 @@ object FileContentSearchEngine {
                     val raw = readPlainTextBounded(file) ?: return@runCatching ""
                     stripXmlOrHtmlTags(raw)
                 }
-                in WORD_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.equals("word/document.xml", ignoreCase = true) ||
-                        (name.startsWith("word/header", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true)) ||
-                        (name.startsWith("word/footer", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true))
-                }
-                in EXCEL_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.equals("xl/sharedStrings.xml", ignoreCase = true) ||
-                        (name.startsWith("xl/worksheets/sheet", ignoreCase = true) && name.endsWith(".xml", ignoreCase = true))
-                }
-                in PPT_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    (name.startsWith("ppt/slides/slide", ignoreCase = true) ||
-                        name.startsWith("ppt/notesSlides/notesSlide", ignoreCase = true)) &&
-                        name.endsWith(".xml", ignoreCase = true)
-                }
-                in ODF_ZIP_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.equals("content.xml", ignoreCase = true)
-                }
-                in EPUB_EXTENSIONS -> extractZipEntriesText(file) { name ->
-                    name.endsWith(".xhtml", ignoreCase = true) ||
-                        name.endsWith(".html", ignoreCase = true) ||
-                        name.endsWith(".htm", ignoreCase = true)
-                }
+                in WORD_ZIP_EXTENSIONS -> extractWordDocxText(file)
+                in EXCEL_ZIP_EXTENSIONS -> extractExcelXlsxText(file)
+                in PPT_ZIP_EXTENSIONS -> extractPowerPointPptxText(file)
+                in ODF_ZIP_EXTENSIONS -> extractOpenDocumentText(file, ext)
+                in EPUB_EXTENSIONS -> extractEpubText(file)
                 in PDF_EXTENSIONS -> extractPdfText(file)
                 else -> readPlainTextBounded(file) ?: ""
             }
@@ -482,32 +448,396 @@ object FileContentSearchEngine {
         return String(buf, start, offset - start, StandardCharsets.UTF_8)
     }
 
-    private fun extractZipEntriesText(file: File, selector: (String) -> Boolean): String {
+    private val TRAILING_NUMBER_REGEX = Regex("""(\d+)(?=\.[^.]+$)""")
+    private val PPT_SLIDE_NUM_REGEX = Regex("""ppt/slides/slide(\d+)\.xml$""", RegexOption.IGNORE_CASE)
+    private val PPT_NOTES_NUM_REGEX = Regex("""ppt/notesSlides/notesSlide(\d+)\.xml$""", RegexOption.IGNORE_CASE)
+    private val XLSX_SHEET_NUM_REGEX = Regex("""xl/worksheets/sheet(\d+)\.xml$""", RegexOption.IGNORE_CASE)
+    private val XLSX_SHEET_NAME_REGEX = Regex("""<sheet\b[^>]*\bname="([^"]+)"[^>]*/?>""", RegexOption.IGNORE_CASE)
+    private val XLSX_SI_REGEX = Regex("""<si\b[^>]*>(.*?)</si>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val XLSX_ROW_REGEX = Regex("""<row\b[^>]*>(.*?)</row>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val XLSX_CELL_REGEX = Regex("""<c\b([^>]*)>(.*?)</c>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val XLSX_CELL_TYPE_REGEX = Regex("""\bt="([^"]+)"""", RegexOption.IGNORE_CASE)
+    private val XLSX_VAL_REGEX = Regex("""<v\b[^>]*>(.*?)</v>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val WORD_PARAGRAPH_REGEX = Regex("""<w:p\b[^>]*>(.*?)</w:p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val WORD_HEADING_STYLE_REGEX = Regex("""<w:pStyle\b[^>]*\bw:val="(Heading\s*\d+|Title|Subtitle)"""", RegexOption.IGNORE_CASE)
+    private val WORD_PAGE_BREAK_REGEX = Regex("""<w:br\b[^>]*\bw:type="page"|<w:lastRenderedPageBreak\b""", RegexOption.IGNORE_CASE)
+    private val HTML_TITLE_REGEX = Regex("""<(?:h1|h2|title)\b[^>]*>(.*?)</(?:h1|h2|title)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val ODF_DRAW_PAGE_REGEX = Regex("""<draw:page\b([^>]*)>(.*?)</draw:page>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val ODF_TABLE_REGEX = Regex("""<table:table\b([^>]*)>(.*?)</table:table>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val ODF_NAME_ATTR_REGEX = Regex("""(?:draw|table):name="([^"]+)"""", RegexOption.IGNORE_CASE)
+    private val ODT_BLOCK_REGEX = Regex("""<(text:h|text:p)\b[^>]*>(.*?)</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val OPF_MANIFEST_ITEM_REGEX = Regex("""<item\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
+    private val OPF_SPINE_ITEMREF_REGEX = Regex("""<itemref\b[^>]*\bidref="([^"]+)"""", RegexOption.IGNORE_CASE)
+    private val XML_ID_ATTR_REGEX = Regex("""\bid="([^"]+)"""", RegexOption.IGNORE_CASE)
+    private val XML_HREF_ATTR_REGEX = Regex("""\bhref="([^"]+)"""", RegexOption.IGNORE_CASE)
+
+    private fun readZipEntryUtf8(zip: ZipFile, entry: java.util.zip.ZipEntry, maxEntryBytes: Int): String? {
+        val raw = zip.getInputStream(entry).use { input ->
+            if (maxEntryBytes == Int.MAX_VALUE) input.readBytes() else readStreamBounded(input, maxEntryBytes)
+        }
+        return if (raw.isEmpty()) null else String(raw, StandardCharsets.UTF_8)
+    }
+
+    private fun appendBounded(sb: StringBuilder, text: String, maxChars: Int) {
+        if (text.isEmpty() || sb.length >= maxChars) return
+        val remaining = maxChars - sb.length
+        if (text.length > remaining) {
+            sb.append(text, 0, remaining)
+        } else {
+            sb.append(text)
+        }
+    }
+
+    /**
+     * Extracts Word (.docx/.docm/.dotx) text preserving headings (`--- Section: <title> ---`)
+     * and explicit page breaks (`--- Page Break ---`).
+     */
+    private fun extractWordDocxText(
+        file: File,
+        maxChars: Int = MAX_EXTRACTED_CHARS,
+        maxEntryBytes: Int = MAX_PLAIN_TEXT_READ_BYTES
+    ): String {
         val sb = StringBuilder(4096)
         ZipFile(file).use { zip ->
-            val matching = zip.entries().asSequence()
-                .filter { !it.isDirectory && selector(it.name) }
+            val docEntry = zip.getEntry("word/document.xml")
+            if (docEntry != null) {
+                val xml = readZipEntryUtf8(zip, docEntry, maxEntryBytes).orEmpty()
+                if (xml.isNotEmpty()) {
+                    var matchedParagraphs = false
+                    for (pMatch in WORD_PARAGRAPH_REGEX.findAll(xml)) {
+                        if (sb.length >= maxChars) break
+                        matchedParagraphs = true
+                        val pBody = pMatch.groupValues[1]
+                        val hasPageBreak = WORD_PAGE_BREAK_REGEX.containsMatchIn(pBody)
+                        if (hasPageBreak && sb.isNotEmpty()) {
+                            appendBounded(sb, "\n--- Page Break ---\n", maxChars)
+                        }
+                        val paraText = stripXmlOrHtmlTags(pBody, maxChars)
+                        if (paraText.isNotEmpty()) {
+                            val isHeading = WORD_HEADING_STYLE_REGEX.containsMatchIn(pBody)
+                            if (isHeading && paraText.length <= 160) {
+                                if (sb.isNotEmpty()) appendBounded(sb, "\n\n", maxChars)
+                                appendBounded(sb, "--- Section: $paraText ---\n", maxChars)
+                            } else {
+                                if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') appendBounded(sb, "\n", maxChars)
+                                appendBounded(sb, paraText, maxChars)
+                                appendBounded(sb, "\n", maxChars)
+                            }
+                        }
+                    }
+                    if (!matchedParagraphs) {
+                        appendBounded(sb, stripXmlOrHtmlTags(xml, maxChars), maxChars)
+                    }
+                }
+            }
+            // Also include headers/footers if space remains
+            val extras = zip.entries().asSequence()
+                .filter {
+                    !it.isDirectory &&
+                        (it.name.startsWith("word/header", ignoreCase = true) ||
+                            it.name.startsWith("word/footer", ignoreCase = true)) &&
+                        it.name.endsWith(".xml", ignoreCase = true)
+                }
                 .sortedBy { it.name }
                 .toList()
-            for (entry in matching) {
-                if (sb.length >= MAX_EXTRACTED_CHARS) break
-                val raw = zip.getInputStream(entry).use { input ->
-                    readStreamBounded(input, MAX_PLAIN_TEXT_READ_BYTES)
-                }
-                if (raw.isEmpty()) continue
-                val text = stripXmlOrHtmlTags(String(raw, StandardCharsets.UTF_8))
+            for (entry in extras) {
+                if (sb.length >= maxChars) break
+                val xml = readZipEntryUtf8(zip, entry, maxEntryBytes) ?: continue
+                val text = stripXmlOrHtmlTags(xml, maxChars)
                 if (text.isNotBlank()) {
-                    if (sb.isNotEmpty()) sb.append('\n')
-                    val remaining = MAX_EXTRACTED_CHARS - sb.length
-                    if (text.length > remaining) {
-                        sb.append(text, 0, remaining)
-                    } else {
-                        sb.append(text)
+                    if (sb.isNotEmpty()) appendBounded(sb, "\n", maxChars)
+                    appendBounded(sb, text, maxChars)
+                }
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /**
+     * Extracts PowerPoint (.pptx/.pptm/.potx) slide-by-slide in numeric order with speaker notes,
+     * emitting `--- Slide N ---` markers so each slide becomes its own section.
+     */
+    private fun extractPowerPointPptxText(
+        file: File,
+        maxChars: Int = MAX_EXTRACTED_CHARS,
+        maxEntryBytes: Int = MAX_PLAIN_TEXT_READ_BYTES
+    ): String {
+        val sb = StringBuilder(4096)
+        ZipFile(file).use { zip ->
+            val slides = mutableListOf<Pair<Int, java.util.zip.ZipEntry>>()
+            val notesByNum = hashMapOf<Int, java.util.zip.ZipEntry>()
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                PPT_SLIDE_NUM_REGEX.find(entry.name)?.groupValues?.get(1)?.toIntOrNull()?.let { num ->
+                    slides += num to entry
+                } ?: PPT_NOTES_NUM_REGEX.find(entry.name)?.groupValues?.get(1)?.toIntOrNull()?.let { num ->
+                    notesByNum[num] = entry
+                }
+            }
+            slides.sortBy { it.first }
+            for ((slideNum, entry) in slides) {
+                if (sb.length >= maxChars) break
+                val slideXml = readZipEntryUtf8(zip, entry, maxEntryBytes) ?: continue
+                val slideText = stripXmlOrHtmlTags(slideXml, maxChars)
+                val notesText = notesByNum[slideNum]?.let { nEntry ->
+                    readZipEntryUtf8(zip, nEntry, maxEntryBytes)?.let { stripXmlOrHtmlTags(it, maxChars) }
+                }.orEmpty()
+                if (slideText.isNotEmpty() || notesText.isNotEmpty()) {
+                    if (sb.isNotEmpty()) appendBounded(sb, "\n\n", maxChars)
+                    appendBounded(sb, "--- Slide $slideNum ---\n", maxChars)
+                    if (slideText.isNotEmpty()) appendBounded(sb, slideText, maxChars)
+                    if (notesText.isNotEmpty()) {
+                        if (slideText.isNotEmpty()) appendBounded(sb, "\n", maxChars)
+                        appendBounded(sb, "Notes: $notesText", maxChars)
                     }
                 }
             }
         }
-        return sb.toString()
+        return sb.toString().trim()
+    }
+
+    /**
+     * Extracts Excel (.xlsx/.xlsm/.xltx) worksheet-by-worksheet, resolving shared strings and
+     * real sheet names from `xl/workbook.xml` into `--- Sheet: <Name> ---` sections.
+     */
+    private fun extractExcelXlsxText(
+        file: File,
+        maxChars: Int = MAX_EXTRACTED_CHARS,
+        maxEntryBytes: Int = MAX_PLAIN_TEXT_READ_BYTES
+    ): String {
+        val sb = StringBuilder(4096)
+        ZipFile(file).use { zip ->
+            val sharedStrings = ArrayList<String>()
+            zip.getEntry("xl/sharedStrings.xml")?.let { ssEntry ->
+                val ssXml = readZipEntryUtf8(zip, ssEntry, maxEntryBytes).orEmpty()
+                for (m in XLSX_SI_REGEX.findAll(ssXml)) {
+                    sharedStrings += stripXmlOrHtmlTags(m.groupValues[1], maxChars)
+                }
+            }
+
+            val sheetNames = ArrayList<String>()
+            zip.getEntry("xl/workbook.xml")?.let { wbEntry ->
+                val wbXml = readZipEntryUtf8(zip, wbEntry, maxEntryBytes).orEmpty()
+                for (m in XLSX_SHEET_NAME_REGEX.findAll(wbXml)) {
+                    val decoded = stripXmlOrHtmlTags(m.groupValues[1], 256)
+                    if (decoded.isNotEmpty()) sheetNames += decoded
+                }
+            }
+
+            val sheets = mutableListOf<Pair<Int, java.util.zip.ZipEntry>>()
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                XLSX_SHEET_NUM_REGEX.find(entry.name)?.groupValues?.get(1)?.toIntOrNull()?.let { num ->
+                    sheets += num to entry
+                }
+            }
+            sheets.sortBy { it.first }
+
+            if (sheets.isEmpty() && sharedStrings.isNotEmpty()) {
+                // Minimal workbook with only sharedStrings.xml
+                for (s in sharedStrings) {
+                    if (sb.length >= maxChars) break
+                    if (s.isNotEmpty()) {
+                        if (sb.isNotEmpty()) appendBounded(sb, "\n", maxChars)
+                        appendBounded(sb, s, maxChars)
+                    }
+                }
+                return sb.toString().trim()
+            }
+
+            for ((idx, pair) in sheets.withIndex()) {
+                if (sb.length >= maxChars) break
+                val (sheetNum, entry) = pair
+                val sheetXml = readZipEntryUtf8(zip, entry, maxEntryBytes) ?: continue
+                val sheetLabel = sheetNames.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: "Sheet $sheetNum"
+                val sheetBuf = StringBuilder()
+                var matchedRows = false
+                for (rowMatch in XLSX_ROW_REGEX.findAll(sheetXml)) {
+                    if (sb.length + sheetBuf.length >= maxChars) break
+                    matchedRows = true
+                    val rowCells = ArrayList<String>()
+                    for (cellMatch in XLSX_CELL_REGEX.findAll(rowMatch.groupValues[1])) {
+                        val attrs = cellMatch.groupValues[1]
+                        val body = cellMatch.groupValues[2]
+                        val cellType = XLSX_CELL_TYPE_REGEX.find(attrs)?.groupValues?.get(1)
+                        val cellText = when (cellType) {
+                            "s" -> {
+                                val ssIdx = XLSX_VAL_REGEX.find(body)?.groupValues?.get(1)?.trim()?.toIntOrNull()
+                                if (ssIdx != null && ssIdx in sharedStrings.indices) sharedStrings[ssIdx] else ""
+                            }
+                            "inlineStr" -> stripXmlOrHtmlTags(body, maxChars)
+                            else -> XLSX_VAL_REGEX.find(body)?.groupValues?.get(1)?.trim()
+                                ?: stripXmlOrHtmlTags(body, maxChars)
+                        }
+                        if (cellText.isNotEmpty()) rowCells += cellText
+                    }
+                    if (rowCells.isNotEmpty()) {
+                        if (sheetBuf.isNotEmpty()) sheetBuf.append('\n')
+                        sheetBuf.append(rowCells.joinToString(" | "))
+                    }
+                }
+                if (!matchedRows) {
+                    val fallback = stripXmlOrHtmlTags(sheetXml, maxChars)
+                    if (fallback.isNotEmpty()) sheetBuf.append(fallback)
+                }
+                if (sheetBuf.isNotEmpty()) {
+                    if (sb.isNotEmpty()) appendBounded(sb, "\n\n", maxChars)
+                    val header = if (sheetLabel.startsWith("Sheet ", ignoreCase = true)) {
+                        "--- $sheetLabel ---\n"
+                    } else {
+                        "--- Sheet: $sheetLabel ---\n"
+                    }
+                    appendBounded(sb, header, maxChars)
+                    appendBounded(sb, sheetBuf.toString(), maxChars)
+                }
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /**
+     * Extracts OpenDocument (.odt/.odp/.ods) text with slide, sheet, or heading section markers.
+     */
+    private fun extractOpenDocumentText(
+        file: File,
+        ext: String,
+        maxChars: Int = MAX_EXTRACTED_CHARS,
+        maxEntryBytes: Int = MAX_PLAIN_TEXT_READ_BYTES
+    ): String {
+        val sb = StringBuilder(4096)
+        ZipFile(file).use { zip ->
+            val contentEntry = zip.getEntry("content.xml") ?: return ""
+            val xml = readZipEntryUtf8(zip, contentEntry, maxEntryBytes) ?: return ""
+            when (ext) {
+                "odp" -> {
+                    var slideIdx = 0
+                    for (m in ODF_DRAW_PAGE_REGEX.findAll(xml)) {
+                        if (sb.length >= maxChars) break
+                        slideIdx++
+                        val name = ODF_NAME_ATTR_REGEX.find(m.groupValues[1])?.groupValues?.get(1)?.trim()
+                        val text = stripXmlOrHtmlTags(m.groupValues[2], maxChars)
+                        if (text.isNotEmpty()) {
+                            if (sb.isNotEmpty()) appendBounded(sb, "\n\n", maxChars)
+                            val marker = if (!name.isNullOrBlank()) "--- Slide $slideIdx: $name ---\n" else "--- Slide $slideIdx ---\n"
+                            appendBounded(sb, marker, maxChars)
+                            appendBounded(sb, text, maxChars)
+                        }
+                    }
+                }
+                "ods" -> {
+                    var sheetIdx = 0
+                    for (m in ODF_TABLE_REGEX.findAll(xml)) {
+                        if (sb.length >= maxChars) break
+                        sheetIdx++
+                        val name = ODF_NAME_ATTR_REGEX.find(m.groupValues[1])?.groupValues?.get(1)?.trim()
+                        val text = stripXmlOrHtmlTags(m.groupValues[2], maxChars)
+                        if (text.isNotEmpty()) {
+                            if (sb.isNotEmpty()) appendBounded(sb, "\n\n", maxChars)
+                            val marker = if (!name.isNullOrBlank()) "--- Sheet: $name ---\n" else "--- Sheet $sheetIdx ---\n"
+                            appendBounded(sb, marker, maxChars)
+                            appendBounded(sb, text, maxChars)
+                        }
+                    }
+                }
+                else -> {
+                    for (m in ODT_BLOCK_REGEX.findAll(xml)) {
+                        if (sb.length >= maxChars) break
+                        val tag = m.groupValues[1]
+                        val text = stripXmlOrHtmlTags(m.groupValues[2], maxChars)
+                        if (text.isNotEmpty()) {
+                            if (tag.equals("text:h", ignoreCase = true) && text.length <= 160) {
+                                if (sb.isNotEmpty()) appendBounded(sb, "\n\n", maxChars)
+                                appendBounded(sb, "--- Section: $text ---\n", maxChars)
+                            } else {
+                                if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') appendBounded(sb, "\n", maxChars)
+                                appendBounded(sb, text, maxChars)
+                                appendBounded(sb, "\n", maxChars)
+                            }
+                        }
+                    }
+                }
+            }
+            if (sb.isEmpty()) {
+                appendBounded(sb, stripXmlOrHtmlTags(xml, maxChars), maxChars)
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /**
+     * Extracts EPUB (.epub) chapter-by-chapter following OPF spine order when available,
+     * emitting `--- Chapter N: <Title> ---` markers.
+     */
+    private fun extractEpubText(
+        file: File,
+        maxChars: Int = MAX_EXTRACTED_CHARS,
+        maxEntryBytes: Int = MAX_PLAIN_TEXT_READ_BYTES
+    ): String {
+        val sb = StringBuilder(4096)
+        ZipFile(file).use { zip ->
+            val allEntries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
+            val entryByName = allEntries.associateBy { it.name }
+            val orderedChapters = ArrayList<java.util.zip.ZipEntry>()
+
+            // Try OPF spine reading order first
+            val opfEntry = allEntries.firstOrNull { it.name.endsWith(".opf", ignoreCase = true) }
+            if (opfEntry != null) {
+                val opfDir = opfEntry.name.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+                val opfXml = readZipEntryUtf8(zip, opfEntry, maxEntryBytes).orEmpty()
+                val manifestById = hashMapOf<String, String>()
+                for (m in OPF_MANIFEST_ITEM_REGEX.findAll(opfXml)) {
+                    val attrs = m.groupValues[1]
+                    val id = XML_ID_ATTR_REGEX.find(attrs)?.groupValues?.get(1) ?: continue
+                    val href = XML_HREF_ATTR_REGEX.find(attrs)?.groupValues?.get(1) ?: continue
+                    manifestById[id] = opfDir + href.substringBefore('#')
+                }
+                for (m in OPF_SPINE_ITEMREF_REGEX.findAll(opfXml)) {
+                    val path = manifestById[m.groupValues[1]] ?: continue
+                    val chapterEntry = entryByName[path] ?: continue
+                    if (chapterEntry.name.endsWith(".xhtml", ignoreCase = true) ||
+                        chapterEntry.name.endsWith(".html", ignoreCase = true) ||
+                        chapterEntry.name.endsWith(".htm", ignoreCase = true)
+                    ) {
+                        orderedChapters += chapterEntry
+                    }
+                }
+            }
+
+            if (orderedChapters.isEmpty()) {
+                orderedChapters += allEntries
+                    .filter {
+                        it.name.endsWith(".xhtml", ignoreCase = true) ||
+                            it.name.endsWith(".html", ignoreCase = true) ||
+                            it.name.endsWith(".htm", ignoreCase = true)
+                    }
+                    .sortedWith(compareBy<java.util.zip.ZipEntry> {
+                        TRAILING_NUMBER_REGEX.find(it.name)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
+                    }.thenBy { it.name })
+            }
+
+            var chapterNum = 0
+            for (entry in orderedChapters) {
+                if (sb.length >= maxChars) break
+                val html = readZipEntryUtf8(zip, entry, maxEntryBytes) ?: continue
+                val text = stripXmlOrHtmlTags(html, maxChars)
+                if (text.isBlank()) continue
+                chapterNum++
+                val rawTitle = HTML_TITLE_REGEX.find(html)?.groupValues?.get(1)?.let { stripXmlOrHtmlTags(it, 120) }.orEmpty()
+                val marker = if (rawTitle.isNotBlank() && rawTitle.length <= 100) {
+                    "--- Chapter $chapterNum: $rawTitle ---\n"
+                } else {
+                    "--- Chapter $chapterNum ---\n"
+                }
+                if (sb.isNotEmpty()) appendBounded(sb, "\n\n", maxChars)
+                appendBounded(sb, marker, maxChars)
+                appendBounded(sb, text, maxChars)
+            }
+        }
+        return sb.toString().trim()
     }
 
     private fun readStreamBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
@@ -527,14 +857,14 @@ object FileContentSearchEngine {
      * Lightweight, fast XML/HTML tag stripper + entity decoder (avoids full DOM allocation
      * during multi-file search while preserving word spacing across tags).
      */
-    internal fun stripXmlOrHtmlTags(xml: String): String {
+    internal fun stripXmlOrHtmlTags(xml: String, maxChars: Int = MAX_EXTRACTED_CHARS): String {
         if (xml.isEmpty()) return ""
-        val sb = StringBuilder(minOf(xml.length, MAX_EXTRACTED_CHARS))
+        val sb = StringBuilder(minOf(xml.length, minOf(maxChars, 65_536)))
         var i = 0
         val n = xml.length
         var inTag = false
         var lastWasSpace = true
-        while (i < n && sb.length < MAX_EXTRACTED_CHARS) {
+        while (i < n && sb.length < maxChars) {
             val c = xml[i]
             if (inTag) {
                 if (c == '>') {
@@ -607,9 +937,20 @@ object FileContentSearchEngine {
      * extracts text from PDF metadata fields and uncompressed or `/FlateDecode` content streams
      * (`Tj`, `TJ`, `'`, `"` operators).
      */
-    internal fun extractPdfText(file: File): String {
+    private val PDF_OBJ_HEADER_REGEX = Regex("""(\d+)\s+\d+\s+obj\b""")
+    private val PDF_PAGE_OBJ_REGEX = Regex("""(\d+)\s+\d+\s+obj\s*<<(.*?)>>\s*endobj""", RegexOption.DOT_MATCHES_ALL)
+    private val PDF_TYPE_PAGE_REGEX = Regex("""/Type\s*/Page\b""")
+    private val PDF_CONTENTS_SINGLE_REGEX = Regex("""/Contents\s+(\d+)\s+\d+\s+R\b""")
+    private val PDF_CONTENTS_ARRAY_REGEX = Regex("""/Contents\s*\[([^\]]+)\]""")
+    private val PDF_REF_REGEX = Regex("""(\d+)\s+\d+\s+R\b""")
+
+    internal fun extractPdfText(
+        file: File,
+        maxChars: Int = MAX_EXTRACTED_CHARS,
+        maxFileBytes: Long = MAX_PDF_FILE_BYTES
+    ): String {
         val len = file.length()
-        if (len <= 0L || len > MAX_PDF_FILE_BYTES) return ""
+        if (len <= 0L || len > maxFileBytes) return ""
         val bytes = file.readBytes()
         if (bytes.size < 5) return ""
         // Verify %PDF- magic
@@ -629,10 +970,37 @@ object FileContentSearchEngine {
             }
         }
 
-        // 2. Scan PDF content streams (both plain and FlateDecode)
+        // 2. Map PDF page objects -> content stream object IDs so text streams stay grouped by page
+        val streamObjToPageNum = hashMapOf<Int, Int>()
+        var pageCounter = 0
+        for (m in PDF_PAGE_OBJ_REGEX.findAll(rawLatin1)) {
+            val dict = m.groupValues[2]
+            if (!PDF_TYPE_PAGE_REGEX.containsMatchIn(dict)) continue
+            pageCounter++
+            val single = PDF_CONTENTS_SINGLE_REGEX.find(dict)
+            if (single != null) {
+                single.groupValues[1].toIntOrNull()?.let { objId ->
+                    streamObjToPageNum.putIfAbsent(objId, pageCounter)
+                }
+            } else {
+                val arr = PDF_CONTENTS_ARRAY_REGEX.find(dict)
+                if (arr != null) {
+                    for (ref in PDF_REF_REGEX.findAll(arr.groupValues[1])) {
+                        ref.groupValues[1].toIntOrNull()?.let { objId ->
+                            streamObjToPageNum.putIfAbsent(objId, pageCounter)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Scan PDF content streams (both plain and FlateDecode)
+        val pageBuffers = sortedMapOf<Int, StringBuilder>()
+        val unmappedStreams = ArrayList<String>()
         var pos = 0
         val total = bytes.size
-        while (pos < total && out.length < MAX_EXTRACTED_CHARS) {
+        var totalExtractedChars = out.length
+        while (pos < total && totalExtractedChars < maxChars) {
             val streamIdx = rawLatin1.indexOf("stream", pos)
             if (streamIdx < 0) break
             // Ensure "stream" is not part of "endstream"
@@ -674,8 +1042,47 @@ object FileContentSearchEngine {
 
             val contentStr = String(contentBytes, StandardCharsets.ISO_8859_1)
             if (contentStr.contains("Tj") || contentStr.contains("TJ") || contentStr.contains("BT")) {
-                extractPdfOperatorsText(contentStr, out)
+                val streamBuf = StringBuilder()
+                extractPdfOperatorsText(contentStr, streamBuf, maxChars - totalExtractedChars)
+                val streamText = streamBuf.toString().trim()
+                if (streamText.isNotEmpty()) {
+                    totalExtractedChars += streamText.length
+                    val objId = PDF_OBJ_HEADER_REGEX.findAll(dictLookback).lastOrNull()
+                        ?.groupValues?.get(1)?.toIntOrNull()
+                    val mappedPage = if (objId != null) streamObjToPageNum[objId] else null
+                    if (mappedPage != null) {
+                        val pb = pageBuffers.getOrPut(mappedPage) { StringBuilder() }
+                        if (pb.isNotEmpty()) pb.append('\n')
+                        pb.append(streamText)
+                    } else {
+                        unmappedStreams += streamText
+                    }
+                }
             }
+        }
+
+        if (pageBuffers.isNotEmpty()) {
+            for ((pageNum, pb) in pageBuffers) {
+                if (out.length >= maxChars) break
+                if (out.isNotEmpty()) appendBounded(out, "\n\n", maxChars)
+                appendBounded(out, "--- Page $pageNum ---\n", maxChars)
+                appendBounded(out, pb.toString().trim(), maxChars)
+            }
+            for (extra in unmappedStreams) {
+                if (out.length >= maxChars) break
+                if (out.isNotEmpty()) appendBounded(out, "\n\n", maxChars)
+                appendBounded(out, extra, maxChars)
+            }
+        } else if (unmappedStreams.size > 1) {
+            for ((idx, streamText) in unmappedStreams.withIndex()) {
+                if (out.length >= maxChars) break
+                if (out.isNotEmpty()) appendBounded(out, "\n\n", maxChars)
+                appendBounded(out, "--- Page ${idx + 1} ---\n", maxChars)
+                appendBounded(out, streamText, maxChars)
+            }
+        } else if (unmappedStreams.size == 1) {
+            if (out.isNotEmpty()) appendBounded(out, "\n", maxChars)
+            appendBounded(out, unmappedStreams[0], maxChars)
         }
         return out.toString().trim()
     }
@@ -704,10 +1111,10 @@ object FileContentSearchEngine {
         }
     }
 
-    private fun extractPdfOperatorsText(content: String, out: StringBuilder) {
+    private fun extractPdfOperatorsText(content: String, out: StringBuilder, maxChars: Int = MAX_EXTRACTED_CHARS) {
         var i = 0
         val n = content.length
-        while (i < n && out.length < MAX_EXTRACTED_CHARS) {
+        while (i < n && out.length < maxChars) {
             val c = content[i]
             if (c == '(') {
                 val (literal, nextIdx) = readPdfLiteral(content, i)

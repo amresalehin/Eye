@@ -61,6 +61,7 @@ import com.amresalehin.emre.ai.ocr.OcrEnrichCard
 import com.amresalehin.emre.ai.ocr.OcrIndexingCard
 import com.amresalehin.emre.ai.speech.SpeechIndexingCard
 import com.amresalehin.emre.people.ui.FaceRecognitionCard
+import com.amresalehin.emre.gallery.map.LocationEstimationIndexingCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -550,6 +551,18 @@ fun IndexingStatusScreen(
                 onOpenAiSettings = onOpenAiSettings,
                 refreshTrigger = manualRefreshTick
             )
+
+            // 7. AI Location Estimation & GPS Indexing Card
+            LocationEstimationIndexingCard(
+                media = media,
+                cardBackground = cardBackground,
+                cardBorder = cardBorder,
+                numberFormat = numberFormat,
+                onOpenMap = onOpenMap,
+                onOpenAiSettings = onOpenAiSettings,
+                refreshTrigger = manualRefreshTick
+            )
+
 
             Spacer(Modifier.navigationBarsPadding())
             Spacer(Modifier.height(16.dp))

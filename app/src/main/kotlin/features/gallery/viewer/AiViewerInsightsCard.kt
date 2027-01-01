@@ -33,12 +33,94 @@ import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+
+internal data class ViewerAiAnalysisTaskState(
+    val isAnalyzing: Boolean = false,
+    val error: String? = null,
+    val completedAnalysis: AiMediaAnalysis? = null
+)
+
+/**
+ * Process-scoped coordinator for single-photo AI analysis from the Viewer details sheet.
+ * Closing or dismissing the details sheet never cancels an in-flight AI analysis.
+ */
+internal object ViewerAiAnalysisManager {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val _states = MutableStateFlow<Map<String, ViewerAiAnalysisTaskState>>(emptyMap())
+    val states: StateFlow<Map<String, ViewerAiAnalysisTaskState>> = _states.asStateFlow()
+
+    fun startAnalysis(
+        context: Context,
+        mediaUri: String,
+        aiConfig: AiConfig,
+        onAddTags: (Collection<String>) -> Unit,
+        onAddToNamedAlbum: (Collection<String>) -> Unit
+    ) {
+        if (_states.value[mediaUri]?.isAnalyzing == true) return
+        val appCtx = context.applicationContext
+        activeJobs.remove(mediaUri)?.cancel()
+        _states.update { map ->
+            map + (mediaUri to ViewerAiAnalysisTaskState(isAnalyzing = true, error = null))
+        }
+        val job = scope.launch {
+            try {
+                val result = AiClient.shared.analyzeImage(
+                    context = appCtx,
+                    mediaUri = mediaUri,
+                    config = aiConfig
+                )
+                result.onSuccess { parsed ->
+                    AiMetadataStore.getInstance(appCtx).saveAnalysis(parsed)
+                    if (aiConfig.autoApplyTags && parsed.tags.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            runCatching { onAddTags(parsed.tags) }
+                        }
+                    }
+                    if (aiConfig.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            runCatching { onAddToNamedAlbum(parsed.suggestedCollections) }
+                        }
+                    }
+                    _states.update { map ->
+                        map + (mediaUri to ViewerAiAnalysisTaskState(isAnalyzing = false, error = null, completedAnalysis = parsed))
+                    }
+                }.onFailure { err ->
+                    _states.update { map ->
+                        map + (mediaUri to ViewerAiAnalysisTaskState(isAnalyzing = false, error = err.message ?: "Analysis failed"))
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                _states.update { map ->
+                    val prev = map[mediaUri]
+                    map + (mediaUri to ViewerAiAnalysisTaskState(isAnalyzing = false, completedAnalysis = prev?.completedAnalysis))
+                }
+                throw cancelled
+            } catch (err: Exception) {
+                _states.update { map ->
+                    map + (mediaUri to ViewerAiAnalysisTaskState(isAnalyzing = false, error = err.message ?: "Analysis failed"))
+                }
+            } finally {
+                activeJobs.remove(mediaUri)
+            }
+        }
+        activeJobs[mediaUri] = job
+    }
+}
 
 @Composable
 fun AiViewerInsightsCard(
@@ -59,15 +141,11 @@ fun AiViewerInsightsCard(
     val configuredProviders = aiProviders.filter { it.isConfigured }
 
     var analysis by remember(item.uri) { mutableStateOf<AiMediaAnalysis?>(null) }
-    var isAnalyzing by remember(item.uri) { mutableStateOf(false) }
-    var analysisError by remember(item.uri) { mutableStateOf<String?>(null) }
-    var analysisJob by remember(item.uri) { mutableStateOf<Job?>(null) }
-    DisposableEffect(item.uri) {
-        onDispose {
-            analysisJob?.cancel()
-            analysisJob = null
-        }
-    }
+    val allTaskStates by ViewerAiAnalysisManager.states.collectAsStateWithLifecycle()
+    val taskState = allTaskStates[item.uri]
+    val isAnalyzing = taskState?.isAnalyzing == true
+    var localConfigError by remember(item.uri) { mutableStateOf<String?>(null) }
+    val analysisError = localConfigError ?: taskState?.error
     var providerMenuExpanded by remember { mutableStateOf(false) }
     val loadGeneration = remember(item.uri, restoreVersion) { AtomicInteger(0) }
 
@@ -94,48 +172,23 @@ fun AiViewerInsightsCard(
             return
         }
         if (!aiConfig.enabled) {
-            analysisError = "AI features are currently paused in AI Settings."
+            localConfigError = "AI features are currently paused in AI Settings."
             return
         }
-        val targetUri = item.uri
-        val appContext = context.applicationContext
-        isAnalyzing = true
-        analysisError = null
-        analysisJob?.cancel()
-        analysisJob = scope.launch {
-            try {
-                val result = aiClient.analyzeImage(
-                    context = appContext,
-                    mediaUri = targetUri,
-                    config = aiConfig
-                )
-                result.onSuccess { parsed ->
-                    withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
-                    if (aiConfig.autoApplyTags && parsed.tags.isNotEmpty()) {
-                        onAddTags(parsed.tags)
-                    }
-                    if (aiConfig.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
-                        onAddToNamedAlbum(parsed.suggestedCollections)
-                    }
-                    loadGeneration.incrementAndGet()
-                    analysis = parsed
-                }.onFailure { err ->
-                    analysisError = err.message ?: "Analysis failed"
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Exception) {
-                analysisError = err.message ?: "Analysis failed"
-            } finally {
-                isAnalyzing = false
-            }
-        }
+        localConfigError = null
+        ViewerAiAnalysisManager.startAnalysis(
+            context = context.applicationContext,
+            mediaUri = item.uri,
+            aiConfig = aiConfig,
+            onAddTags = onAddTags,
+            onAddToNamedAlbum = onAddToNamedAlbum
+        )
     }
 
 
     if (item.isVideo) return
 
-    val currentAnalysis = analysis?.takeIf { it.isCompleted }
+    val currentAnalysis = (taskState?.completedAnalysis ?: analysis)?.takeIf { it.isCompleted }
     var descriptionExpanded by remember(item.uri, currentAnalysis?.description) {
         mutableStateOf(false)
     }

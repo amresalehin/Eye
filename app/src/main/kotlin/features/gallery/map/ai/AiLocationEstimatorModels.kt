@@ -4,57 +4,90 @@ import org.osmdroid.util.GeoPoint
 import java.util.Locale
 
 /**
+ * Anti-contamination provenance tier for military/GEOINT integrity grading.
+ * Lower tiers (priors) cannot self-promote to Verified (A+) without corroboration.
+ */
+enum class SignalProvenanceTier(val rank: Int, val label: String) {
+    TIER_1_SENSOR(1, "Sensor / Timeline"),
+    TIER_2_HUMAN_VERIFIED(2, "Human Verified"),
+    TIER_3_CORROBORATED(3, "Visual / OSINT"),
+    TIER_4_PRIOR_INFERENCE(4, "Statistical Prior")
+}
+
+/**
  * Distinct evidence modalities fused by the AI Location Estimation engine.
  */
 enum class LocationEvidenceSource(
     val shortLabel: String,
     val storageKey: String,
-    val baseReliability: Double
+    val baseReliability: Double,
+    val provenanceTier: SignalProvenanceTier = SignalProvenanceTier.TIER_3_CORROBORATED
 ) {
     TEMPORAL_ANCHOR(
         shortLabel = "Nearby photo",
         storageKey = "temporal",
-        baseReliability = 0.86
+        baseReliability = 0.86,
+        provenanceTier = SignalProvenanceTier.TIER_1_SENSOR
     ),
     VISUAL_SIMILARITY(
         shortLabel = "Visual match",
         storageKey = "vpr",
-        baseReliability = 0.84
+        baseReliability = 0.84,
+        provenanceTier = SignalProvenanceTier.TIER_2_HUMAN_VERIFIED
     ),
     ZERO_SHOT_VISUAL(
         shortLabel = "Offline CLIP",
         storageKey = "zeroshot",
-        baseReliability = 0.74
+        baseReliability = 0.74,
+        provenanceTier = SignalProvenanceTier.TIER_3_CORROBORATED
     ),
     VLM_GEOREASONING(
         shortLabel = "Vision AI",
         storageKey = "vlm",
-        baseReliability = 0.82
+        baseReliability = 0.82,
+        provenanceTier = SignalProvenanceTier.TIER_3_CORROBORATED
     ),
     OCR_TEXT_CLUE(
         shortLabel = "Text clue",
         storageKey = "ocr",
-        baseReliability = 0.72
+        baseReliability = 0.72,
+        provenanceTier = SignalProvenanceTier.TIER_3_CORROBORATED
     ),
     SOCIAL_COOCCURRENCE(
         shortLabel = "People",
         storageKey = "people",
-        baseReliability = 0.65
+        baseReliability = 0.65,
+        provenanceTier = SignalProvenanceTier.TIER_4_PRIOR_INFERENCE
     ),
     FILENAME_FOLDER_CLUE(
         shortLabel = "Folder name",
         storageKey = "folder",
-        baseReliability = 0.55
+        baseReliability = 0.55,
+        provenanceTier = SignalProvenanceTier.TIER_4_PRIOR_INFERENCE
     ),
     CUSTOM_PLACE_MATCH(
         shortLabel = "Saved place",
         storageKey = "custom_place",
-        baseReliability = 0.88
+        baseReliability = 0.88,
+        provenanceTier = SignalProvenanceTier.TIER_2_HUMAN_VERIFIED
+    ),
+    CALENDAR_EVENT(
+        shortLabel = "Calendar",
+        storageKey = "calendar",
+        baseReliability = 0.80,
+        provenanceTier = SignalProvenanceTier.TIER_3_CORROBORATED
+    ),
+    ROUTINE_PRIOR(
+        shortLabel = "Routine",
+        storageKey = "routine",
+        baseReliability = 0.62,
+        provenanceTier = SignalProvenanceTier.TIER_4_PRIOR_INFERENCE
     )
 }
 
 /**
- * Precision verification grade assigned after multi-modal IRLS fusion and physical verification.
+ * Precision verification grade assigned after 2D ENU covariance fusion, RAIM chi-squared FDE,
+ * and physical verification.
  */
 enum class VerificationGrade(
     val badge: String,
@@ -66,6 +99,45 @@ enum class VerificationGrade(
     C(badge = "C", label = "Coarse"),
     REJECTED(badge = "X", label = "Conflict")
 }
+
+/**
+ * True 2D anisotropic 95% confidence error ellipse derived from eigen-decomposition
+ * of the fused ENU covariance matrix P = I^-1.
+ *
+ * @property semiMajorMeters 95% semi-major axis length (meters).
+ * @property semiMinorMeters 95% semi-minor axis length (meters).
+ * @property orientationDeg Azimuth of semi-major axis in degrees clockwise from True North [0, 180).
+ */
+data class ErrorEllipse95(
+    val semiMajorMeters: Double,
+    val semiMinorMeters: Double,
+    val orientationDeg: Double
+) {
+    val eccentricityRatio: Double
+        get() = if (semiMajorMeters > 0.0) (semiMinorMeters / semiMajorMeters).coerceIn(0.0, 1.0) else 1.0
+
+    fun formatCompact(): String {
+        fun fmt(m: Double): String = if (m >= 1000.0) {
+            String.format(Locale.US, "%.1fkm", m / 1000.0)
+        } else {
+            "${m.toInt()}m"
+        }
+        return "${fmt(semiMajorMeters)}×${fmt(semiMinorMeters)} @ ${orientationDeg.toInt()}°"
+    }
+}
+
+/**
+ * Runner-up spatial cluster preserved by Multi-Hypothesis Tracking (MHT) with Bayes factor.
+ */
+data class AlternateLocationHypothesis(
+    val latitude: Double,
+    val longitude: Double,
+    val placeName: String? = null,
+    val confidenceScore: Float,
+    val bayesFactorVsPrimary: Double,
+    val distanceFromPrimaryMeters: Double,
+    val primarySource: LocationEvidenceSource
+)
 
 /**
  * A single location hypothesis emitted by one signal extractor before multi-modal fusion.
@@ -80,7 +152,11 @@ data class LocationSignalCandidate(
     val reasoning: String = "",
     val clues: List<String> = emptyList(),
     val supportingMediaUris: List<String> = emptyList(),
-    val sceneLighting: SceneLighting = SceneLighting.INDOOR_OR_UNKNOWN
+    val sceneLighting: SceneLighting = SceneLighting.INDOOR_OR_UNKNOWN,
+    val anisotropicMajorMeters: Double? = null,
+    val anisotropicMinorMeters: Double? = null,
+    val anisotropicOrientationDeg: Double? = null,
+    val observedShadowAzimuthDeg: Double? = null
 ) {
     val isValid: Boolean
         get() = latitude.isFinite() &&
@@ -115,7 +191,14 @@ data class AiLocationEstimate(
     val verificationGrade: VerificationGrade = VerificationGrade.B,
     val solarConsistent: Boolean? = null,
     val kinematicConsistent: Boolean? = null,
-    val physicsAuditNotes: List<String> = emptyList()
+    val physicsAuditNotes: List<String> = emptyList(),
+    val errorEllipse95: ErrorEllipse95? = null,
+    val raimIntegrityPass: Boolean = true,
+    val raimChiSquared: Double? = null,
+    val raimExcludedCount: Int = 0,
+    val mgrsCoordinate: String? = null,
+    val alternateHypotheses: List<AlternateLocationHypothesis> = emptyList(),
+    val appliedClockOffsetMs: Long = 0L
 ) {
     val confidenceLabel: String
         get() = when (verificationGrade) {
@@ -145,6 +228,10 @@ data class AiLocationEstimate(
 
     fun formatCep95(): String = "CEP95 ${formatMeters(cep95Meters)}"
 
+    fun formatErrorEllipse(): String? = errorEllipse95?.formatCompact()
+
+    fun formatMgrs(): String = mgrsCoordinate ?: GeoPhysicsVerifier.formatMgrs(latitude, longitude)
+
     private fun formatMeters(meters: Double): String {
         val m = meters.coerceAtLeast(1.0)
         return if (m >= 1000.0) {
@@ -167,6 +254,8 @@ data class AiLocationEstimationOptions(
     val enableOfflineZeroShot: Boolean = true,
     val enableOcrClues: Boolean = true,
     val enableSocialCooccurrence: Boolean = true,
+    val enableRoutinePrior: Boolean = true,
+    val enableCalendarCrossCheck: Boolean = false,
     val enableVlmReasoning: Boolean = true,
     val vlmOnlyWhenLowConfidence: Boolean = true,
     val enablePhysicsVerification: Boolean = true,

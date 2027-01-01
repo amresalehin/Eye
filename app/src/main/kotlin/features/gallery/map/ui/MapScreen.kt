@@ -331,7 +331,7 @@ fun PhotoMapScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
-    var showAiEstimatorSheet by rememberSaveable { mutableStateOf(false) }
+    val aiBatchState by AiLocationEstimationManager.batchState.collectAsStateWithLifecycle()
     var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -981,10 +981,16 @@ fun PhotoMapScreen(
         }
         if (activeEstimates.isNotEmpty()) activeEstimates else mapOnlyEstimatedMedia
     }
-    val mapLocatedMedia = if (selectedTab == PhotoMapTab.TIMELINE && placeEditor == null) {
-        timelineEstimatedLocatedMedia
-    } else {
-        displayedLocatedMedia
+    val aiEstimatedLocatedMedia = remember(aiBatchState.estimates, mediaByUri) {
+        aiBatchState.estimates.mapNotNull { est ->
+            val item = mediaByUri[est.mediaUri] ?: return@mapNotNull null
+            item to GeoPoint(est.latitude, est.longitude)
+        }
+    }
+    val mapLocatedMedia = when {
+        selectedTab == PhotoMapTab.TIMELINE && placeEditor == null -> timelineEstimatedLocatedMedia
+        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null && aiEstimatedLocatedMedia.isNotEmpty() -> aiEstimatedLocatedMedia
+        else -> displayedLocatedMedia
     }
 
     val onFitAllPhotos: () -> Unit = {
@@ -1158,6 +1164,7 @@ fun PhotoMapScreen(
                     },
                     onAddPlace = { startCreatingPlace(null) },
                     hasTimelineBackgroundActivity = timelineLoading || timelineApplying || timelineReconstructingPolylines,
+                    hasAiEstimationBackgroundActivity = aiBatchState.isRunning || aiBatchState.isApplying,
                     onFitTimelineOverlay = {
                         val pts = trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
                             timelineEstimatedLocatedMedia.map { it.second }
@@ -1657,7 +1664,7 @@ fun PhotoMapScreen(
                         },
                         onPickFile = { launchTimelinePicker() },
                         onPickGpxFile = { launchGpxPicker() },
-                        onOpenAiEstimator = { showAiEstimatorSheet = true },
+                        onOpenAiEstimator = null,
                         onApplyEstimates = {
                             if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@PhotoMapTimelineTabContent
                             val writeMode = timelineApplyTarget.writeMode
@@ -1689,6 +1696,28 @@ fun PhotoMapScreen(
                                     maxAccuracyMeters = timelineMaxAccuracyMeters,
                                     writeMode = writeMode,
                                     targetLabel = timelineApplyTarget.chipLabel
+                                )
+                            }
+                        },
+                        isExpanded = isDrawerExpanded,
+                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
+                        onSetExpanded = { isDrawerExpanded = it },
+                        cornerRadius = cornerRadius,
+                        outerPadding = drawerPadding,
+                        modifier = drawerModifier
+                    )
+                }
+
+                selectedTab == PhotoMapTab.AI_ESTIMATE -> {
+                    PhotoMapAiEstimationTabContent(
+                        mediaItems = media,
+                        onOpenPhoto = onOpen,
+                        onRefreshMap = { viewModel.loadAndScanMedia(media, forceRescan = false) },
+                        onShowMessage = { msg ->
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = msg,
+                                    duration = SnackbarDuration.Short
                                 )
                             }
                         },
@@ -1814,22 +1843,7 @@ fun PhotoMapScreen(
             )
         }
 
-        if (showAiEstimatorSheet) {
-            AiLocationEstimationSheet(
-                mediaItems = media,
-                onDismiss = { showAiEstimatorSheet = false },
-                onEstimatesApplied = { summary ->
-                    showAiEstimatorSheet = false
-                    viewModel.loadAndScanMedia(media, forceRescan = false)
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(
-                            message = summary,
-                            duration = SnackbarDuration.Short
-                        )
-                    }
-                }
-            )
-        }
+
 
         GalleryFloatingSnackbarHost(
             hostState = snackbarHostState,

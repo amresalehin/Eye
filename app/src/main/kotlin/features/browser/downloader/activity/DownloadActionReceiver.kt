@@ -20,6 +20,10 @@ class DownloadNotificationActionReceiver : BroadcastReceiver() {
             BackupRestoreUiController.cancelActiveOperation(appCtx)
             return
         }
+        if (action == AppNotifications.ACTION_AI_LOCATION_CANCEL) {
+            com.amresalehin.emre.gallery.map.AiLocationEstimationManager.cancelBatch(appCtx)
+            return
+        }
 
         val itemId = intent.getStringExtra(AppNotifications.EXTRA_DOWNLOAD_ITEM_ID)
             ?.takeIf { it.isNotBlank() }

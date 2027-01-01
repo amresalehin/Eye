@@ -775,6 +775,7 @@ fun OverviewTabContent(
     onEstimateLocation: () -> Unit = {},
     onConfirmEstimatedLocation: () -> Unit = {},
     onRejectEstimatedLocation: () -> Unit = {},
+    onLocationUpdated: () -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     onScanPeople: () -> Unit = {},
     isScanningPeople: Boolean = false,
@@ -972,88 +973,7 @@ fun OverviewTabContent(
                             }
                         }
                     }
-                    if (metadata["location_estimated"] == "true") {
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                onClick = onConfirmEstimatedLocation,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.inverseSurface
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.inverseOnSurface
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "Confirm",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.inverseOnSurface
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = onRejectEstimatedLocation,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.Close,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "Wrong",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                            Surface(
-                                onClick = onEstimateLocation,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "Re-estimate",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
+
                 } else {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -1400,52 +1320,17 @@ fun OverviewTabContent(
                             }
                         }
                     }
-                } else {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            onClick = onEstimateLocation,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.inverseSurface
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.inverseOnSurface
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "AI Estimate",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.inverseOnSurface
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = onEditLocation,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.AddLocationAlt, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurface)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Add location", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
                 }
+                Spacer(Modifier.height(4.dp))
+                com.amresalehin.emre.gallery.map.ViewerAiLocationEstimationCard(
+                    item = item,
+                    hasExistingLocation = hasLocation,
+                    isEstimatedLocation = metadata["location_estimated"] == "true",
+                    onEditLocation = onEditLocation,
+                    onConfirmCachedLocation = onConfirmEstimatedLocation,
+                    onRejectCachedLocation = onRejectEstimatedLocation,
+                    onLocationUpdated = onLocationUpdated
+                )
             }
         }
 

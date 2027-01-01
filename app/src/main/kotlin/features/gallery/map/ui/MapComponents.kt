@@ -128,7 +128,8 @@ import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 enum class PhotoMapTab {
     EXPLORE,
     PLACES,
-    TIMELINE
+    TIMELINE,
+    AI_ESTIMATE
 }
 
 @Composable
@@ -144,6 +145,7 @@ fun PhotoMapTopBar(
     onSelectTab: (PhotoMapTab) -> Unit = {},
     onAddPlace: () -> Unit = {},
     hasTimelineBackgroundActivity: Boolean = false,
+    hasAiEstimationBackgroundActivity: Boolean = false,
     onFitTimelineOverlay: () -> Unit = {},
     isEditingCustomPlace: Boolean = false,
     editingPlaceTitle: String = "New place",
@@ -201,16 +203,23 @@ fun PhotoMapTopBar(
                         .testTag("photo_map_tab_switcher")
                 ) {
                     Row(
-                        modifier = Modifier.padding(3.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         listOf(
                             PhotoMapTab.EXPLORE to "Explore",
                             PhotoMapTab.PLACES to "Places",
-                            PhotoMapTab.TIMELINE to "Timeline"
+                            PhotoMapTab.TIMELINE to "Timeline",
+                            PhotoMapTab.AI_ESTIMATE to "AI"
                         ).forEach { (tab, label) ->
                             val isSelected = selectedTab == tab
+                            val showDot = !isSelected && (
+                                (tab == PhotoMapTab.TIMELINE && hasTimelineBackgroundActivity) ||
+                                    (tab == PhotoMapTab.AI_ESTIMATE && hasAiEstimationBackgroundActivity)
+                            )
                             Surface(
                                 onClick = { onSelectTab(tab) },
                                 shape = CircleShape,
@@ -222,7 +231,7 @@ fun PhotoMapTopBar(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp)
                                 ) {
                                     Text(
                                         text = label,
@@ -233,13 +242,13 @@ fun PhotoMapTopBar(
                                         softWrap = false,
                                         modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
-                                    if (tab == PhotoMapTab.TIMELINE && hasTimelineBackgroundActivity && !isSelected) {
+                                    if (showDot) {
                                         Box(
                                             modifier = Modifier
                                                 .size(6.dp)
                                                 .clip(CircleShape)
                                                 .background(MaterialTheme.colorScheme.primary)
-                                                .testTag("photo_map_timeline_activity_dot")
+                                                .testTag("photo_map_${label.lowercase(Locale.ROOT)}_activity_dot")
                                         )
                                     }
                                 }
@@ -3095,32 +3104,12 @@ fun PhotoMapTimelineTabContent(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Estimate missing locations with AI, or import a Google Timeline backup or .gpx track.",
+                            text = "Import a Google Timeline backup or .gpx track to match photos by time.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
-                        if (onOpenAiEstimator != null) {
-                            Spacer(Modifier.height(14.dp))
-                            Button(
-                                onClick = onOpenAiEstimator,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                ),
-                                modifier = Modifier.testTag("photo_map_ai_estimate_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("AI Estimate", fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(14.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically

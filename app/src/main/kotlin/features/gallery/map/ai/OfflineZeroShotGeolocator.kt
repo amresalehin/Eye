@@ -30,10 +30,12 @@ object OfflineZeroShotGeolocator {
     )
 
     private val prototypeCache = ConcurrentHashMap<String, List<EncodedGeoPrototype>>()
+    private val buildLock = Any()
 
     /**
      * Loads or lazily encodes the offline landmark/city prototype vectors for the currently
-     * installed CLIP/SigLIP2 model profile. Returns empty if no on-device embedding model is installed.
+     * installed CLIP/SigLIP2 model profile (thread-safe double-checked lock so multi-core
+     * workers never redundantly run ONNX text encoding).
      */
     fun getOrBuildPrototypes(context: Context): List<EncodedGeoPrototype> {
         val appCtx = context.applicationContext
@@ -41,19 +43,21 @@ object OfflineZeroShotGeolocator {
         if (!SemanticModelManager.isInstalled(appCtx, profile)) return emptyList()
 
         prototypeCache[profile.id]?.let { return it }
-
-        val built = ArrayList<EncodedGeoPrototype>()
-        for (entry in OfflineGeoNamesIndex.zeroShotPrototypes) {
-            val prompt = entry.zeroShotPrompt ?: continue
-            val rawVec = runCatching { ClipOnnxEngine.encodeText(appCtx, prompt, profile) }.getOrNull()
-                ?: continue
-            val norm = SemanticVectorMath.l2Normalize(rawVec)
-            built.add(EncodedGeoPrototype(entry, SemanticVectorMath.quantizeInt8(norm)))
+        synchronized(buildLock) {
+            prototypeCache[profile.id]?.let { return it }
+            val built = ArrayList<EncodedGeoPrototype>()
+            for (entry in OfflineGeoNamesIndex.zeroShotPrototypes) {
+                val prompt = entry.zeroShotPrompt ?: continue
+                val rawVec = runCatching { ClipOnnxEngine.encodeText(appCtx, prompt, profile) }.getOrNull()
+                    ?: continue
+                val norm = SemanticVectorMath.l2Normalize(rawVec)
+                built.add(EncodedGeoPrototype(entry, SemanticVectorMath.quantizeInt8(norm)))
+            }
+            if (built.isNotEmpty()) {
+                prototypeCache[profile.id] = built
+            }
+            return built
         }
-        if (built.isNotEmpty()) {
-            prototypeCache[profile.id] = built
-        }
-        return built
     }
 
     /**
@@ -81,7 +85,8 @@ object OfflineZeroShotGeolocator {
         for (proto in prototypes) {
             if (proto.vector.dim != queryVector.dim) continue
             val rawSim = SemanticVectorMath.dotProductQuantized(queryVector, proto.vector)
-            val physics = if (targetTimestampMs != null && sortedAnchors.isNotEmpty()) {
+            // Skip kinematic physics on clearly non-matching prototypes to cut CPU by ~10x
+            val physics = if (rawSim >= 0.18f && targetTimestampMs != null && sortedAnchors.isNotEmpty()) {
                 GeoPhysicsVerifier.verifyCandidatePhysics(
                     latitude = proto.entry.latitude,
                     longitude = proto.entry.longitude,

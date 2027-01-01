@@ -1,6 +1,15 @@
 package com.amresalehin.emre.gallery.map
 
 import android.content.Context
+import android.os.SystemClock
+import com.amresalehin.emre.AppNotifications
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import com.amresalehin.emre.ai.embeddings.QuantizedVector
 import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
 import com.amresalehin.emre.ai.embeddings.SemanticSearchConstants
@@ -36,6 +45,18 @@ import kotlin.coroutines.coroutineContext
  * - Immediately discovers visually similar unlocated photos for one-tap propagation.
  * - Rejected estimates are recorded in [UserConfirmedAnchorStore] so wrong locations are never re-suggested.
  */
+data class SinglePhotoEstimateState(
+    val mediaUri: String,
+    val isRunning: Boolean = false,
+    val estimate: AiLocationEstimate? = null,
+    val error: String? = null,
+    val isApplying: Boolean = false,
+    val isSavedConfirmed: Boolean = false,
+    val similarMatches: List<Pair<MediaItem, Float>> = emptyList(),
+    val isPropagating: Boolean = false,
+    val statusMessage: String? = null
+)
+
 object AiLocationEstimationManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -43,16 +64,324 @@ object AiLocationEstimationManager {
     private val _batchState = MutableStateFlow(AiLocationBatchState())
     val batchState: StateFlow<AiLocationBatchState> = _batchState.asStateFlow()
 
+    private val _singleStates = MutableStateFlow<Map<String, SinglePhotoEstimateState>>(emptyMap())
+    val singleStates: StateFlow<Map<String, SinglePhotoEstimateState>> = _singleStates.asStateFlow()
+
+    private val singleJobs = ConcurrentHashMap<String, Job>()
+    @Volatile
+    private var lastNotificationContext: Context? = null
+
     private var batchJob: Job? = null
     private var applyJob: Job? = null
+
+    private fun postProgressNotification(
+        context: Context,
+        title: String,
+        detail: String,
+        progressPercent: Int? = null,
+        cancellable: Boolean = true
+    ) {
+        val appCtx = context.applicationContext
+        lastNotificationContext = appCtx
+        AppNotifications.showTaskProgressNotification(
+            context = appCtx,
+            channelId = AppNotifications.CHANNEL_INDEXING,
+            notificationId = AppNotifications.AI_LOCATION_NOTIFICATION_ID,
+            title = title,
+            detailText = detail,
+            progressPercent = progressPercent ?: -1,
+            contentIntent = AppNotifications.createOpenIndexingStatusPendingIntent(appCtx),
+            cancelIntent = if (cancellable) AppNotifications.createAiLocationCancelPendingIntent(appCtx) else null
+        )
+    }
+
+    private fun postResultNotification(
+        context: Context,
+        title: String,
+        detail: String
+    ) {
+        val appCtx = context.applicationContext
+        lastNotificationContext = appCtx
+        AppNotifications.showTaskResultNotification(
+            context = appCtx,
+            channelId = AppNotifications.CHANNEL_INDEXING,
+            notificationId = AppNotifications.AI_LOCATION_NOTIFICATION_ID,
+            title = title,
+            detailText = detail,
+            contentIntent = AppNotifications.createOpenIndexingStatusPendingIntent(appCtx)
+        )
+    }
+
+    private fun updateSingleState(
+        mediaUri: String,
+        transform: (SinglePhotoEstimateState) -> SinglePhotoEstimateState
+    ) {
+        _singleStates.update { map ->
+            val current = map[mediaUri] ?: SinglePhotoEstimateState(mediaUri = mediaUri)
+            map + (mediaUri to transform(current))
+        }
+    }
+
+    /**
+     * Process-scoped single-photo AI location estimation for the Viewer details sheet.
+     * Runs on [AiLocationEstimationManager.scope] so closing the details drawer never cancels it.
+     */
+    fun startSinglePhotoEstimation(
+        context: Context,
+        item: MediaItem,
+        options: AiLocationEstimationOptions = _batchState.value.options,
+        allMedia: List<MediaItem>? = null
+    ) {
+        val appCtx = context.applicationContext
+        val uri = item.uri
+        singleJobs.remove(uri)?.cancel()
+        updateSingleState(uri) {
+            it.copy(
+                isRunning = true,
+                error = null,
+                isSavedConfirmed = false,
+                similarMatches = emptyList(),
+                statusMessage = "Verifying signals & physics…"
+            )
+        }
+        postProgressNotification(
+            context = appCtx,
+            title = "AI Location Estimation",
+            detail = "Analyzing ${AppNotifications.trimTitle(item.name, 28)}…",
+            progressPercent = null,
+            cancellable = false
+        )
+        val job = scope.launch {
+            try {
+                val result = estimateSinglePhoto(
+                    context = appCtx,
+                    item = item,
+                    options = options,
+                    allMedia = allMedia
+                )
+                if (result != null) {
+                    val label = result.placeName ?: String.format(java.util.Locale.US, "%.4f, %.4f", result.latitude, result.longitude)
+                    updateSingleState(uri) {
+                        it.copy(
+                            isRunning = false,
+                            estimate = result,
+                            error = null,
+                            statusMessage = "${result.verificationGrade.badge} · ${result.formatCep95()}"
+                        )
+                    }
+                    postResultNotification(
+                        context = appCtx,
+                        title = "AI Location Ready",
+                        detail = "$label (${result.verificationGrade.badge})"
+                    )
+                } else {
+                    updateSingleState(uri) {
+                        it.copy(
+                            isRunning = false,
+                            estimate = null,
+                            error = "No reliable geographic clues found.",
+                            statusMessage = null
+                        )
+                    }
+                    AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+                }
+            } catch (e: CancellationException) {
+                updateSingleState(uri) {
+                    it.copy(isRunning = false, statusMessage = "Stopped")
+                }
+                AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message ?: "Location estimation failed."
+                updateSingleState(uri) {
+                    it.copy(isRunning = false, error = msg, statusMessage = null)
+                }
+                postResultNotification(
+                    context = appCtx,
+                    title = "AI Location Failed",
+                    detail = msg
+                )
+            } finally {
+                singleJobs.remove(uri)
+            }
+        }
+        singleJobs[uri] = job
+    }
+
+    fun cancelSinglePhotoEstimation(mediaUri: String, context: Context? = null) {
+        singleJobs.remove(mediaUri)?.cancel()
+        updateSingleState(mediaUri) {
+            it.copy(isRunning = false, statusMessage = "Stopped")
+        }
+        (context ?: lastNotificationContext)?.let {
+            AppNotifications.safeCancel(it, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+        }
+    }
+
+    fun clearSinglePhotoState(mediaUri: String) {
+        singleJobs.remove(mediaUri)?.cancel()
+        _singleStates.update { it - mediaUri }
+    }
+
+    fun confirmSinglePhotoEstimate(
+        context: Context,
+        item: MediaItem,
+        estimate: AiLocationEstimate,
+        onCompleted: (() -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        val uri = item.uri
+        scope.launch {
+            updateSingleState(uri) { it.copy(isApplying = true, error = null) }
+            try {
+                val matches = confirmEstimateAndFindSimilarMatches(appCtx, estimate)
+                updateSingleState(uri) {
+                    it.copy(
+                        isApplying = false,
+                        isSavedConfirmed = true,
+                        similarMatches = matches,
+                        statusMessage = "Confirmed as ground-truth anchor"
+                    )
+                }
+                onCompleted?.invoke()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateSingleState(uri) {
+                    it.copy(isApplying = false, error = e.message ?: "Failed to confirm location")
+                }
+            }
+        }
+    }
+
+    fun propagateSinglePhotoMatches(
+        context: Context,
+        mediaUri: String,
+        estimate: AiLocationEstimate,
+        matches: List<MediaItem>,
+        onCompleted: ((Int) -> Unit)? = null
+    ) {
+        if (matches.isEmpty()) return
+        val appCtx = context.applicationContext
+        scope.launch {
+            updateSingleState(mediaUri) { it.copy(isPropagating = true, error = null) }
+            try {
+                val count = propagateConfirmedLocationToMatches(appCtx, estimate, matches)
+                updateSingleState(mediaUri) {
+                    it.copy(
+                        isPropagating = false,
+                        similarMatches = emptyList(),
+                        statusMessage = "Applied to $count matching photo${if (count == 1) "" else "s"}"
+                    )
+                }
+                onCompleted?.invoke(count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateSingleState(mediaUri) {
+                    it.copy(isPropagating = false, error = e.message ?: "Failed to propagate location")
+                }
+            }
+        }
+    }
+
+    fun rejectSinglePhotoEstimate(
+        context: Context,
+        mediaUri: String,
+        estimate: AiLocationEstimate,
+        onCompleted: (() -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        scope.launch {
+            UserConfirmedAnchorStore.getInstance(appCtx).recordRejection(
+                mediaUri = mediaUri,
+                latitude = estimate.latitude,
+                longitude = estimate.longitude,
+                suppressRadiusMeters = maxOf(UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS, estimate.cep95Meters)
+            )
+            PhotoMapLocationCache.getInstance(appCtx).deleteBatch(listOf(mediaUri))
+            _singleStates.update { it - mediaUri }
+            _batchState.update { state ->
+                state.copy(estimates = state.estimates.filterNot { it.mediaUri == mediaUri })
+            }
+            onCompleted?.invoke()
+        }
+    }
+
+    fun confirmCachedEstimateInViewer(
+        context: Context,
+        mediaUri: String,
+        placeName: String?,
+        onCompleted: (() -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        scope.launch {
+            val cache = PhotoMapLocationCache.getInstance(appCtx)
+            val existing = cache.get(mediaUri)
+            val pt = existing?.point
+            if (pt != null) {
+                val acc = existing.accuracyMeters ?: 50.0
+                cache.save(
+                    uri = mediaUri,
+                    point = pt,
+                    source = "user_confirmed_ai_cached",
+                    accuracyMeters = acc
+                )
+                UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
+                    listOf(
+                        UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                            mediaUri = mediaUri,
+                            latitude = pt.latitude,
+                            longitude = pt.longitude,
+                            accuracyMeters = acc,
+                            placeName = placeName,
+                            sourceKey = "cached_ai",
+                            confirmedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                )
+            }
+            onCompleted?.invoke()
+        }
+    }
+
+    fun rejectCachedEstimateInViewer(
+        context: Context,
+        mediaUri: String,
+        onCompleted: (() -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        scope.launch {
+            val cache = PhotoMapLocationCache.getInstance(appCtx)
+            val existing = cache.get(mediaUri)
+            val pt = existing?.point
+            if (pt != null) {
+                UserConfirmedAnchorStore.getInstance(appCtx).recordRejection(
+                    mediaUri = mediaUri,
+                    latitude = pt.latitude,
+                    longitude = pt.longitude,
+                    suppressRadiusMeters = maxOf(
+                        UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS,
+                        existing.accuracyMeters ?: 1_500.0
+                    )
+                )
+            }
+            cache.deleteBatch(listOf(mediaUri))
+            _singleStates.update { it - mediaUri }
+            onCompleted?.invoke()
+        }
+    }
 
     fun updateOptions(transform: (AiLocationEstimationOptions) -> AiLocationEstimationOptions) {
         _batchState.update { it.copy(options = transform(it.options)) }
     }
 
-    fun cancelBatch() {
+    fun cancelBatch(context: Context? = null) {
         batchJob?.cancel()
         batchJob = null
+        (context ?: lastNotificationContext)?.let {
+            AppNotifications.safeCancel(it, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+        }
         _batchState.update {
             it.copy(
                 isRunning = false,
@@ -98,6 +427,85 @@ object AiLocationEstimationManager {
         _batchState.update {
             AiLocationBatchState(options = it.options)
         }
+    }
+
+
+    private fun loadTimelineAnchors(context: Context): List<AiLocationSignalExtractors.RealAnchorRecord> {
+        return runCatching {
+            TimelineImportManager.ensureRestoredBlocking(context)
+            val segments = TimelineImportManager.state.value.trajectorySegments
+            AiLocationSignalExtractors.buildTimelineTrackAnchors(segments)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun mergeSortedAnchors(
+        photoAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>,
+        timelineAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>
+    ): List<AiLocationSignalExtractors.RealAnchorRecord> {
+        if (timelineAnchors.isEmpty()) return photoAnchors
+        if (photoAnchors.isEmpty()) return timelineAnchors
+        return (photoAnchors + timelineAnchors).sortedBy { it.timestampMs }
+    }
+
+    private fun computeCameraClockOffsets(
+        photoAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>,
+        timelineAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>
+    ): Map<String, Long> {
+        if (photoAnchors.isEmpty() || timelineAnchors.isEmpty()) return emptyMap()
+        val byCam = photoAnchors.filter { !it.cameraSignature.isNullOrBlank() }.groupBy { it.cameraSignature!! }
+        if (byCam.isEmpty()) return emptyMap()
+        val offsets = HashMap<String, Long>(byCam.size)
+        for ((camSig, anchors) in byCam) {
+            val offset = GeoPhysicsVerifier.detectCameraClockOffsetMs(
+                cameraAnchors = anchors,
+                referenceAnchors = timelineAnchors
+            )
+            if (offset != 0L) {
+                offsets[camSig] = offset
+            }
+        }
+        return offsets
+    }
+
+    private fun optimalWorkerCount(): Int =
+        (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+
+    /**
+     * After building [AiLocationSignalExtractors.PrepackedVprIndex], retains only embeddings
+     * belonging to target [candidates] so unused vectors can be reclaimed by GC immediately.
+     */
+    private fun pruneVectorsForCandidates(
+        allVectors: Map<String, QuantizedVector>,
+        candidates: List<MediaItem>
+    ): Map<String, QuantizedVector> {
+        if (allVectors.isEmpty() || candidates.isEmpty()) return emptyMap()
+        val kept = HashMap<String, QuantizedVector>(minOf(allVectors.size, candidates.size))
+        for (item in candidates) {
+            allVectors[item.uri]?.let { kept[item.uri] = it }
+        }
+        return kept
+    }
+
+    private fun preloadCalendarEventsForCandidates(
+        context: Context,
+        candidates: List<MediaItem>,
+        allowFileTimeFallback: Boolean
+    ): List<AiLocationSignalExtractors.CalendarEventSnapshot> {
+        if (candidates.isEmpty()) return emptyList()
+        var minTs = Long.MAX_VALUE
+        var maxTs = Long.MIN_VALUE
+        for (item in candidates) {
+            val ts = TrajectoryLocationEstimator.resolveCaptureTimestampMs(item, allowFileTimeFallback) ?: continue
+            if (ts < minTs) minTs = ts
+            if (ts > maxTs) maxTs = ts
+        }
+        if (minTs == Long.MAX_VALUE || maxTs == Long.MIN_VALUE) return emptyList()
+        val pad = 6L * 3_600_000L
+        return AiLocationSignalExtractors.loadCalendarEventsForRange(
+            context = context,
+            startMs = (minTs - pad).coerceAtLeast(0L),
+            endMs = maxTs + pad
+        )
     }
 
     private fun loadCameraSignatures(context: Context): Map<String, String> {
@@ -262,10 +670,28 @@ object AiLocationEstimationManager {
             confirmedAnchors = confirmedAnchors
         )
         val realGeoByUri = realAnchors.associateBy { it.mediaUri }
-        val vectors = runCatching {
+        val timelineAnchors = loadTimelineAnchors(appCtx)
+        val combinedAnchors = mergeSortedAnchors(realAnchors, timelineAnchors)
+        val cameraClockOffsets = computeCameraClockOffsets(realAnchors, timelineAnchors)
+        val socialIndex = AiLocationSignalExtractors.loadSocialCooccurrenceIndex(appCtx, realGeoByUri)
+        val geocodeBucketsIndex = AiLocationSignalExtractors.loadGeocodeBucketsByLowerName(appCtx)
+        val routineModel = AiLocationSignalExtractors.buildRoutinePriorModel(
+            anchors = combinedAnchors,
+            customPlaces = customPlaces,
+            personIdsByMediaUri = socialIndex.personIdsByMediaUri
+        )
+        val eligibleUnlocated = unlocated.filter { item ->
+            val elig = AiLocationSignalExtractors.classifyEligibility(item)
+            elig.eligibleForTemporalAndSocial || elig.eligibleForVisualAndVlm
+        }
+        if (eligibleUnlocated.isEmpty()) return emptyMap()
+
+        val rawVectors = runCatching {
             SemanticEmbeddingStore.getInstance(appCtx)
                 .getAllQuantizedVectors(SemanticSearchConstants.MODEL_ID)
         }.getOrDefault(emptyMap())
+        val prepackedVpr = AiLocationSignalExtractors.buildPrepackedVprIndex(realGeoByUri, rawVectors)
+        val candidateVectors = pruneVectorsForCandidates(rawVectors, eligibleUnlocated)
 
         val offlineStrictOptions = AiLocationEstimationOptions(
             skipScreenshotsAndDownloads = true,
@@ -281,51 +707,73 @@ object AiLocationEstimationManager {
             minConfidenceToKeep = 0.72f
         )
 
-        val newlySaved = HashMap<String, GeoPoint>()
-        val pendingBatch = ArrayList<Pair<String, PhotoMapLocationCache.CachedLocation>>(32)
+        val newlySaved = Collections.synchronizedMap(HashMap<String, GeoPoint>())
+        val saveLock = Any()
+        val pendingBatch = ArrayList<Pair<String, PhotoMapLocationCache.CachedLocation>>(64)
+        val nextIdx = AtomicInteger(0)
+        val workers = optimalWorkerCount()
 
-        for ((index, item) in unlocated.withIndex()) {
-            coroutineContext.ensureActive()
-            if (index % 32 == 0) {
-                UiResponsivenessCoordinator.awaitUiIdle()
-            }
-            val elig = AiLocationSignalExtractors.classifyEligibility(item)
-            if (!elig.eligibleForTemporalAndSocial && !elig.eligibleForVisualAndVlm) continue
+        coroutineScope {
+            (0 until workers).map {
+                async(Dispatchers.Default) {
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val idx = nextIdx.getAndIncrement()
+                        if (idx >= eligibleUnlocated.size) break
+                        if (idx % 32 == 0) {
+                            UiResponsivenessCoordinator.awaitUiIdle()
+                        }
+                        val item = eligibleUnlocated[idx]
+                        val est = estimateItemInternal(
+                            context = appCtx,
+                            item = item,
+                            options = offlineStrictOptions,
+                            realAnchors = combinedAnchors,
+                            realGeoByUri = realGeoByUri,
+                            cameraSignatures = cameraSigs,
+                            customPlaces = customPlaces,
+                            vectors = candidateVectors,
+                            prepackedVprIndex = prepackedVpr,
+                            socialIndex = socialIndex,
+                            geocodeBucketsIndex = geocodeBucketsIndex,
+                            routineModel = routineModel,
+                            personIdsByMediaUri = socialIndex.personIdsByMediaUri,
+                            cameraClockOffsetsMs = cameraClockOffsets,
+                            visionConfig = null,
+                            rejections = rejectionsByUri[item.uri].orEmpty(),
+                            allowOnlineGeocoder = false,
+                            forceVisualOnSingle = false
+                        ) ?: continue
 
-            val est = estimateItemInternal(
-                context = appCtx,
-                item = item,
-                options = offlineStrictOptions,
-                realAnchors = realAnchors,
-                realGeoByUri = realGeoByUri,
-                cameraSignatures = cameraSigs,
-                customPlaces = customPlaces,
-                vectors = vectors,
-                visionConfig = null,
-                rejections = rejectionsByUri[item.uri].orEmpty(),
-                allowOnlineGeocoder = false,
-                forceVisualOnSingle = false
-            ) ?: continue
-
-            val pt = GeoPoint(est.latitude, est.longitude)
-            newlySaved[item.uri] = pt
-            pendingBatch.add(
-                item.uri to PhotoMapLocationCache.CachedLocation(
-                    point = pt,
-                    source = "estimated_ai_${est.primarySource.storageKey}",
-                    accuracyMeters = est.cep50Meters
-                )
-            )
-            if (pendingBatch.size >= 32) {
-                locationCache.saveBatch(pendingBatch)
-                pendingBatch.clear()
-                yield()
-            }
+                        val pt = GeoPoint(est.latitude, est.longitude)
+                        newlySaved[item.uri] = pt
+                        var flushList: List<Pair<String, PhotoMapLocationCache.CachedLocation>>? = null
+                        synchronized(saveLock) {
+                            pendingBatch.add(
+                                item.uri to PhotoMapLocationCache.CachedLocation(
+                                    point = pt,
+                                    source = "estimated_ai_${est.primarySource.storageKey}",
+                                    accuracyMeters = est.cep50Meters
+                                )
+                            )
+                            if (pendingBatch.size >= 64) {
+                                flushList = ArrayList(pendingBatch)
+                                pendingBatch.clear()
+                            }
+                        }
+                        if (flushList != null) {
+                            locationCache.saveBatch(flushList)
+                            yield()
+                        }
+                    }
+                }
+            }.awaitAll()
         }
         if (pendingBatch.isNotEmpty()) {
             locationCache.saveBatch(pendingBatch)
+            pendingBatch.clear()
         }
-        return newlySaved
+        return HashMap(newlySaved)
     }
 
     /**
@@ -357,6 +805,23 @@ object AiLocationEstimationManager {
             confirmedAnchors = confirmedAnchors
         )
         val realGeoByUri = realAnchors.associateBy { it.mediaUri }
+        val timelineAnchors = loadTimelineAnchors(appCtx)
+        val combinedAnchors = mergeSortedAnchors(realAnchors, timelineAnchors)
+        val cameraClockOffsets = computeCameraClockOffsets(realAnchors, timelineAnchors)
+        val personIdsByMediaUri = if (options.enableRoutinePrior) {
+            AiLocationSignalExtractors.loadPersonIdsByMediaUri(appCtx)
+        } else {
+            emptyMap()
+        }
+        val routineModel = if (options.enableRoutinePrior) {
+            AiLocationSignalExtractors.buildRoutinePriorModel(
+                anchors = combinedAnchors,
+                customPlaces = customPlaces,
+                personIdsByMediaUri = personIdsByMediaUri
+            )
+        } else {
+            null
+        }
         val vectors = if (options.enableVisualVpr || options.enableOfflineZeroShot) {
             runCatching {
                 SemanticEmbeddingStore.getInstance(appCtx)
@@ -375,11 +840,14 @@ object AiLocationEstimationManager {
             context = appCtx,
             item = item,
             options = options,
-            realAnchors = realAnchors,
+            realAnchors = combinedAnchors,
             realGeoByUri = realGeoByUri,
             cameraSignatures = cameraSigs,
             customPlaces = customPlaces,
             vectors = vectors,
+            routineModel = routineModel,
+                    personIdsByMediaUri = personIdsByMediaUri,
+                    cameraClockOffsetsMs = cameraClockOffsets,
             visionConfig = visionConfig,
             rejections = rejections,
             allowOnlineGeocoder = true,
@@ -420,6 +888,13 @@ object AiLocationEstimationManager {
                         statusMessage = "Scanning library anchors…"
                     )
                 }
+                postProgressNotification(
+                    context = appCtx,
+                    title = "AI Location Estimation",
+                    detail = "Scanning library anchors…",
+                    progressPercent = null,
+                    cancellable = true
+                )
 
                 val cachedLocations = PhotoMapLocationCache.getInstance(appCtx).loadAll()
                 val customPlaces = CustomPlaceStore.getInstance(appCtx).getPlaces()
@@ -435,6 +910,28 @@ object AiLocationEstimationManager {
                     confirmedAnchors = confirmedAnchors
                 )
                 val realGeoByUri = realAnchors.associateBy { it.mediaUri }
+                val timelineAnchors = loadTimelineAnchors(appCtx)
+                val combinedAnchors = mergeSortedAnchors(realAnchors, timelineAnchors)
+                val cameraClockOffsets = computeCameraClockOffsets(realAnchors, timelineAnchors)
+                val socialIndex = if (opts.enableRoutinePrior || opts.enableSocialCooccurrence) {
+                    AiLocationSignalExtractors.loadSocialCooccurrenceIndex(appCtx, realGeoByUri)
+                } else {
+                    null
+                }
+                val geocodeBucketsIndex = if (opts.enableOcrClues) {
+                    AiLocationSignalExtractors.loadGeocodeBucketsByLowerName(appCtx)
+                } else {
+                    null
+                }
+                val routineModel = if (opts.enableRoutinePrior) {
+                    AiLocationSignalExtractors.buildRoutinePriorModel(
+                        anchors = combinedAnchors,
+                        customPlaces = customPlaces,
+                        personIdsByMediaUri = socialIndex?.personIdsByMediaUri.orEmpty()
+                    )
+                } else {
+                    null
+                }
 
                 val unlocated = mediaItems.filter { item ->
                     val pt = cachedLocations[item.uri]?.point
@@ -448,6 +945,11 @@ object AiLocationEstimationManager {
                             statusMessage = "All photos already have locations"
                         )
                     }
+                    postResultNotification(
+                        context = appCtx,
+                        title = "AI Location Complete",
+                        detail = "All photos already have locations"
+                    )
                     return@launch
                 }
 
@@ -462,12 +964,23 @@ object AiLocationEstimationManager {
                     }
                 }
 
-                val vectors: Map<String, QuantizedVector> = if (opts.enableVisualVpr || opts.enableOfflineZeroShot) {
+                val preloadedCalendarEvents = if (opts.enableCalendarCrossCheck) {
+                    preloadCalendarEventsForCandidates(appCtx, candidates, opts.allowFileTimeFallback)
+                } else {
+                    null
+                }
+
+                var prepackedVpr: AiLocationSignalExtractors.PrepackedVprIndex? = null
+                val candidateVectors: Map<String, QuantizedVector> = if (opts.enableVisualVpr || opts.enableOfflineZeroShot) {
                     _batchState.update { it.copy(statusMessage = "Loading visual embeddings…") }
-                    runCatching {
+                    val rawVectors = runCatching {
                         SemanticEmbeddingStore.getInstance(appCtx)
                             .getAllQuantizedVectors(SemanticSearchConstants.MODEL_ID)
                     }.getOrDefault(emptyMap())
+                    if (opts.enableVisualVpr) {
+                        prepackedVpr = AiLocationSignalExtractors.buildPrepackedVprIndex(realGeoByUri, rawVectors)
+                    }
+                    pruneVectorsForCandidates(rawVectors, candidates)
                 } else {
                     emptyMap()
                 }
@@ -491,83 +1004,133 @@ object AiLocationEstimationManager {
                 }
 
                 val results = ArrayList<AiLocationEstimate>()
-                var vlmCalls = 0
-                var processed = 0
+                val resultsLock = Any()
+                val vlmCallsAtomic = AtomicInteger(0)
+                val processedAtomic = AtomicInteger(0)
+                val nextIdx = AtomicInteger(0)
+                val lastUiEmitMs = AtomicLong(0L)
+                val workers = optimalWorkerCount()
 
-                for (item in candidates) {
-                    if (!isActive) throw CancellationException()
-                    val beforeSignals = estimateItemInternal(
-                        context = appCtx,
-                        item = item,
-                        options = opts,
-                        realAnchors = realAnchors,
-                        realGeoByUri = realGeoByUri,
-                        cameraSignatures = cameraSigs,
-                        customPlaces = customPlaces,
-                        vectors = vectors,
-                        visionConfig = visionConfig,
-                        rejections = rejectionsByUri[item.uri].orEmpty(),
-                        allowOnlineGeocoder = true,
-                        forceVisualOnSingle = false,
-                        onVlmUsed = { vlmCalls++ }
-                    )
-                    if (beforeSignals != null) {
-                        val place = beforeSignals.placeName
-                            ?: customPlaces.firstOrNull { it.contains(beforeSignals.latitude, beforeSignals.longitude) }?.name
-                            ?: PlaceLocationResolver.getCachedPlaceForPoint(beforeSignals.latitude, beforeSignals.longitude)
-                            ?: OfflineGeoNamesIndex.nearestPlace(beforeSignals.latitude, beforeSignals.longitude)?.displayName
-                        results.add(beforeSignals.copy(placeName = place))
-                    }
-                    processed++
-                    if (processed % 8 == 0 || processed == candidates.size) {
-                        val sortedSnapshot = results.sortedWith(
-                            compareBy<AiLocationEstimate> { it.verificationGrade.ordinal }
-                                .thenByDescending { it.confidenceScore }
-                        )
-                        _batchState.update {
-                            it.copy(
-                                processedCount = processed,
-                                vlmCallsUsed = vlmCalls,
-                                estimates = sortedSnapshot,
-                                statusMessage = "Estimated ${sortedSnapshot.size} of $processed / ${candidates.size}"
-                            )
+                coroutineScope {
+                    (0 until workers).map {
+                        async(Dispatchers.Default) {
+                            while (true) {
+                                if (!isActive) throw CancellationException()
+                                val idx = nextIdx.getAndIncrement()
+                                if (idx >= candidates.size) break
+                                val item = candidates[idx]
+                                val beforeSignals = estimateItemInternal(
+                                    context = appCtx,
+                                    item = item,
+                                    options = opts,
+                                    realAnchors = combinedAnchors,
+                                    realGeoByUri = realGeoByUri,
+                                    cameraSignatures = cameraSigs,
+                                    customPlaces = customPlaces,
+                                    vectors = candidateVectors,
+                                    prepackedVprIndex = prepackedVpr,
+                                    socialIndex = socialIndex,
+                                    geocodeBucketsIndex = geocodeBucketsIndex,
+                                    preloadedCalendarEvents = preloadedCalendarEvents,
+                                    routineModel = routineModel,
+                                    personIdsByMediaUri = socialIndex?.personIdsByMediaUri.orEmpty(),
+                                    cameraClockOffsetsMs = cameraClockOffsets,
+                                    visionConfig = visionConfig,
+                                    rejections = rejectionsByUri[item.uri].orEmpty(),
+                                    allowOnlineGeocoder = true,
+                                    forceVisualOnSingle = false,
+                                    onVlmUsed = { vlmCallsAtomic.incrementAndGet() }
+                                )
+                                if (beforeSignals != null) {
+                                    val place = beforeSignals.placeName
+                                        ?: customPlaces.firstOrNull { it.contains(beforeSignals.latitude, beforeSignals.longitude) }?.name
+                                        ?: PlaceLocationResolver.getCachedPlaceForPoint(beforeSignals.latitude, beforeSignals.longitude)
+                                        ?: OfflineGeoNamesIndex.nearestPlace(beforeSignals.latitude, beforeSignals.longitude)?.displayName
+                                    synchronized(resultsLock) {
+                                        results.add(beforeSignals.copy(placeName = place))
+                                    }
+                                }
+                                val done = processedAtomic.incrementAndGet()
+                                val now = SystemClock.elapsedRealtime()
+                                val prevEmit = lastUiEmitMs.get()
+                                // Wall-clock 250ms throttle eliminates quadratic list sorting & Compose churn
+                                if ((now - prevEmit >= 250L && lastUiEmitMs.compareAndSet(prevEmit, now)) || done == candidates.size) {
+                                    val snapshot = synchronized(resultsLock) {
+                                        results.sortedWith(
+                                            compareBy<AiLocationEstimate> { it.verificationGrade.ordinal }
+                                                .thenByDescending { it.confidenceScore }
+                                        )
+                                    }
+                                    val detailMsg = "Estimated ${snapshot.size} of $done / ${candidates.size}"
+                                    _batchState.update {
+                                        it.copy(
+                                            processedCount = done,
+                                            vlmCallsUsed = vlmCallsAtomic.get(),
+                                            estimates = snapshot,
+                                            statusMessage = detailMsg
+                                        )
+                                    }
+                                    val pct = if (candidates.isNotEmpty()) ((done * 100) / candidates.size).coerceIn(0, 100) else 0
+                                    postProgressNotification(
+                                        context = appCtx,
+                                        title = "AI Location Estimation",
+                                        detail = detailMsg,
+                                        progressPercent = pct,
+                                        cancellable = true
+                                    )
+                                }
+                            }
                         }
-                    }
+                    }.awaitAll()
                 }
 
+                val vlmCalls = vlmCallsAtomic.get()
                 val finalSorted = results.sortedWith(
                     compareBy<AiLocationEstimate> { it.verificationGrade.ordinal }
                         .thenByDescending { it.confidenceScore }
                 )
+                val finalMessage = if (finalSorted.isEmpty()) {
+                    if (opts.strictPrecisionMode) {
+                        "No Grade A/A+ verified locations found"
+                    } else {
+                        "No confident locations found"
+                    }
+                } else {
+                    val verifiedCount = finalSorted.count {
+                        it.verificationGrade == VerificationGrade.A_PLUS || it.verificationGrade == VerificationGrade.A
+                    }
+                    "Estimated ${finalSorted.size} locations ($verifiedCount Grade A/A+)"
+                }
                 _batchState.update {
                     it.copy(
                         isRunning = false,
                         processedCount = candidates.size,
                         vlmCallsUsed = vlmCalls,
                         estimates = finalSorted,
-                        statusMessage = if (finalSorted.isEmpty()) {
-                            if (opts.strictPrecisionMode) {
-                                "No Grade A/A+ verified locations found"
-                            } else {
-                                "No confident locations found"
-                            }
-                        } else {
-                            val verifiedCount = finalSorted.count {
-                                it.verificationGrade == VerificationGrade.A_PLUS || it.verificationGrade == VerificationGrade.A
-                            }
-                            "Estimated ${finalSorted.size} locations ($verifiedCount Grade A/A+)"
-                        }
+                        statusMessage = finalMessage
                     )
                 }
+                postResultNotification(
+                    context = appCtx,
+                    title = "AI Location Complete",
+                    detail = finalMessage
+                )
             } catch (e: CancellationException) {
+                AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
                 throw e
             } catch (e: Exception) {
+                val errMsg = e.message ?: "Location estimation failed"
                 _batchState.update {
                     it.copy(
                         isRunning = false,
-                        error = e.message ?: "Location estimation failed"
+                        error = errMsg
                     )
                 }
+                postResultNotification(
+                    context = appCtx,
+                    title = "AI Location Failed",
+                    detail = errMsg
+                )
             }
         }
     }
@@ -589,6 +1152,13 @@ object AiLocationEstimationManager {
         applyJob?.cancel()
         applyJob = scope.launch {
             _batchState.update { it.copy(isApplying = true, error = null) }
+            postProgressNotification(
+                context = appCtx,
+                title = "Applying AI Locations",
+                detail = "Saving ${estimates.size} location${if (estimates.size == 1) "" else "s"}…",
+                progressPercent = null,
+                cancellable = false
+            )
             try {
                 val now = System.currentTimeMillis()
                 val summaryText = if (writeToFileMode == null) {
@@ -639,16 +1209,28 @@ object AiLocationEstimationManager {
                         statusMessage = summaryText
                     )
                 }
+                postResultNotification(
+                    context = appCtx,
+                    title = "AI Locations Applied",
+                    detail = summaryText
+                )
                 onCompleted?.invoke(summaryText)
             } catch (e: CancellationException) {
+                AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
                 throw e
             } catch (e: Exception) {
+                val errMsg = e.message ?: "Failed to apply estimated locations"
                 _batchState.update {
                     it.copy(
                         isApplying = false,
-                        error = e.message ?: "Failed to apply estimated locations"
+                        error = errMsg
                     )
                 }
+                postResultNotification(
+                    context = appCtx,
+                    title = "Apply Locations Failed",
+                    detail = errMsg
+                )
             }
         }
     }
@@ -662,6 +1244,13 @@ object AiLocationEstimationManager {
         cameraSignatures: Map<String, String>,
         customPlaces: List<CustomMapPlace>,
         vectors: Map<String, QuantizedVector>,
+        prepackedVprIndex: AiLocationSignalExtractors.PrepackedVprIndex? = null,
+        socialIndex: AiLocationSignalExtractors.SocialCooccurrenceIndex? = null,
+        geocodeBucketsIndex: Map<String, AiLocationSignalExtractors.CachedBucketPlace>? = null,
+        preloadedCalendarEvents: List<AiLocationSignalExtractors.CalendarEventSnapshot>? = null,
+        routineModel: AiLocationSignalExtractors.RoutinePriorModel? = null,
+        personIdsByMediaUri: Map<String, Set<String>> = emptyMap(),
+        cameraClockOffsetsMs: Map<String, Long> = emptyMap(),
         visionConfig: com.amresalehin.emre.core.preferences.AiConfig?,
         rejections: List<UserConfirmedAnchorStore.RejectedLocationRecord>,
         allowOnlineGeocoder: Boolean,
@@ -679,16 +1268,18 @@ object AiLocationEstimationManager {
             signals.add(candidate)
         }
 
-        val captureTs = TrajectoryLocationEstimator.resolveCaptureTimestampMs(
+        val rawCaptureTs = TrajectoryLocationEstimator.resolveCaptureTimestampMs(
             item = item,
             allowFileTimeFallback = options.allowFileTimeFallback
         )
+        val targetCamSig = if (options.enableCameraAwarePairing) cameraSignatures[item.uri] else null
+        val appliedClockOffsetMs = targetCamSig?.let { cameraClockOffsetsMs[it] } ?: 0L
+        val captureTs = rawCaptureTs?.let { it + appliedClockOffsetMs }
         val regionalPrior = if (allowTemporal) {
             AiLocationSignalExtractors.findCoarseRegionalPrior(captureTs, realAnchors)
         } else {
             null
         }
-        val targetCamSig = if (options.enableCameraAwarePairing) cameraSignatures[item.uri] else null
 
         // Signal 1: Camera-aware, velocity-constrained Temporal Anchors (including Building Entry-Exit Dwell)
         if (options.enableTemporalAnchors && allowTemporal && captureTs != null) {
@@ -712,7 +1303,8 @@ object AiLocationEstimationManager {
                     realGeoByUri = realGeoByUri,
                     customPlaces = customPlaces,
                     targetTimestampMs = if (allowTemporal) captureTs else null,
-                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList()
+                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
+                    prepackedVprIndex = prepackedVprIndex
                 )
             )
         }
@@ -738,7 +1330,8 @@ object AiLocationEstimationManager {
                     customPlaces = customPlaces,
                     allowOnlineGeocoder = allowOnlineGeocoder,
                     priorLat = regionalPrior?.first,
-                    priorLon = regionalPrior?.second
+                    priorLon = regionalPrior?.second,
+                    preloadedGeocodeBuckets = geocodeBucketsIndex
                 )
             )
         }
@@ -750,7 +1343,34 @@ object AiLocationEstimationManager {
                     context = context,
                     item = item,
                     targetTimestampMs = captureTs,
-                    realGeoByUri = realGeoByUri
+                    realGeoByUri = realGeoByUri,
+                    preloadedIndex = socialIndex
+                )
+            )
+        }
+
+        // Signal 6: On-device Spatio-Temporal Routine & Social Bayesian Prior
+        if (options.enableRoutinePrior && allowTemporal && captureTs != null && routineModel != null) {
+            addIfNotRejected(
+                AiLocationSignalExtractors.estimateFromRoutinePrior(
+                    targetTimestampMs = captureTs,
+                    model = routineModel,
+                    targetPersonIds = personIdsByMediaUri[item.uri].orEmpty()
+                )
+            )
+        }
+
+        // Signal 7: Opt-in On-Device Calendar Event Cross-Check (requires user-granted READ_CALENDAR)
+        if (options.enableCalendarCrossCheck && allowTemporal && captureTs != null) {
+            addIfNotRejected(
+                AiLocationSignalExtractors.estimateFromCalendarEvents(
+                    context = context,
+                    targetTimestampMs = captureTs,
+                    customPlaces = customPlaces,
+                    allowOnlineGeocoder = allowOnlineGeocoder,
+                    priorLat = regionalPrior?.first,
+                    priorLon = regionalPrior?.second,
+                    preloadedEvents = preloadedCalendarEvents
                 )
             )
         }
@@ -803,7 +1423,8 @@ object AiLocationEstimationManager {
             targetTimestampMs = if (allowTemporal) captureTs else null,
             sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
             enablePhysicsVerification = options.enablePhysicsVerification,
-            strictPrecisionMode = options.strictPrecisionMode
+            strictPrecisionMode = options.strictPrecisionMode,
+            appliedClockOffsetMs = appliedClockOffsetMs
         ) ?: return null
 
         if (UserConfirmedAnchorStore.isLocationRejected(fused.latitude, fused.longitude, rejections)) {

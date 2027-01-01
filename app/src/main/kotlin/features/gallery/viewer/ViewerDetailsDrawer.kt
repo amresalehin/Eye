@@ -775,7 +775,6 @@ fun ViewerDetailsDrawer(
     val actionsListState = rememberLazyListState()
 
     var showAddLocationDialog by remember { mutableStateOf(false) }
-    var showAiLocationDialog by remember { mutableStateOf(false) }
     var showAddTagDialog by remember { mutableStateOf(false) }
     var renamingFace by remember { mutableStateOf<DetectedMediaFace?>(null) }
     var showManualFaceBoxDialog by remember { mutableStateOf(false) }
@@ -831,62 +830,33 @@ fun ViewerDetailsDrawer(
                             onAddToAlbum = onAddTo,
                             onAddTag = { showAddTagDialog = true },
                             onEditLocation = { showAddLocationDialog = true },
-                            onEstimateLocation = { showAiLocationDialog = true },
+                            onEstimateLocation = {
+                                com.amresalehin.emre.gallery.map.AiLocationEstimationManager.startSinglePhotoEstimation(
+                                    context = context.applicationContext,
+                                    item = item
+                                )
+                            },
                             onConfirmEstimatedLocation = {
-                                coroutineScope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        val cache = PhotoMapLocationCache.getInstance(context.applicationContext)
-                                        val existing = cache.get(item.uri)
-                                        val pt = existing?.point
-                                        if (pt != null) {
-                                            val acc = existing.accuracyMeters ?: 50.0
-                                            cache.save(
-                                                uri = item.uri,
-                                                point = pt,
-                                                source = "user_confirmed_ai_cached",
-                                                accuracyMeters = acc
-                                            )
-                                            com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.getInstance(context.applicationContext)
-                                                .recordConfirmations(
-                                                    listOf(
-                                                        com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.ConfirmedAnchorRecord(
-                                                            mediaUri = item.uri,
-                                                            latitude = pt.latitude,
-                                                            longitude = pt.longitude,
-                                                            accuracyMeters = acc,
-                                                            placeName = detailsState.metadata["location_place"],
-                                                            sourceKey = "cached_ai",
-                                                            confirmedAtMillis = System.currentTimeMillis()
-                                                        )
-                                                    )
-                                                )
-                                        }
+                                com.amresalehin.emre.gallery.map.AiLocationEstimationManager.confirmCachedEstimateInViewer(
+                                    context = context.applicationContext,
+                                    mediaUri = item.uri,
+                                    placeName = detailsState.metadata["location_place"],
+                                    onCompleted = {
+                                        coroutineScope.launch { detailsState.loadData() }
                                     }
-                                    detailsState.loadData()
-                                }
+                                )
                             },
                             onRejectEstimatedLocation = {
-                                coroutineScope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        val cache = PhotoMapLocationCache.getInstance(context.applicationContext)
-                                        val existing = cache.get(item.uri)
-                                        val pt = existing?.point
-                                        if (pt != null) {
-                                            com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.getInstance(context.applicationContext)
-                                                .recordRejection(
-                                                    mediaUri = item.uri,
-                                                    latitude = pt.latitude,
-                                                    longitude = pt.longitude,
-                                                    suppressRadiusMeters = maxOf(
-                                                        com.amresalehin.emre.gallery.map.UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS,
-                                                        existing.accuracyMeters ?: 1_500.0
-                                                    )
-                                                )
-                                        }
-                                        cache.deleteBatch(listOf(item.uri))
+                                com.amresalehin.emre.gallery.map.AiLocationEstimationManager.rejectCachedEstimateInViewer(
+                                    context = context.applicationContext,
+                                    mediaUri = item.uri,
+                                    onCompleted = {
+                                        coroutineScope.launch { detailsState.loadData() }
                                     }
-                                    detailsState.loadData()
-                                }
+                                )
+                            },
+                            onLocationUpdated = {
+                                coroutineScope.launch { detailsState.loadData() }
                             },
                             listState = overviewListState,
                             faceUiState = faceUiState,
@@ -1028,32 +998,7 @@ fun ViewerDetailsDrawer(
         }
     }
 
-    // AI Location Estimation Dialog
-    if (showAiLocationDialog) {
-        com.amresalehin.emre.gallery.map.ViewerAiLocationEstimateDialog(
-            item = item,
-            onDismiss = { showAiLocationDialog = false },
-            onApplyToMap = { _ ->
-                // ViewerAiLocationEstimateDialog already saved as user_confirmed_ai_* and handles dismissal
-                // after optional one-tap propagation to visually matching photos.
-                coroutineScope.launch {
-                    detailsState.loadData()
-                }
-            },
-            onApplyToExif = { est ->
-                showAiLocationDialog = false
-                com.amresalehin.emre.gallery.map.AiLocationEstimationManager.applyEstimates(
-                    context = context.applicationContext,
-                    mediaByUri = mapOf(item.uri to item),
-                    estimates = listOf(est),
-                    writeToFileMode = com.amresalehin.emre.metadata.MetadataWriteMode.AUTO,
-                    onCompleted = {
-                        coroutineScope.launch { detailsState.loadData() }
-                    }
-                )
-            }
-        )
-    }
+
 
     // Add Location Dialog
     if (showAddLocationDialog) {

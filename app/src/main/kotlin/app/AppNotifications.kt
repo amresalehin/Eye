@@ -36,6 +36,7 @@ object AppNotifications {
     const val INDEXING_NOTIFICATION_ID = 4107
     const val BACKUP_NOTIFICATION_ID = 4201
     const val VAULT_NOTIFICATION_ID = 4202
+    const val AI_LOCATION_NOTIFICATION_ID = 4203
     const val DOWNLOAD_NOTIFICATION_ID_BASE = 10_000
     const val DOWNLOAD_NOTIFICATION_ID_RANGE = 50_000
     const val MODEL_DOWNLOAD_NOTIFICATION_ID_BASE = 60_000
@@ -55,6 +56,7 @@ object AppNotifications {
     const val ACTION_DOWNLOAD_RESUME = "com.amresalehin.emre.action.DOWNLOAD_RESUME"
     const val ACTION_DOWNLOAD_CANCEL = "com.amresalehin.emre.action.DOWNLOAD_CANCEL"
     const val ACTION_BACKUP_CANCEL = "com.amresalehin.emre.action.BACKUP_CANCEL"
+    const val ACTION_AI_LOCATION_CANCEL = "com.amresalehin.emre.action.AI_LOCATION_CANCEL"
     const val EXTRA_DOWNLOAD_ITEM_ID = "com.amresalehin.emre.extra.DOWNLOAD_ITEM_ID"
 
     private const val REQ_CODE_OPEN_INDEXING = 7101
@@ -63,6 +65,7 @@ object AppNotifications {
     private const val REQ_CODE_OPEN_OCR_SETTINGS = 7104
     private const val REQ_CODE_OPEN_VAULT = 7105
     private const val REQ_CODE_BACKUP_CANCEL = 7201
+    private const val REQ_CODE_AI_LOCATION_CANCEL = 7202
 
     fun downloadNotificationId(key: String): Int {
         return DOWNLOAD_NOTIFICATION_ID_BASE + ((key.hashCode() and 0x7fffffff) % DOWNLOAD_NOTIFICATION_ID_RANGE)
@@ -246,6 +249,19 @@ object AppNotifications {
         return PendingIntent.getBroadcast(
             appCtx,
             REQ_CODE_BACKUP_CANCEL,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun createAiLocationCancelPendingIntent(context: Context): PendingIntent {
+        val appCtx = context.applicationContext
+        val intent = Intent(appCtx, DownloadNotificationActionReceiver::class.java).apply {
+            action = ACTION_AI_LOCATION_CANCEL
+        }
+        return PendingIntent.getBroadcast(
+            appCtx,
+            REQ_CODE_AI_LOCATION_CANCEL,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

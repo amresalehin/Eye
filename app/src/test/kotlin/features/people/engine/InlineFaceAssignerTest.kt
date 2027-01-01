@@ -255,7 +255,7 @@ class InlineFaceAssignerTest {
             distanceThreshold = 0.30,
             seeds = listOf(
                 InlineFaceAssigner.ClusterSeed("est_unlocked", embCenter, count = 5, personId = "p1", isLocked = false),
-                InlineFaceAssigner.ClusterSeed("sing_near", unit2d(0.25), count = 1, personId = null, isLocked = false)
+                InlineFaceAssigner.ClusterSeed("sing_near", unit2d(0.60), count = 1, personId = null, isLocked = false)
             )
         )
         // Photo contains BOTH embCenter (claims est_unlocked) and unit2d(0.25) (cannot use est_unlocked -> promotes sing_near).
@@ -263,7 +263,7 @@ class InlineFaceAssignerTest {
         val samePhoto = assigner.assignPhoto(
             detections = listOf(
                 sharpFace(embCenter, left = 0.05f, right = 0.30f),
-                sharpFace(unit2d(0.25), left = 0.55f, right = 0.80f)
+                sharpFace(unit2d(0.60), left = 0.55f, right = 0.80f)
             ),
             creationTimeMs = 1_000L
         )

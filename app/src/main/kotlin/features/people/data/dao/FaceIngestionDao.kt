@@ -675,7 +675,7 @@ internal class FaceIngestionDao(
                 LEFT JOIN face_clusters fc ON f.face_id = fc.face_id
                 WHERE f.engine_id = ? AND fc.face_id IS NULL
                 GROUP BY f.media_uri
-                HAVING min_t > ? OR (min_t = ? AND f.media_uri > ?)
+                HAVING min_t > CAST(? AS INTEGER) OR (min_t = CAST(? AS INTEGER) AND f.media_uri > ?)
                 ORDER BY min_t ASC, f.media_uri ASC
                 LIMIT ?
                 """.trimIndent(),
@@ -763,7 +763,7 @@ internal class FaceIngestionDao(
                 LEFT JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id AND cp.engine_id = f.engine_id
                 LEFT JOIN people p ON cp.person_id = p.person_id AND p.engine_id = f.engine_id
                 WHERE f.engine_id = ?
-                  AND COALESCE(cs.count, 1) < ?
+                  AND COALESCE(cs.count, 1) < CAST(? AS INTEGER)
                   AND COALESCE(p.display_name, '') = ''
                   AND COALESCE(p.is_hidden, 0) = 0
                   AND COALESCE(p.is_pinned, 0) = 0
@@ -1056,7 +1056,7 @@ internal class FaceIngestionDao(
                 LEFT JOIN face_clusters fc ON f.face_id = fc.face_id
                 WHERE f.engine_id = ? AND fc.face_id IS NULL
                 GROUP BY f.media_uri
-                HAVING min_t > ? OR (min_t = ? AND f.media_uri > ?)
+                HAVING min_t > CAST(? AS INTEGER) OR (min_t = CAST(? AS INTEGER) AND f.media_uri > ?)
                 ORDER BY min_t ASC, f.media_uri ASC
                 LIMIT ?
                 """.trimIndent(),

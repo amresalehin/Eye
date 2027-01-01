@@ -926,10 +926,10 @@ class FaceClusterStoreFeaturesTest {
 
         store.commitInlineAssignedBatch(
             entries = listOf(
-                FaceClusterStore.MediaFacesBatchEntry("content://inline/blurry", listOf(blurryDet), 1_000L, deferredAssigned),
-                FaceClusterStore.MediaFacesBatchEntry("content://inline/a1", listOf(detA1), 10_000L, cidA1),
-                FaceClusterStore.MediaFacesBatchEntry("content://inline/a2", listOf(detA2), 20_000L, cidA2),
-                FaceClusterStore.MediaFacesBatchEntry("content://inline/b1", listOf(detB1), 30_000L, cidB1)
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/blurry", listOf(blurryDet), 1_000L, assignedClusterIds = deferredAssigned),
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/a1", listOf(detA1), 10_000L, assignedClusterIds = cidA1),
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/a2", listOf(detA2), 20_000L, assignedClusterIds = cidA2),
+                FaceClusterStore.MediaFacesBatchEntry("content://inline/b1", listOf(detB1), 30_000L, assignedClusterIds = cidB1)
             ),
             dirtySummaries = assigner.drainDirtySummaries(),
             merges = assigner.drainPendingMerges(),
@@ -965,8 +965,8 @@ class FaceClusterStoreFeaturesTest {
         // Seed two separate clusters in DB first
         store.commitInlineAssignedBatch(
             entries = listOf(
-                FaceClusterStore.MediaFacesBatchEntry("content://mm/1", listOf(det1), 1_000L, listOf("cluster_target")),
-                FaceClusterStore.MediaFacesBatchEntry("content://mm/2", listOf(det2), 2_000L, listOf("cluster_from"))
+                FaceClusterStore.MediaFacesBatchEntry("content://mm/1", listOf(det1), 1_000L, assignedClusterIds = listOf("cluster_target")),
+                FaceClusterStore.MediaFacesBatchEntry("content://mm/2", listOf(det2), 2_000L, assignedClusterIds = listOf("cluster_from"))
             ),
             dirtySummaries = listOf(
                 InlineFaceAssigner.DirtyClusterSummary("cluster_target", embA, 1),

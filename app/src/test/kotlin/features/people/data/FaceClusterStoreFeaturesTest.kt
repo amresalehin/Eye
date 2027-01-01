@@ -842,16 +842,48 @@ class FaceClusterStoreFeaturesTest {
         val engineId = YoloFaceConstants.ENGINE_ID
         val embA = FloatArray(128) { if (it == 0) 1f else 0f }
         val embB = FloatArray(128) { if (it == 0) 0.96f else if (it == 1) 0.28f else 0f }
-        store.insertFaces(
-            listOf(
-                DetectedFaceInput("content://split/a1", 0, RectF(0f, 0f, 10f, 10f), embA, 0.9f, 5f, false),
-                DetectedFaceInput("content://split/a2", 0, RectF(0f, 0f, 10f, 10f), embA, 0.9f, 5f, false),
-                DetectedFaceInput("content://split/b1", 0, RectF(0f, 0f, 10f, 10f), embB, 0.9f, 5f, false),
-                DetectedFaceInput("content://split/b2", 0, RectF(0f, 0f, 10f, 10f), embB, 0.9f, 5f, false)
+        store.replaceFacesForMediaBatch(
+            entries = listOf(
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://split/a1",
+                    detections = listOf(
+                        RawFaceDetection(
+                            left = 0f, top = 0f, right = 10f, bottom = 10f,
+                            score = 0.9f, embedding = embA, blurValue = 50f
+                        )
+                    )
+                ),
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://split/a2",
+                    detections = listOf(
+                        RawFaceDetection(
+                            left = 0f, top = 0f, right = 10f, bottom = 10f,
+                            score = 0.9f, embedding = embA, blurValue = 50f
+                        )
+                    )
+                ),
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://split/b1",
+                    detections = listOf(
+                        RawFaceDetection(
+                            left = 0f, top = 0f, right = 10f, bottom = 10f,
+                            score = 0.9f, embedding = embB, blurValue = 50f
+                        )
+                    )
+                ),
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://split/b2",
+                    detections = listOf(
+                        RawFaceDetection(
+                            left = 0f, top = 0f, right = 10f, bottom = 10f,
+                            score = 0.9f, embedding = embB, blurValue = 50f
+                        )
+                    )
+                )
             ),
-            engineId
+            engineId = engineId
         )
-        store.runIncrementalClustering(engineId)
+        store.runIncrementalClustering(engineId = engineId)
         val people = store.loadVisiblePeopleCached(engineId)
         assertTrue(people.isNotEmpty())
         store.findMergeSuggestions(engineId)

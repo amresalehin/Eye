@@ -372,18 +372,38 @@ internal class MediaKnowledgeDocumentDao(
         mediaUri: String,
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
     ): String? {
-        readableDb().rawQuery(
-            "SELECT full_text FROM ${MediaKnowledgeSchema.TABLE_DOCS} WHERE media_uri = ? AND model_id = ? LIMIT 1",
-            arrayOf(mediaUri, modelId)
-        ).use { cursor ->
-            if (cursor.moveToFirst()) return cursor.getString(0)
-        }
-        // Fallback: any model if user switched embedding profile
-        readableDb().rawQuery(
-            "SELECT full_text FROM ${MediaKnowledgeSchema.TABLE_DOCS} WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1",
-            arrayOf(mediaUri)
-        ).use { cursor ->
-            if (cursor.moveToFirst()) return cursor.getString(0)
+        runCatching {
+            readableDb().rawQuery(
+                "SELECT full_text FROM ${MediaKnowledgeSchema.TABLE_DOCS} WHERE media_uri = ? AND model_id = ? LIMIT 1",
+                arrayOf(mediaUri, modelId)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) return cursor.getString(0)
+            }
+            // Fallback: any model if user switched embedding profile
+            readableDb().rawQuery(
+                "SELECT full_text FROM ${MediaKnowledgeSchema.TABLE_DOCS} WHERE media_uri = ? ORDER BY indexed_at_millis DESC LIMIT 1",
+                arrayOf(mediaUri)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) return cursor.getString(0)
+            }
+        }.onFailure {
+            // Reconstruct safely from chunks if full_text exceeds Android's 2MB SQLite CursorWindow
+            val sb = StringBuilder()
+            runCatching {
+                readableDb().rawQuery(
+                    "SELECT chunk_text FROM ${MediaKnowledgeSchema.TABLE_CHUNKS} WHERE media_uri = ? AND model_id = ? ORDER BY chunk_index ASC",
+                    arrayOf(mediaUri, modelId)
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val part = c.getString(0).orEmpty()
+                        if (part.isNotEmpty()) {
+                            if (sb.isNotEmpty()) sb.append("\n\n")
+                            sb.append(part)
+                        }
+                    }
+                }
+            }
+            if (sb.isNotEmpty()) return sb.toString()
         }
         return null
     }

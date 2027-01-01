@@ -32,6 +32,7 @@ internal object UnifiedKnowledgeFileIndexer {
     private const val TAG = "UnifiedKnowledgeIndexer"
     private const val SQLITE_COMMIT_BATCH_DOCS = 8
     private const val SQLITE_COMMIT_BATCH_CHUNKS = 64
+    private const val SQLITE_COMMIT_BATCH_CHARS = 256_000
     private const val SKIP_PROGRESS_BATCH_SIZE = 32
     private const val SKIP_PROGRESS_INTERVAL_MS = 200L
 
@@ -49,8 +50,7 @@ internal object UnifiedKnowledgeFileIndexer {
         val vectors: List<FloatArray>,
         val fileFingerprint: String,
         val fpKey: String,
-        val canonicalUri: String,
-        val extractedText: String
+        val canonicalUri: String
     )
 
     private sealed interface FileProcessResult {
@@ -105,12 +105,14 @@ internal object UnifiedKnowledgeFileIndexer {
 
         val pendingWrites = ArrayList<PendingDocumentWrite>(SQLITE_COMMIT_BATCH_DOCS)
         var pendingChunks = 0
+        var pendingChars = 0
 
         fun flushPendingWrites() {
             if (pendingWrites.isEmpty()) return
             val batch = pendingWrites.toList()
             pendingWrites.clear()
             pendingChunks = 0
+            pendingChars = 0
             try {
                 knowledgeStore.saveDocumentsBatch(
                     entries = batch.map { Triple(it.doc, it.vectors, it.fileFingerprint) },
@@ -123,7 +125,7 @@ internal object UnifiedKnowledgeFileIndexer {
                         runCatching {
                             linkStore.syncLinksFromText(
                                 sourceUri = item.canonicalUri,
-                                text = item.extractedText
+                                text = item.doc.fullText
                             )
                         }
                     }
@@ -143,7 +145,7 @@ internal object UnifiedKnowledgeFileIndexer {
                         UnifiedKnowledgePolicy.fastFingerprintCache[item.fpKey] = item.fileFingerprint
                         linkStore?.syncLinksFromText(
                             sourceUri = item.canonicalUri,
-                            text = item.extractedText
+                            text = item.doc.fullText
                         )
                     }
                 }
@@ -279,7 +281,11 @@ internal object UnifiedKnowledgeFileIndexer {
                             indexed++
                             pendingWrites.add(result.pending)
                             pendingChunks += result.pending.doc.chunks.size
-                            if (pendingWrites.size >= SQLITE_COMMIT_BATCH_DOCS || pendingChunks >= SQLITE_COMMIT_BATCH_CHUNKS) {
+                            pendingChars += result.pending.doc.fullText.length
+                            if (pendingWrites.size >= SQLITE_COMMIT_BATCH_DOCS ||
+                                pendingChunks >= SQLITE_COMMIT_BATCH_CHUNKS ||
+                                pendingChars >= SQLITE_COMMIT_BATCH_CHARS
+                            ) {
                                 flushPendingWrites()
                             }
                             onFileEvaluated?.invoke(child.name, indexed)
@@ -391,7 +397,7 @@ internal object UnifiedKnowledgeFileIndexer {
                 runCatching {
                     KnowledgeLinkStore.getInstance(appCtx).syncLinksFromText(
                         sourceUri = item.canonicalUri,
-                        text = item.extractedText
+                        text = item.doc.fullText
                     )
                 }
                 UnifiedKnowledgePolicy.fastFingerprintCache[item.fpKey] = item.fileFingerprint
@@ -704,8 +710,7 @@ internal object UnifiedKnowledgeFileIndexer {
                 vectors = vectors,
                 fileFingerprint = currentFp,
                 fpKey = fpKey,
-                canonicalUri = canonicalUri,
-                extractedText = extractedText
+                canonicalUri = canonicalUri
             )
         )
     }

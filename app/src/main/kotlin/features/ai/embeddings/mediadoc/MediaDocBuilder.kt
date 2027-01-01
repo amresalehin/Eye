@@ -174,6 +174,93 @@ object MediaKnowledgeDocumentBuilder {
     private val HORIZONTAL_WS_REGEX = Regex("[ \t\u000B\r]+")
     private val MULTI_BLANK_LINE_REGEX = Regex("\n{3,}")
 
+    /**
+     * Single-pass O(N) text normalizer for large documents:
+     * - strips NUL bytes and runaway non-whitespace tokens (>500 chars)
+     * - normalizes CRLF/CR to LF and form-feed (`\u000C`) to `\n--- Page Break ---\n`
+     * - collapses horizontal whitespace (` `, `\t`, `\u000B`) to a single space and trims line ends
+     * - collapses 3+ consecutive newlines to `\n\n`
+     */
+    internal fun normalizeExtractedTextSinglePass(
+        raw: String,
+        maxWordLength: Int = ResearchContentChunker.DEFAULT_MAX_WORD_LENGTH
+    ): String {
+        val n = raw.length
+        if (n == 0) return ""
+        val sb = StringBuilder(minOf(n, 65_536))
+        var i = 0
+        var pendingSpace = false
+        var consecutiveNewlines = 0
+
+        fun emitNewline() {
+            pendingSpace = false
+            // Trim any trailing space before newline
+            while (sb.isNotEmpty() && sb[sb.length - 1] == ' ') {
+                sb.setLength(sb.length - 1)
+            }
+            if (sb.isEmpty()) return
+            if (consecutiveNewlines < 2) {
+                sb.append('\n')
+                consecutiveNewlines++
+            }
+        }
+
+        while (i < n) {
+            when (val ch = raw[i]) {
+                '\u0000' -> i++
+                '\r' -> {
+                    if (i + 1 < n && raw[i + 1] == '\n') i += 2 else i++
+                    emitNewline()
+                }
+                '\n' -> {
+                    i++
+                    emitNewline()
+                }
+                '\u000C' -> {
+                    i++
+                    emitNewline()
+                    sb.append("--- Page Break ---")
+                    consecutiveNewlines = 0
+                    emitNewline()
+                }
+                ' ', '\t', '\u000B' -> {
+                    i++
+                    if (sb.isNotEmpty() && consecutiveNewlines == 0) {
+                        pendingSpace = true
+                    }
+                }
+                else -> {
+                    val start = i
+                    while (i < n) {
+                        val c = raw[i]
+                        if (c == '\u0000' || c == '\r' || c == '\n' || c == '\u000C' || c == ' ' || c == '\t' || c == '\u000B') {
+                            break
+                        }
+                        i++
+                    }
+                    val tokenLen = i - start
+                    if (tokenLen <= maxWordLength) {
+                        if (pendingSpace && sb.isNotEmpty() && consecutiveNewlines == 0) {
+                            sb.append(' ')
+                        }
+                        pendingSpace = false
+                        consecutiveNewlines = 0
+                        sb.append(raw, start, i)
+                    } else {
+                        // Drop runaway >500-char non-whitespace blob without gluing neighbors
+                        if (sb.isNotEmpty() && consecutiveNewlines == 0) {
+                            pendingSpace = true
+                        }
+                    }
+                }
+            }
+        }
+        while (sb.isNotEmpty() && (sb[sb.length - 1] == ' ' || sb[sb.length - 1] == '\n')) {
+            sb.setLength(sb.length - 1)
+        }
+        return sb.toString()
+    }
+
     private data class DocumentSection(
         val label: String?,
         val body: String
@@ -213,16 +300,10 @@ object MediaKnowledgeDocumentBuilder {
             }
         }.trim()
 
-        // Khoj-ported content sanitization (strips >500-char runaway tokens/blobs) +
-        // Org-mode / Markdown heading-ancestry chunking with metadata envelope.
-        val normalizedBody = ResearchContentChunker.removeLongWords(extractedText)
-            .replace("\r\n", "\n")
-            .replace("\r", "\n")
-            .replace("\u000C", "\n--- Page Break ---\n")
-            .lines()
-            .joinToString("\n") { it.replace(HORIZONTAL_WS_REGEX, " ").trimEnd() }
-            .replace(MULTI_BLANK_LINE_REGEX, "\n\n")
-            .trim()
+        // Single-pass streaming normalization (strips NUL and >500-char runaway tokens,
+        // converts CRLF/CR and form-feed page breaks, collapses horizontal spaces and 3+ newlines)
+        // without allocating multiple full-document copies on multi-megabyte files.
+        val normalizedBody = normalizeExtractedTextSinglePass(extractedText)
 
         val fullText = if (normalizedBody.isNotBlank()) "$header\n\n$normalizedBody" else header
         val tokenBudget = chunkWordLimit.coerceAtLeast(60)
@@ -545,10 +626,20 @@ object MediaKnowledgeDocumentBuilder {
         return chunks
     }
 
+    const val SECTION_CAMERA_EXIF = "## Camera & EXIF"
+
+    /**
+     * Synthesizes a clean Markdown text document for an AI-described (or OCR/transcript-bearing)
+     * photo or video, combining title, capture time, location, named people, collections, tags,
+     * AI description, OCR text, video transcript, and full Camera & EXIF metadata.
+     *
+     * Empty fields and sections are omitted so chunks stay dense and noise-free for both
+     * FTS4/vector RAG and LLM Knowledge Graph extraction.
+     */
     fun buildSynthesizedMediaDocument(
         mediaUri: String,
         fileName: String,
-        isVideo: Boolean = false,
+        isVideo: Boolean,
         isGif: Boolean = false,
         isScreenshot: Boolean = false,
         capturedAtMillis: Long = 0L,
@@ -572,64 +663,215 @@ object MediaKnowledgeDocumentBuilder {
         chunkWordOverlap: Int = CHUNK_WORD_OVERLAP,
         maxChunks: Int = Int.MAX_VALUE
     ): MediaKnowledgeDocument {
-        val cleanTitle = aiTitle?.trim()?.takeIf { it.isNotBlank() } ?: fileName
-        val header = buildString {
-            val kind = when {
-                isVideo -> "Video"
-                isGif -> "GIF"
-                isScreenshot -> "Screenshot"
-                else -> "Photo"
-            }
-            append(kind).append(": ").append(cleanTitle)
-            if (capturedAtMillis > 0L) {
-                val dateFmt = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US).format(Date(capturedAtMillis))
-                append(". Date: ").append(dateFmt)
-            }
-            if (!placeName.isNullOrBlank()) {
-                append(". Location: ").append(placeName.trim())
-            } else if (latitude != null && longitude != null) {
-                append(". Coordinates: ").append(String.format(Locale.US, "%.4f, %.4f", latitude, longitude))
-            }
-            val cleanPeople = peopleNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-            if (cleanPeople.isNotEmpty()) append(". People: ").append(cleanPeople.joinToString(", "))
-            val cleanCols = collections.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-            if (cleanCols.isNotEmpty()) append(". Collections: ").append(cleanCols.joinToString(", "))
-            val cleanTags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-            if (cleanTags.isNotEmpty()) append(". Tags: ").append(cleanTags.joinToString(", "))
-            if (!aiDescription.isNullOrBlank()) append(". Description: ").append(aiDescription.trim())
-            if (!userNote.isNullOrBlank()) append(". Note: ").append(userNote.trim())
-            if (exif != null) {
-                val cam = listOfNotNull(exif.make?.trim(), exif.model?.trim()).filter { it.isNotBlank() }.joinToString(" ")
-                if (cam.isNotBlank()) append(". Camera: ").append(cam)
-            }
+        val cleanTitle = aiTitle?.trim().takeUnless { it.isNullOrBlank() }
+            ?: fileName.trim().ifBlank { mediaUri.substringAfterLast('/').ifBlank { "Media" } }
+        val mediaKind = when {
+            isVideo -> "Video"
+            isGif -> "GIF"
+            isScreenshot -> "Screenshot"
+            else -> "Photo"
         }
-        val bodyText = listOfNotNull(
-            ocrText?.trim()?.takeIf { it.isNotBlank() },
-            transcriptText?.trim()?.takeIf { it.isNotBlank() }
-        ).joinToString("\n\n")
+        val cleanPlace = placeName?.trim().orEmpty()
+        val cleanPeople = peopleNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanCollections = collections.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanTags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleanDescription = buildList {
+            aiDescription?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            userNote?.trim()?.takeIf { it.isNotBlank() }?.let { add("Note: $it") }
+        }.joinToString("\n\n")
+        val cleanOcr = ResearchContentChunker.removeLongWords(ocrText.orEmpty())
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .trim()
+        val cleanTranscript = ResearchContentChunker.removeLongWords(transcriptText.orEmpty())
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .trim()
 
-        val allChunks = chunkDocument(
-            header = header,
-            ocrText = bodyText,
-            chunkWordLimit = chunkWordLimit,
-            chunkWordOverlap = chunkWordOverlap
-        )
-        val cappedChunks = if (maxChunks > 0 && allChunks.size > maxChunks) {
-            allChunks.take(maxChunks)
+        val dateStr = if (capturedAtMillis > 0L) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(capturedAtMillis))
         } else {
-            allChunks
+            ""
         }
-        val fullText = if (bodyText.isNotBlank()) "$header\n\n$bodyText" else header
-        val chunkHashes = cappedChunks.map { ResearchContentChunker.sha256(it) }
+        val publishedDateStr = if (capturedAtMillis > 0L) {
+            SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US).format(Date(capturedAtMillis))
+        } else {
+            ""
+        }
+
+        val exifLines = buildList {
+            val cameraLine = buildList {
+                exif?.cameraDisplayName?.trim()?.takeIf { it.isNotBlank() }?.let { add("Camera: $it") }
+                exif?.lens?.trim()?.takeIf { it.isNotBlank() }?.let { add("Lens: $it") }
+            }.joinToString(" · ")
+            if (cameraLine.isNotBlank()) add(cameraLine)
+
+            val exposureParts = buildList {
+                val fl = exif?.focalLengthMm?.takeIf { it > 0.0 }
+                val fl35 = exif?.focalLength35mm?.takeIf { it > 0 }
+                when {
+                    fl != null && fl35 != null -> add("${formatDecimal(fl)}mm (${fl35}mm eq.)")
+                    fl != null -> add("${formatDecimal(fl)}mm")
+                    fl35 != null -> add("${fl35}mm eq.")
+                }
+                exif?.aperture?.takeIf { it > 0.0 }?.let { add("f/${formatDecimal(it)}") }
+                exif?.shutterSeconds?.takeIf { it > 0.0 }?.let { add(formatExifShutter(it)) }
+                exif?.iso?.takeIf { it > 0 }?.let { add("ISO $it") }
+                exif?.flashFired?.let { add(if (it) "Flash: Fired" else "Flash: Off") }
+                exif?.whiteBalance?.let { wb ->
+                    when (wb) {
+                        0 -> add("WB: Auto")
+                        1 -> add("WB: Manual")
+                    }
+                }
+            }
+            if (exposureParts.isNotEmpty()) add("Exposure: ${exposureParts.joinToString(" · ")}")
+
+            val mediaParts = buildList {
+                if (width > 0 && height > 0) add("${width}×${height}")
+                if (isVideo && durationMillis > 0L) add("Duration: ${formatVideoDuration(durationMillis)}")
+                if (latitude != null && longitude != null &&
+                    latitude.isFinite() && longitude.isFinite() &&
+                    (latitude != 0.0 || longitude != 0.0)
+                ) {
+                    add(String.format(Locale.US, "GPS: %.4f, %.4f", latitude, longitude))
+                }
+                exif?.software?.trim()?.takeIf { it.isNotBlank() }?.let { add("Software: $it") }
+                val cleanFileName = fileName.trim()
+                if (cleanFileName.isNotBlank()) {
+                    val sizeLabel = if (sizeBytes > 0L) " (${formatMediaSize(sizeBytes)})" else ""
+                    add("File: $cleanFileName$sizeLabel")
+                }
+            }
+            if (mediaParts.isNotEmpty()) add("Media: ${mediaParts.joinToString(" · ")}")
+        }
+
+        val fullText = buildString {
+            append("# ").appendLine(cleanTitle)
+            appendLine()
+            val topLine = buildList {
+                add("Type: $mediaKind")
+                if (dateStr.isNotBlank()) add("Captured: $dateStr")
+                if (cleanPlace.isNotBlank()) add("Location: $cleanPlace")
+            }.joinToString(" · ")
+            appendLine(topLine)
+            if (cleanPeople.isNotEmpty()) {
+                append("People: ").appendLine(cleanPeople.joinToString(", "))
+            }
+            if (cleanCollections.isNotEmpty()) {
+                append("Collections: ").appendLine(cleanCollections.joinToString(", "))
+            }
+            if (cleanTags.isNotEmpty()) {
+                append("Tags: ").appendLine(cleanTags.joinToString(", "))
+            }
+            if (cleanDescription.isNotBlank()) {
+                appendLine()
+                appendLine("## Description")
+                appendLine(cleanDescription)
+            }
+            if (cleanOcr.isNotBlank()) {
+                appendLine()
+                appendLine("## Extracted Text (OCR)")
+                appendLine(cleanOcr)
+            }
+            if (cleanTranscript.isNotBlank()) {
+                appendLine()
+                appendLine("## Transcript")
+                appendLine(cleanTranscript)
+            }
+            if (exifLines.isNotEmpty()) {
+                appendLine()
+                appendLine(SECTION_CAMERA_EXIF)
+                for (line in exifLines) {
+                    appendLine(line)
+                }
+            }
+        }.trim()
+
+        val headerForChunks = buildString {
+            append(mediaKind).append(": ").append(cleanTitle)
+            if (publishedDateStr.isNotBlank()) {
+                append(". Modified on ").append(publishedDateStr)
+            }
+        }
+        val allChunks = chunkStructuredDocument(
+            header = headerForChunks,
+            rawText = fullText,
+            chunkWordLimit = chunkWordLimit.coerceAtLeast(60),
+            chunkWordOverlap = chunkWordOverlap.coerceAtLeast(0)
+        )
+        val effectiveLimit = if (maxChunks > 0) maxChunks else Int.MAX_VALUE
+        val finalChunks = if (allChunks.size > effectiveLimit) allChunks.take(effectiveLimit) else allChunks
+        val chunkHashes = finalChunks.map { ResearchContentChunker.sha256(it) }
+        val hash = sha256Hex("media_synth_v1|$fullText")
         return MediaKnowledgeDocument(
             mediaUri = mediaUri,
             fullText = fullText,
-            chunks = cappedChunks,
-            contentHash = sha256Hex(fullText),
+            chunks = finalChunks,
+            contentHash = hash,
             title = cleanTitle,
             totalChunksBeforeCap = allChunks.size,
             chunkHashes = chunkHashes
         )
+    }
+
+    /**
+     * Strips the `## Camera & EXIF` section from a synthesized media document before LLM
+     * Knowledge Graph triple extraction so raw ISO/shutter/resolution figures do not create
+     * noisy entity nodes while remaining fully searchable in Knowledge FTS4 + vector RAG.
+     */
+    fun stripTechnicalExifSection(text: String): String {
+        val markerIdx = text.indexOf(SECTION_CAMERA_EXIF)
+        if (markerIdx < 0) return text
+        val before = text.substring(0, markerIdx).trimEnd()
+        val afterMarkerStart = markerIdx + SECTION_CAMERA_EXIF.length
+        val nextHeadingIdx = text.indexOf("\n## ", startIndex = afterMarkerStart)
+        return if (nextHeadingIdx >= 0) {
+            val after = text.substring(nextHeadingIdx + 1).trimStart()
+            if (before.isBlank()) after else "$before\n\n$after"
+        } else {
+            before
+        }
+    }
+
+    internal fun formatExifShutter(shutterSeconds: Double): String {
+        if (shutterSeconds <= 0.0) return ""
+        return if (shutterSeconds >= 1.0) {
+            "${formatDecimal(shutterSeconds)}s"
+        } else {
+            val denom = Math.round(1.0 / shutterSeconds).coerceAtLeast(1L)
+            "1/${denom}s"
+        }
+    }
+
+    internal fun formatVideoDuration(durationMillis: Long): String {
+        val totalSec = (durationMillis / 1000L).coerceAtLeast(1L)
+        val hrs = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return if (hrs > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
+    }
+
+    internal fun formatMediaSize(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+        return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+    }
+
+    private fun formatDecimal(value: Double): String {
+        val rounded = Math.round(value * 10.0) / 10.0
+        return if (rounded == rounded.toLong().toDouble()) {
+            rounded.toLong().toString()
+        } else {
+            String.format(Locale.US, "%.1f", rounded)
+        }
     }
 
     private fun sha256Hex(text: String): String {

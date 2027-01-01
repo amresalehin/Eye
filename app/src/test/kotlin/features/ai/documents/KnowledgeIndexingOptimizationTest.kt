@@ -12,6 +12,7 @@ import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emre.ai.research.ResearchContentChunker
 import com.amresalehin.emre.files.explorer.FileContentSearchEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -291,6 +292,35 @@ class KnowledgeIndexingOptimizationTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+
+    @Test
+    fun embedderFlatFloatBufferPooling_matches3dMeanPoolWithout3dArrayAllocation() {
+        // Batch of 2 sequences, seqLen=3, dim=2
+        val data = floatArrayOf(
+            // seq 0: token0=(2,4), token1=(6,8), token2=(100,100) masked out
+            2f, 4f, 6f, 8f, 100f, 100f,
+            // seq 1: token0=(1,3), token1=(5,7), token2=(9,11) all active
+            1f, 3f, 5f, 7f, 9f, 11f
+        )
+        val fb = java.nio.FloatBuffer.wrap(data)
+        val masks = listOf(
+            longArrayOf(1L, 1L, 0L),
+            longArrayOf(1L, 1L, 1L)
+        )
+        val pooled = com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.meanPoolFromFlatFloats(
+            fb = fb,
+            shape = longArrayOf(2L, 3L, 2L),
+            attentionMasks = masks,
+            fallbackDim = 2
+        )
+        assertNotNull(pooled)
+        assertEquals(2, pooled!!.size)
+        assertEquals(4f, pooled[0][0], 1e-4f)
+        assertEquals(6f, pooled[0][1], 1e-4f)
+        assertEquals(5f, pooled[1][0], 1e-4f)
+        assertEquals(7f, pooled[1][1], 1e-4f)
     }
 
 }

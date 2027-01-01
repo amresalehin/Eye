@@ -124,12 +124,20 @@ object MediaKnowledgeBridge {
         if (targetUris.isEmpty()) return@withContext 0
 
         val mediaByUri = runCatching {
-            MediaRepository(appCtx.contentResolver).loadMedia().associateBy { it.uri }
+            MediaRepository(appCtx.contentResolver).loadMedia()
+                .filter { it.uri in targetUris }
+                .associateBy { it.uri }
         }.getOrDefault(emptyMap())
-        val exifMap = runCatching { ExifMetadataCache.getInstance(appCtx).loadAll() }.getOrDefault(emptyMap())
+        val exifMap = runCatching {
+            ExifMetadataCache.getInstance(appCtx).loadAll().filterKeys { it in targetUris }
+        }.getOrDefault(emptyMap())
         PlaceLocationResolver.hydrateFromDisk(appCtx)
-        val cachedLocations = runCatching { PhotoMapLocationCache.getInstance(appCtx).loadAll() }.getOrDefault(emptyMap())
-        val allNotes = runCatching { MediaNoteStore.getInstance(appCtx).getAllNotes() }.getOrDefault(emptyMap())
+        val cachedLocations = runCatching {
+            PhotoMapLocationCache.getInstance(appCtx).loadAll().filterKeys { it in targetUris }
+        }.getOrDefault(emptyMap())
+        val allNotes = runCatching {
+            MediaNoteStore.getInstance(appCtx).getAllNotes().filterKeys { it in targetUris }
+        }.getOrDefault(emptyMap())
         val prefsRepo = PreferencesRepository.getInstance(appCtx)
         val customTagsMap = runCatching { prefsRepo.customTagsMap.first() }.getOrDefault(emptyMap())
         val customPeopleMap = runCatching { prefsRepo.customPeopleMap.first() }.getOrDefault(emptyMap())

@@ -65,7 +65,7 @@ object MediaKnowledgeEmbedder {
                         // instead of hoarding peak-spike RAM across long background indexing runs.
                         runCatching { setCPUArenaAllocator(false) }
                         runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
-                        runCatching { addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }
+                        // Keep standard ORT CPU/NEON EP (avoid XNNPACK native crashes on dynamic [batch, seqLen] shapes).
                     }
                     ortSession = try {
                         env.createSession(modelFile.absolutePath, opts).also {
@@ -178,7 +178,10 @@ object MediaKnowledgeEmbedder {
         if (!SemanticModelManager.isKnowledgeModelInstalled(context, profile)) {
             return List(texts.size) { null }
         }
-        val effectiveBatchSize = batchSize.coerceAtLeast(1)
+        // Cap batch size by model hidden dimension to prevent native attention-matrix OOM/LMK kills
+        // (e.g., 768-dim 512-token E5-base needs ~4x more activation RAM than 384-dim MiniLM).
+        val modelSafeMaxBatch = if (profile.knowledgeEmbeddingDim >= 512 || profile.knowledgeMaxTokens >= 512) 2 else 4
+        val effectiveBatchSize = batchSize.coerceIn(1, modelSafeMaxBatch)
         if (texts.size == 1 || effectiveBatchSize == 1) {
             return texts.map {
                 beforeEachBatch?.invoke()
@@ -208,7 +211,14 @@ object MediaKnowledgeEmbedder {
         var offset = 0
         while (offset < nonEmptyOrder.size) {
             beforeEachBatch?.invoke()
-            val end = minOf(offset + effectiveBatchSize, nonEmptyOrder.size)
+            // Dynamically bound batch size so longest-chunk padding never exceeds ~1024 total tokens
+            var takeCount = 1
+            while (takeCount < effectiveBatchSize && offset + takeCount < nonEmptyOrder.size) {
+                val estMaxTokens = (nonEmptyOrder[offset + takeCount].second.length / 3).coerceIn(32, profile.knowledgeMaxTokens)
+                if ((takeCount + 1) * estMaxTokens > 1024) break
+                takeCount++
+            }
+            val end = offset + takeCount
             val slice = nonEmptyOrder.subList(offset, end)
             if (slice.size == 1) {
                 results[slice[0].first] = runCatching { embedRaw(context, slice[0].second, profile) }.getOrNull()
@@ -323,15 +333,92 @@ object MediaKnowledgeEmbedder {
                         "last_hidden_state" in ortSession.outputNames -> "last_hidden_state"
                         else -> ortSession.outputNames.first()
                     }
-                    val raw = results.get(outName).get().value
-                    meanPoolBatch(raw, encodedMasks, profile.knowledgeEmbeddingDim)
-                        .map { SemanticVectorMath.l2Normalize(it) }
+                    val ortVal = results.get(outName).get()
+                    val pooled = (ortVal as? OnnxTensor)?.let { tensor ->
+                        meanPoolBatchFromTensor(tensor, encodedMasks, profile.knowledgeEmbeddingDim)
+                    } ?: meanPoolBatch(ortVal.value, encodedMasks, profile.knowledgeEmbeddingDim)
+                    pooled.map { SemanticVectorMath.l2Normalize(it) }
                 }
             } finally {
                 runCatching { inputIdsTensor?.close() }
                 runCatching { attentionMaskTensor?.close() }
                 runCatching { tokenTypeIdsTensor?.close() }
             }
+        }
+    }
+
+    /**
+     * Zero-3D-allocation mean pooling directly over [OnnxTensor.getFloatBuffer], avoiding JNI
+     * allocation of thousands of nested `FloatArray` objects per batch on Android.
+     */
+    internal fun meanPoolBatchFromTensor(
+        tensor: OnnxTensor,
+        attentionMasks: List<LongArray>,
+        fallbackDim: Int = SemanticSearchConstants.KNOWLEDGE_EMBEDDING_DIM
+    ): List<FloatArray>? {
+        val fb = runCatching { tensor.floatBuffer }.getOrNull() ?: return null
+        val shape = tensor.info?.shape ?: return null
+        return meanPoolFromFlatFloats(fb, shape, attentionMasks, fallbackDim)
+    }
+
+    internal fun meanPoolFromFlatFloats(
+        fb: java.nio.FloatBuffer,
+        shape: LongArray,
+        attentionMasks: List<LongArray>,
+        fallbackDim: Int = SemanticSearchConstants.KNOWLEDGE_EMBEDDING_DIM
+    ): List<FloatArray>? {
+        val batchCount = attentionMasks.size
+        if (batchCount == 0) return emptyList()
+        return when (shape.size) {
+            2 -> {
+                val bDim = shape[0].toInt()
+                val dim = shape[1].toInt()
+                if (bDim < batchCount || dim <= 0) return null
+                val out = ArrayList<FloatArray>(batchCount)
+                for (b in 0 until batchCount) {
+                    val vec = FloatArray(dim)
+                    val base = b * dim
+                    for (d in 0 until dim) {
+                        vec[d] = fb.get(base + d)
+                    }
+                    out.add(vec)
+                }
+                out
+            }
+            3 -> {
+                val bDim = shape[0].toInt()
+                val seqLen = shape[1].toInt()
+                val dim = shape[2].toInt()
+                if (bDim < batchCount || dim <= 0) return null
+                val out = ArrayList<FloatArray>(batchCount)
+                for (b in 0 until batchCount) {
+                    if (seqLen <= 0) {
+                        out.add(FloatArray(fallbackDim))
+                        continue
+                    }
+                    val mask = attentionMasks[b]
+                    val sum = FloatArray(dim)
+                    var count = 0f
+                    val limit = minOf(seqLen, mask.size)
+                    val batchOffset = b * seqLen * dim
+                    for (t in 0 until limit) {
+                        if (mask[t] != 0L) {
+                            val tokenOffset = batchOffset + t * dim
+                            for (d in 0 until dim) {
+                                sum[d] += fb.get(tokenOffset + d)
+                            }
+                            count += 1f
+                        }
+                    }
+                    val denom = count.coerceAtLeast(1f)
+                    for (d in 0 until dim) {
+                        sum[d] /= denom
+                    }
+                    out.add(sum)
+                }
+                out
+            }
+            else -> null
         }
     }
 
@@ -428,8 +515,10 @@ object MediaKnowledgeEmbedder {
                         "last_hidden_state" in ortSession.outputNames -> "last_hidden_state"
                         else -> ortSession.outputNames.first()
                     }
-                    val raw = results.get(outName).get().value
-                    val pooled = meanPool(raw, attentionMask, profile.knowledgeEmbeddingDim)
+                    val ortVal = results.get(outName).get()
+                    val pooled = (ortVal as? OnnxTensor)?.let { tensor ->
+                        meanPoolBatchFromTensor(tensor, listOf(attentionMask), profile.knowledgeEmbeddingDim)?.firstOrNull()
+                    } ?: meanPool(ortVal.value, attentionMask, profile.knowledgeEmbeddingDim)
                     SemanticVectorMath.l2Normalize(pooled)
                 }
             } finally {

@@ -52,6 +52,13 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         MediaKnowledgeSchema.upgradeDatabase(db, oldVersion, newVersion)
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) {
+            runCatching { MediaKnowledgeSchema.createSkippedTable(db) }
+        }
+    }
+
     // Document, chunk, failure & deletion operations
 
     fun recordFailure(

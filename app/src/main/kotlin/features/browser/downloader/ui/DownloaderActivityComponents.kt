@@ -341,7 +341,7 @@ fun DownloaderActivityPage(
                 }
             } else {
             Surface(
-                color = MaterialTheme.colorScheme.background,
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()

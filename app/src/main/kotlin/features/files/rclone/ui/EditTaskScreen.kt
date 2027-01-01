@@ -193,15 +193,18 @@ internal fun RcloneEditTaskScreen(
     ) { innerPadding ->
         val editTaskScrollState = rememberScrollState()
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(editTaskScrollState)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = innerPadding.calculateTopPadding() + 10.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 10.dp
+                    ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 EmreTextField(

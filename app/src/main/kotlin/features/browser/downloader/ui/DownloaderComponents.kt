@@ -663,7 +663,7 @@ fun DownloaderSearchHistoryPage(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Surface(
-                color = MaterialTheme.colorScheme.background,
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
@@ -814,9 +814,13 @@ fun DownloaderSearchHistoryPage(
                 flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
                     .testTag("search_history_list"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 8.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 itemsIndexed(filteredSearches, key = { index, query -> "$index:$query" }) { index, query ->

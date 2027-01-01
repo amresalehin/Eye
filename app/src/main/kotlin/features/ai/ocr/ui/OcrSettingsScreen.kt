@@ -249,14 +249,12 @@ fun OcrSettingsScreen(
     ) { innerPadding ->
         LazyColumn(
             flingBehavior = rememberGalleryFlingBehavior(),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 8.dp,
-                bottom = navBottomPadding + 24.dp
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + navBottomPadding + 24.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

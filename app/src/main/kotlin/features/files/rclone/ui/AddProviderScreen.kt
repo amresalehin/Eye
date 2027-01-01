@@ -85,33 +85,28 @@ internal fun RcloneAddProviderScreen(
             )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+        val providerListState = rememberLazyListState()
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = providerListState,
+                flingBehavior = rememberGalleryFlingBehavior(),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = innerPadding.calculateTopPadding() + 6.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 32.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FileToolScrollableChoicePillRow(
-                    options = categories,
-                    selectedOption = selectedCategory,
-                    labelFor = { it },
-                    onSelect = { selectedCategory = it }
-                )
-            }
-
-            val providerListState = rememberLazyListState()
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = providerListState,
-                    flingBehavior = rememberGalleryFlingBehavior(),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                item(key = "category_pills") {
+                    FileToolScrollableChoicePillRow(
+                        options = categories,
+                        selectedOption = selectedCategory,
+                        labelFor = { it },
+                        onSelect = { selectedCategory = it }
+                    )
+                }
                     item(key = "import_rclone_conf") {
                         Surface(
                             onClick = onImportConfig,
@@ -219,13 +214,12 @@ internal fun RcloneAddProviderScreen(
                         }
                     }
                 }
-                HomeFastScrollbar(
-                    listState = providerListState,
-                    topContentPadding = 6.dp,
-                    bottomContentPadding = 32.dp,
-                    thumbColor = MaterialTheme.colorScheme.primary
-                )
-            }
+            HomeFastScrollbar(
+                listState = providerListState,
+                topContentPadding = innerPadding.calculateTopPadding() + 6.dp,
+                bottomContentPadding = innerPadding.calculateBottomPadding() + 32.dp,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

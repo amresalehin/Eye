@@ -196,10 +196,14 @@ internal fun BatchPresetEditorDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = padding.calculateTopPadding() + 12.dp,
+                    bottom = padding.calculateBottomPadding() + 12.dp
+                ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (isBusy) {
@@ -940,13 +944,17 @@ internal fun BatchPreviewDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
                     .navigationBarsPadding()
             ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom = padding.calculateBottomPadding() + 24.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(items, key = { it.sourcePath }) { item ->
@@ -1076,13 +1084,17 @@ internal fun ManualReviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .navigationBarsPadding()
         ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 24.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             itemsIndexed(editableItems, key = { _, it -> it.sourcePath }) { idx, item ->
@@ -1301,10 +1313,14 @@ internal fun WorkflowEditorDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = padding.calculateTopPadding() + 12.dp,
+                    bottom = padding.calculateBottomPadding() + 12.dp
+                ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             FileToolTextField(

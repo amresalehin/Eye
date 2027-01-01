@@ -1671,208 +1671,226 @@ fun ImageStudioScreen(
             }
         }
         // Default floating pill Top Bar: Back + Title + all editor action buttons
-        Box(
+        Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                onClick = {
+                    if (activeTool != null && request.initialTool == null) {
+                        activeTool = null
+                    } else {
+                        onBack()
+                    }
+                },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
+                    .size(44.dp)
+                    .testTag("image_toolbox_back_button")
             ) {
-                Row(
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            val showStudioTitlePill = activeTool != ImageStudioTool.SINGLE_EDIT || selectedItems.size > 1
+            if (showStudioTitlePill) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 4.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 10.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f)
+                    val hasSubtitle = activeTool != null && selectedItems.size > 1
+                    Column(
+                        modifier = Modifier.padding(
+                            horizontal = 16.dp,
+                            vertical = if (hasSubtitle) 6.dp else 10.dp
+                        ),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (activeTool != null && request.initialTool == null) {
-                                    activeTool = null
-                                } else {
-                                    onBack()
-                                }
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("image_toolbox_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onSurface
+                        if (activeTool != ImageStudioTool.SINGLE_EDIT) {
+                            Text(
+                                text = activeTool?.title ?: "Image Studio",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            if (activeTool != ImageStudioTool.SINGLE_EDIT) {
-                                Text(
-                                    text = activeTool?.title ?: "Image Studio",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                )
-                            }
-                            if (activeTool != null && selectedItems.size > 1) {
-                                Text(
-                                    text = "${selectedItems.size} images · Batch",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                )
-                            }
-                        }
-                    }
-
-                    // All action buttons consolidated cleanly inside the top bar
-                    if (activeTool != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            if (activeTool != ImageStudioTool.BASE64_UTILS) {
-                                IconButton(
-                                    onClick = {
-                                        pickerAllowMultiple = activeTool!!.supportsBatch || activeTool!!.requiresMultipleImages
-                                        showPickerSheet = true
-                                    },
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .testTag("toolbox_top_pick_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PhotoLibrary,
-                                        contentDescription = "Change images",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            if (selectedItems.size > 1 && activeTool != ImageStudioTool.BASE64_UTILS) {
-                                IconButton(
-                                    onClick = { selectedItems = emptyList() },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = "Clear selected images",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            if (activeTool == ImageStudioTool.SINGLE_EDIT && primarySourceBitmap != null) {
-                                IconButton(
-                                    onClick = { showOriginalCompare = !showOriginalCompare },
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CompareArrows,
-                                        contentDescription = "Compare original",
-                                        tint = if (showOriginalCompare) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            if (undoStack.isNotEmpty() || redoStack.isNotEmpty() || snapshot.hasChanges) {
-                                IconButton(
-                                    onClick = ::performUndo,
-                                    enabled = undoStack.isNotEmpty(),
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                                        contentDescription = "Undo",
-                                        tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = ::performRedo,
-                                    enabled = redoStack.isNotEmpty(),
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                        contentDescription = "Redo",
-                                        tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = ::resetEdits,
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.RestartAlt,
-                                        contentDescription = "Reset edits",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-                            if (isSaving) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.inverseSurface,
-                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        val progress = batchProgress
-                                        Text(
-                                            text = if (progress != null) "${progress.current}/${progress.total}" else "Saving…",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            } else if (canSaveCurrentTool) {
-                                StudioPillChip(
-                                    label = when {
-                                        activeTool == ImageStudioTool.PDF_EXPORT -> "Export PDF"
-                                        activeTool == ImageStudioTool.PDF_TO_IMAGES -> "Extract ($pdfPageCount)"
-                                        activeTool == ImageStudioTool.IMAGE_SPLITTER -> "Split (${gridSplitOptions.rows * gridSplitOptions.cols})"
-                                        activeTool == ImageStudioTool.ZIP_EXPORT -> "Export ZIP"
-                                        selectedItems.size > 1 && activeTool != ImageStudioTool.COLLAGE_STITCH -> "Run (${selectedItems.size})"
-                                        else -> "Save"
-                                    },
-                                    selected = true,
-                                    icon = Icons.Outlined.Check,
-                                    onClick = { triggerSaveAction() },
-                                    modifier = Modifier.testTag("image_toolbox_save_button")
-                                )
-                            }
+                        if (hasSubtitle) {
+                            Text(
+                                text = "${selectedItems.size} images · Batch",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                            )
                         }
                     }
                 }
+            }
+
+            if (activeTool != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.height(44.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (activeTool != ImageStudioTool.BASE64_UTILS) {
+                            IconButton(
+                                onClick = {
+                                    pickerAllowMultiple = activeTool!!.supportsBatch || activeTool!!.requiresMultipleImages
+                                    showPickerSheet = true
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("toolbox_top_pick_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PhotoLibrary,
+                                    contentDescription = "Change images",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (selectedItems.size > 1 && activeTool != ImageStudioTool.BASE64_UTILS) {
+                            IconButton(
+                                onClick = { selectedItems = emptyList() },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = "Clear selected images",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (activeTool == ImageStudioTool.SINGLE_EDIT && primarySourceBitmap != null) {
+                            IconButton(
+                                onClick = { showOriginalCompare = !showOriginalCompare },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CompareArrows,
+                                    contentDescription = "Compare original",
+                                    tint = if (showOriginalCompare) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (undoStack.isNotEmpty() || redoStack.isNotEmpty() || snapshot.hasChanges) {
+                            IconButton(
+                                onClick = ::performUndo,
+                                enabled = undoStack.isNotEmpty(),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                                    contentDescription = "Undo",
+                                    tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = ::performRedo,
+                                enabled = redoStack.isNotEmpty(),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                    contentDescription = "Redo",
+                                    tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = ::resetEdits,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RestartAlt,
+                                    contentDescription = "Reset edits",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (isSaving) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    val progress = batchProgress
+                                    Text(
+                                        text = if (progress != null) "${progress.current}/${progress.total}" else "Saving…",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        } else if (canSaveCurrentTool) {
+                            StudioPillChip(
+                                label = when {
+                                    activeTool == ImageStudioTool.PDF_EXPORT -> "Export PDF"
+                                    activeTool == ImageStudioTool.PDF_TO_IMAGES -> "Extract ($pdfPageCount)"
+                                    activeTool == ImageStudioTool.IMAGE_SPLITTER -> "Split (${gridSplitOptions.rows * gridSplitOptions.cols})"
+                                    activeTool == ImageStudioTool.ZIP_EXPORT -> "Export ZIP"
+                                    selectedItems.size > 1 && activeTool != ImageStudioTool.COLLAGE_STITCH -> "Run (${selectedItems.size})"
+                                    else -> "Save"
+                                },
+                                selected = true,
+                                icon = Icons.Outlined.Check,
+                                onClick = { triggerSaveAction() },
+                                modifier = Modifier.testTag("image_toolbox_save_button")
+                            )
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.size(44.dp))
             }
         }
 

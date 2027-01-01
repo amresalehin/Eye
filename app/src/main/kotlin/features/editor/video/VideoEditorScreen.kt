@@ -2112,140 +2112,154 @@ private fun VideoEditorStudio(
         // =============================================================
         // FLOATING PILL TOP BAR (exact ImageStudioScreen design)
         // =============================================================
-        Box(
+        Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
                 shape = CircleShape,
-                color = colors.surfaceContainerHigh,
-                tonalElevation = 4.dp,
+                color = colors.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.35f)),
+                onClick = {
+                    if (isProcessing) {
+                        activeJob?.cancel()
+                        isProcessing = false
+                    } else {
+                        onBack()
+                    }
+                },
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            val hasVideoMeta = metadata.displayWidth > 0 && metadata.displayHeight > 0
+            Surface(
+                shape = CircleShape,
+                color = colors.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.35f)),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
+                    .weight(1f, fill = false)
+                    .padding(horizontal = 10.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = if (hasVideoMeta) 6.dp else 10.dp,
+                    ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = if (uris.size > 1) "Merge ${uris.size} Clips" else "Video Editor",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                    )
+                    if (hasVideoMeta) {
+                        Text(
+                            text = "${metadata.displayWidth}×${metadata.displayHeight} · ${VideoEditorEngine.formatDuration(metadata.durationMs)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = colors.surface.copy(alpha = 0.94f),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.height(44.dp),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 4.dp, end = 6.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f),
+                    IconButton(
+                        enabled = !isProcessing && !isRunningAiCutout,
+                        onClick = onPickDifferentVideos,
+                        modifier = Modifier.size(36.dp),
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (isProcessing) {
-                                    activeJob?.cancel()
-                                    isProcessing = false
-                                } else {
-                                    onBack()
-                                }
-                            },
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = "Back",
-                                tint = colors.onSurface,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (uris.size > 1) "Merge ${uris.size} Clips" else "Video Editor",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                            )
-                            if (metadata.displayWidth > 0 && metadata.displayHeight > 0) {
-                                Text(
-                                    text = "${metadata.displayWidth}×${metadata.displayHeight} · ${VideoEditorEngine.formatDuration(metadata.durationMs)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.VideoLibrary,
+                            contentDescription = "Change videos",
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+                    if (hasEdits) {
                         IconButton(
                             enabled = !isProcessing && !isRunningAiCutout,
-                            onClick = onPickDifferentVideos,
+                            onClick = {
+                                spec = VideoEditSpec(startMs = 0L, endMs = metadata.durationMs)
+                                showOriginalCompare = false
+                                statusMessage = "Edits reset"
+                            },
                             modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.VideoLibrary,
-                                contentDescription = "Change videos",
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Reset edits",
                                 tint = colors.onSurface,
                                 modifier = Modifier.size(19.dp),
                             )
                         }
-                        if (hasEdits) {
-                            IconButton(
-                                enabled = !isProcessing && !isRunningAiCutout,
-                                onClick = {
-                                    spec = VideoEditSpec(startMs = 0L, endMs = metadata.durationMs)
-                                    showOriginalCompare = false
-                                    statusMessage = "Edits reset"
-                                },
-                                modifier = Modifier.size(36.dp),
+                    }
+                    if (isProcessing) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.inverseSurface,
+                            contentColor = colors.inverseOnSurface,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "Reset edits",
-                                    tint = colors.onSurface,
-                                    modifier = Modifier.size(19.dp),
+                                CircularProgressIndicator(
+                                    color = colors.inverseOnSurface,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "${(exportProgress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
-                        if (isProcessing) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colors.inverseSurface,
-                                contentColor = colors.inverseOnSurface,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = colors.inverseOnSurface,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = "${(exportProgress * 100).toInt()}%",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        } else {
-                            StudioPillChip(
-                                label = "Export",
-                                selected = true,
-                                icon = Icons.Outlined.Check,
-                                onClick = ::triggerExport,
-                            )
-                        }
+                    } else {
+                        StudioPillChip(
+                            label = "Export",
+                            selected = true,
+                            icon = Icons.Outlined.Check,
+                            onClick = ::triggerExport,
+                        )
                     }
                 }
             }

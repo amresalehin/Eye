@@ -440,15 +440,18 @@ internal fun RcloneConfigureProviderScreen(
     ) { innerPadding ->
         val configScrollState = rememberScrollState()
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(configScrollState)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = innerPadding.calculateTopPadding() + 10.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 10.dp
+                    ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when {

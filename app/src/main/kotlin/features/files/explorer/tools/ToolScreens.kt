@@ -664,9 +664,7 @@ fun FilesRecycleBinScreen(
         }
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
             when {
                 loading -> {
@@ -727,8 +725,8 @@ fun FilesRecycleBinScreen(
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
-                            top = 8.dp,
-                            bottom = 24.dp
+                            top = innerPadding.calculateTopPadding() + 8.dp,
+                            bottom = innerPadding.calculateBottomPadding() + 24.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -866,9 +864,7 @@ fun StorageAccessScreen(
         }
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
             val safHaptic = LocalHapticFeedback.current
             val safPullState = rememberPullToRefreshState()
@@ -902,8 +898,8 @@ fun StorageAccessScreen(
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 8.dp,
-                    bottom = 28.dp
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 28.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1041,54 +1037,54 @@ fun AppManagerScreen(
             )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Box(
+            modifier = Modifier.fillMaxSize()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Include system apps (${filtered.size} shown)", style = MaterialTheme.typography.bodySmall)
-                Switch(checked = includeSystem, onCheckedChange = { includeSystem = it })
-            }
-
             if (loading) {
-                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             } else {
-                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                    val appMgrHaptic = LocalHapticFeedback.current
-                    val appMgrPullRefreshState = rememberPullToRefreshState()
-                    PullToRefreshBox(
-                        isRefreshing = loading,
-                        onRefresh = {
-                            appMgrHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            reloadKey++
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                        state = appMgrPullRefreshState,
-                        indicator = {
-                            PullToRefreshDefaults.Indicator(
-                                state = appMgrPullRefreshState,
-                                isRefreshing = loading,
-                                modifier = Modifier.align(Alignment.TopCenter)
-                            )
-                        }
-                    ) {
+                val appMgrHaptic = LocalHapticFeedback.current
+                val appMgrPullRefreshState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = loading,
+                    onRefresh = {
+                        appMgrHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        reloadKey++
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    state = appMgrPullRefreshState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = appMgrPullRefreshState,
+                            isRefreshing = loading,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                ) {
                     LazyColumn(
                         flingBehavior = rememberGalleryFlingBehavior(),
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = innerPadding.calculateTopPadding() + 6.dp,
+                            bottom = innerPadding.calculateBottomPadding() + 24.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        item(key = "include_system_toggle") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Include system apps (${filtered.size} shown)", style = MaterialTheme.typography.bodySmall)
+                                Switch(checked = includeSystem, onCheckedChange = { includeSystem = it })
+                            }
+                        }
                         items(filtered, key = { it.packageName }) { app ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -1155,12 +1151,11 @@ fun AppManagerScreen(
 
                     HomeFastScrollbar(
                         listState = listState,
-                        topContentPadding = 4.dp,
-                        bottomContentPadding = 24.dp,
+                        topContentPadding = innerPadding.calculateTopPadding() + 6.dp,
+                        bottomContentPadding = innerPadding.calculateBottomPadding() + 24.dp,
                         thumbColor = MaterialTheme.colorScheme.primary,
                         sections = fastScrollSections
                     )
-                }
             }
         }
     }

@@ -1,13 +1,8 @@
 package com.amresalehin.emre.ai.connections
 
 import com.amresalehin.emre.notes.KnowledgeUri
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Pure-Kotlin 2D Visual Knowledge Graph snapshot builder, Project/Folder inheritance scoping,
@@ -357,7 +352,9 @@ object VisualKnowledgeGraphEngine {
         for (rel in sortedEdges) {
             if (keptEdges.size >= MAX_RENDER_EDGES) break
             if (rel.sourceId !in keptIds || rel.targetId !in keptIds) continue
-            val key = "${rel.sourceId}->${rel.targetId}:${rel.relationType.wire}"
+            // Preserve distinct emergent predicates between the same pair so parallel meanings reinforce closeness
+            val predKey = rel.predicateLabel.trim().lowercase()
+            val key = "${rel.sourceId}->${rel.targetId}:${rel.relationType.wire}:$predKey"
             if (seenEdgeKeys.add(key)) {
                 keptEdges.add(
                     VisualGraphEdge(
@@ -431,19 +428,8 @@ object VisualKnowledgeGraphEngine {
             (base + degFactor * 4.2f).coerceIn(11f, 30f)
         }
 
-        val xs = FloatArray(n)
-        val ys = FloatArray(n)
-
-        when (layout) {
-            VisualGraphLayout.CENTERED,
-            VisualGraphLayout.CLUSTER -> ConnectionsLayoutAlgorithms.computeForceCentered(n, adjIdx, degrees, levels, radii, xs, ys)
-            VisualGraphLayout.HIERARCHICAL -> ConnectionsLayoutAlgorithms.computeHierarchical(n, outAdjIdx, adjIdx, inDegree, degrees, xs, ys)
-            VisualGraphLayout.BREADTH_FIRST -> ConnectionsLayoutAlgorithms.computeBreadthFirst(n, levels, degrees, xs, ys)
-            VisualGraphLayout.CONCENTRIC -> ConnectionsLayoutAlgorithms.computeConcentric(n, degrees, levels, rootIdx, xs, ys)
-            VisualGraphLayout.CIRCULAR -> ConnectionsLayoutAlgorithms.computeCircular(n, keptEntities, degrees, xs, ys)
-        }
-
-        // Deterministic multi-level Leiden community detection (guarantees connected communities) + bridge detection
+        // Deterministic multi-level Leiden community detection BEFORE layout so CLUSTER mode
+        // separates communities while preserving exact emergent metric distances internally.
         val communities = ConnectionsCommunityEngine.detectCommunitiesLeiden(n, adjIdx, adjWeights)
         val isBridgeArr = BooleanArray(n)
         for (i in 0 until n) {
@@ -461,6 +447,40 @@ object VisualKnowledgeGraphEngine {
                 }
             }
             if (distinctOther >= 1) isBridgeArr[i] = true
+        }
+
+        val xs = FloatArray(n)
+        val ys = FloatArray(n)
+
+        when (layout) {
+            VisualGraphLayout.CENTERED -> ConnectionsLayoutAlgorithms.computeForceCentered(
+                n = n,
+                adj = adjIdx,
+                adjWeights = adjWeights,
+                degrees = degrees,
+                levels = levels,
+                radii = radii,
+                xs = xs,
+                ys = ys,
+                communities = communities,
+                separateCommunities = false
+            )
+            VisualGraphLayout.CLUSTER -> ConnectionsLayoutAlgorithms.computeForceCentered(
+                n = n,
+                adj = adjIdx,
+                adjWeights = adjWeights,
+                degrees = degrees,
+                levels = levels,
+                radii = radii,
+                xs = xs,
+                ys = ys,
+                communities = communities,
+                separateCommunities = true
+            )
+            VisualGraphLayout.HIERARCHICAL -> ConnectionsLayoutAlgorithms.computeHierarchical(n, outAdjIdx, adjIdx, inDegree, degrees, xs, ys)
+            VisualGraphLayout.BREADTH_FIRST -> ConnectionsLayoutAlgorithms.computeBreadthFirst(n, levels, degrees, xs, ys)
+            VisualGraphLayout.CONCENTRIC -> ConnectionsLayoutAlgorithms.computeConcentric(n, degrees, levels, rootIdx, xs, ys)
+            VisualGraphLayout.CIRCULAR -> ConnectionsLayoutAlgorithms.computeCircular(n, keptEntities, degrees, xs, ys)
         }
 
         var minX = Float.POSITIVE_INFINITY

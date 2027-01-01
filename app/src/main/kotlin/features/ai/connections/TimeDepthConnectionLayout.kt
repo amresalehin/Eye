@@ -3,11 +3,10 @@ package com.amresalehin.emre.ai.connections
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.PriorityQueue
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.sin
 
 enum class TimeBucketGranularity {
     DAY,
@@ -43,16 +42,15 @@ data class SpatialGraphSnapshot(
 )
 
 /**
- * Pure-Kotlin deterministic time-depth spatial layout engine ported from
- * `paulvisciano/knowledge-graph`'s `ui/src/lib/components/canvas/Layout.ts`
- * and normalized into Emre's `[-1f, 1f]` 3D Constellation coordinate space.
+ * Pure-Kotlin deterministic time-depth spatial layout engine normalized into Emre's `[-1f, 1f]`
+ * 3D Constellation coordinate space:
  *
- * Axes:
- * - **Z = Time depth**: Newest time bucket at front (`z = +0.92f`), older buckets
- *   receding toward `-0.92f`, so dollying/zooming in travels back through time.
- * - **Y = Cluster / hub band**: Entities grouped by connected hub or kind band.
- * - **X = Relationship hop depth**: When a node is focused, 0 = focused + 1-hop,
- *   1 = 2-hop, 2 = peripheral; spreads deterministically when unfocused.
+ * - **Z = Time depth**: Newest time bucket at front (`z = +0.90f`), older buckets receding toward
+ *   `-0.90f`, so dollying/zooming in travels back through time.
+ * - **X & Y = Emergent meaning plane**: Derived directly from `ConnectionsLayoutAlgorithms`
+ *   metric-stress coordinates (zero random scatter, zero alphabetical hub sorting), with Leiden
+ *   communities populating `clusterBand`. When a node is focused, `X` smoothly maps weighted
+ *   semantic Dijkstra distance from the focused node while preserving directional orientation.
  */
 object TimeDepthGraphLayout {
 
@@ -67,19 +65,36 @@ object TimeDepthGraphLayout {
             return SpatialGraphSnapshot(emptyList(), emptyList(), emptyMap())
         }
 
-        val entityById = entities.associateBy { it.id }
-        val adjacency = HashMap<String, MutableList<String>>(entities.size)
+        val n = entities.size
+        val indexById = HashMap<String, Int>(n * 2)
+        for (i in 0 until n) indexById[entities[i].id] = i
+
+        val adjacency = HashMap<String, MutableList<String>>(n)
+        val adjIdx = Array(n) { ArrayList<Int>() }
+        val adjWeights = Array(n) { ArrayList<Float>() }
+        val degrees = IntArray(n)
         val validEdges = ArrayList<GraphRelation>(relations.size)
+
         for (rel in relations) {
-            if (rel.sourceId !in entityById || rel.targetId !in entityById) continue
+            if (!rel.isActive) continue
+            val u = indexById[rel.sourceId] ?: continue
+            val v = indexById[rel.targetId] ?: continue
+            if (u == v) continue
             validEdges.add(rel)
             adjacency.getOrPut(rel.sourceId) { ArrayList() }.add(rel.targetId)
             adjacency.getOrPut(rel.targetId) { ArrayList() }.add(rel.sourceId)
+            val w = if (rel.weight.isFinite()) rel.weight.coerceAtLeast(0.05f) else 1f
+            adjIdx[u].add(v)
+            adjWeights[u].add(w)
+            adjIdx[v].add(u)
+            adjWeights[v].add(w)
+            degrees[u]++
+            degrees[v]++
         }
 
         // 1. Compute time bucket per entity (inheriting median neighbor timestamp if timeless)
-        val bucketKeyById = HashMap<String, String>(entities.size)
-        val rawDateById = HashMap<String, LocalDate>(entities.size)
+        val bucketKeyById = HashMap<String, String>(n)
+        val rawDateById = HashMap<String, LocalDate>(n)
         for (e in entities) {
             if (e.timestampMillis > 0L) {
                 rawDateById[e.id] = Instant.ofEpochMilli(e.timestampMillis).atZone(zoneId).toLocalDate()
@@ -97,66 +112,97 @@ object TimeDepthGraphLayout {
         val bucketIndexMap = sortedBuckets.withIndex().associate { it.value to it.index }
         val maxBucketIdx = max(1, sortedBuckets.size - 1)
 
-        // 2. Compute hop depth from focused node (0 = focused/1-hop, 1 = 2-hop, 2 = far)
+        // 2. Compute hop depth + weighted semantic distance from focused node
         val hopDepthById = computeHopDepths(focusedNodeId, adjacency)
-
-        // 3. Deterministic cluster band by highest-degree connected hub (or node kind)
-        val degreeMap = entities.associate { it.id to (adjacency[it.id]?.size ?: 0) }
-        val hubOf = HashMap<String, String>(entities.size)
-        for (e in entities) {
-            val neighbors = adjacency[e.id].orEmpty()
-            val bestHub = neighbors.maxByOrNull { degreeMap[it] ?: 0 } ?: e.kind.wire
-            hubOf[e.id] = bestHub
+        val focusedIdx = focusedNodeId?.let { indexById[it] }
+        val focusedDist = if (focusedIdx != null) {
+            computeWeightedDistances(n, adjIdx, adjWeights, focusedIdx)
+        } else {
+            null
         }
-        val distinctHubs = hubOf.values.distinct().sorted()
-        val bandOfHub = distinctHubs.withIndex().associate { it.value to it.index }
-        val maxBand = max(1, distinctHubs.size - 1)
 
-        // 4. Assign deterministic normalized 3D coordinates in [-0.92f, +0.92f]
-        val nodes = ArrayList<SpatialGraphNode>(entities.size)
+        // 3. Leiden communities + emergent 2D metric-stress XY coordinates
+        val communities = ConnectionsCommunityEngine.detectCommunitiesLeiden(n, adjIdx, adjWeights)
+        val radii = FloatArray(n) { i ->
+            (13f + ln((degrees[i] + 1).toDouble()).toFloat() * 3.5f).coerceIn(11f, 26f)
+        }
+        val levels = IntArray(n)
+        val rawX = FloatArray(n)
+        val rawY = FloatArray(n)
+        ConnectionsLayoutAlgorithms.computeForceCentered(
+            n = n,
+            adj = adjIdx,
+            adjWeights = adjWeights,
+            degrees = degrees,
+            levels = levels,
+            radii = radii,
+            xs = rawX,
+            ys = rawY,
+            communities = communities,
+            separateCommunities = true
+        )
+
+        var maxAbsX = 1f
+        var maxAbsY = 1f
+        for (i in 0 until n) {
+            val ax = abs(rawX[i])
+            val ay = abs(rawY[i])
+            if (ax.isFinite() && ax > maxAbsX) maxAbsX = ax
+            if (ay.isFinite() && ay > maxAbsY) maxAbsY = ay
+        }
+
+        var maxFiniteFocusDist = 1.0
+        if (focusedDist != null) {
+            var mfd = 0.0
+            for (d in focusedDist) {
+                if (d.isFinite() && d > mfd) mfd = d
+            }
+            if (mfd > 1e-6) maxFiniteFocusDist = mfd
+        }
+
+        // 4. Assign deterministic normalized 3D coordinates in [-0.94f, +0.94f]
+        val nodes = ArrayList<SpatialGraphNode>(n)
         val bucketAccum = HashMap<String, FloatArray>() // [sumX, sumY, sumZ, count]
 
-        for (e in entities) {
+        for (i in 0 until n) {
+            val e = entities[i]
             val bucketKey = bucketKeyById[e.id] ?: "undated"
             val bIdx = bucketIndexMap[bucketKey] ?: maxBucketIdx
-            val band = bandOfHub[hubOf[e.id]] ?: 0
+            val band = communities[i]
             val hop = hopDepthById[e.id] ?: 0
-
-            val seed = hashStr(e.id)
-            val jitterAngle = seededRandom(seed) * (2.0 * Math.PI)
-            val jitterRadius = 0.04f + seededRandom(seed + 17) * 0.14f
 
             // Z: newest at +0.90f, oldest at -0.90f
             val baseZ = 0.90f - (bIdx.toFloat() / maxBucketIdx.toFloat()) * 1.80f
-            val z = (baseZ + (seededRandom(seed + 31) - 0.5f) * 0.04f).coerceIn(-0.96f, 0.96f)
+            val z = baseZ.coerceIn(-0.94f, 0.94f)
 
-            // Y: spread cluster bands cleanly across [-0.82f, +0.82f]
-            val baseY = if (distinctHubs.size <= 1) {
-                0f
-            } else {
-                -0.82f + (band.toFloat() / maxBand.toFloat()) * 1.64f
-            }
-            val y = (baseY + (sin(jitterAngle) * jitterRadius).toFloat()).coerceIn(-0.94f, 0.94f)
+            // Y: emergent metric-stress semantic coordinate normalized to [-0.88f, +0.88f]
+            val normY = ((rawY[i] / maxAbsY) * 0.88f).coerceIn(-0.92f, 0.92f)
 
-            // X: hop-depth parallax when focused, deterministic spread when unfocused
-            val baseX = if (focusedNodeId != null) {
-                when (hop) {
-                    0 -> 0f
-                    1 -> if (seed % 2 == 0) 0.42f else -0.42f
-                    else -> if (seed % 2 == 0) 0.78f else -0.78f
+            // X: unfocused = emergent metric-stress X; focused = weighted Dijkstra distance from focus
+            val normX = if (focusedIdx != null && focusedDist != null) {
+                if (i == focusedIdx) {
+                    0f
+                } else {
+                    val d = focusedDist[i]
+                    val sign = if (rawX[i] >= rawX[focusedIdx]) 1f else -1f
+                    val mag = if (d.isFinite()) {
+                        (0.14f + (d / maxFiniteFocusDist).toFloat() * 0.72f)
+                    } else {
+                        0.90f
+                    }
+                    (sign * mag).coerceIn(-0.92f, 0.92f)
                 }
             } else {
-                (seededRandom(seed + 53) * 1.64f - 0.82f)
+                ((rawX[i] / maxAbsX) * 0.88f).coerceIn(-0.92f, 0.92f)
             }
-            val x = (baseX + (cos(jitterAngle) * jitterRadius).toFloat()).coerceIn(-0.94f, 0.94f)
 
             nodes.add(
                 SpatialGraphNode(
                     id = e.id,
                     kind = e.kind,
                     label = e.label,
-                    x = x,
-                    y = y,
+                    x = normX,
+                    y = normY,
                     z = z,
                     timeBucketKey = bucketKey,
                     timeBucketIndex = bIdx,
@@ -166,8 +212,8 @@ object TimeDepthGraphLayout {
             )
 
             val acc = bucketAccum.getOrPut(bucketKey) { FloatArray(4) }
-            acc[0] += x
-            acc[1] += y
+            acc[0] += normX
+            acc[1] += normY
             acc[2] += z
             acc[3] += 1f
         }
@@ -210,6 +256,34 @@ object TimeDepthGraphLayout {
                 ?.value
     }
 
+    private fun computeWeightedDistances(
+        n: Int,
+        adjIdx: Array<ArrayList<Int>>,
+        adjWeights: Array<ArrayList<Float>>,
+        src: Int
+    ): DoubleArray {
+        val dist = DoubleArray(n) { Double.POSITIVE_INFINITY }
+        dist[src] = 0.0
+        val pq = PriorityQueue<Pair<Int, Double>>(compareBy { it.second })
+        pq.add(src to 0.0)
+        while (pq.isNotEmpty()) {
+            val (u, d) = pq.poll() ?: break
+            if (d > dist[u] + 1e-9) continue
+            val nbrs = adjIdx[u]
+            val wts = adjWeights[u]
+            for (k in nbrs.indices) {
+                val v = nbrs[k]
+                val w = wts[k].toDouble().coerceAtLeast(0.05)
+                val nd = d + (1.0 / w)
+                if (nd < dist[v]) {
+                    dist[v] = nd
+                    pq.add(v to nd)
+                }
+            }
+        }
+        return dist
+    }
+
     private fun inferDateFromNeighbors(
         nodeId: String,
         adjacency: Map<String, List<String>>,
@@ -247,17 +321,4 @@ object TimeDepthGraphLayout {
             TimeBucketGranularity.DAY -> date.toString()
             TimeBucketGranularity.MONTH -> String.format(java.util.Locale.US, "%04d-%02d", date.year, date.monthValue)
         }
-
-    private fun hashStr(s: String): Int {
-        var h = 0
-        for (ch in s) {
-            h = (h * 31) + ch.code
-        }
-        return abs(h)
-    }
-
-    private fun seededRandom(seed: Int): Float {
-        val x = sin(seed.toDouble() * 9999.0) * 10000.0
-        return (x - floor(x)).toFloat()
-    }
 }

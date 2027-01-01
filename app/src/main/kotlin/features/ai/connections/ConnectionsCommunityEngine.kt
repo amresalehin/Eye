@@ -1,6 +1,6 @@
 package com.amresalehin.emre.ai.connections
 
-import kotlin.math.max
+import java.util.PriorityQueue
 
 internal object ConnectionsCommunityEngine {
 
@@ -29,38 +29,67 @@ internal object ConnectionsCommunityEngine {
             .toList()
     }
 
+    /**
+     * Weighted Dijkstra shortest path using emergent inverse-weight distance (`cost = 1 / weight`).
+     * Parallel edges between the same pair are summed so multiple emergent predicates lower cost.
+     * Falls back seamlessly to hop-count shortest path when all edge weights are equal.
+     */
     fun findShortestPath(
         edges: List<VisualGraphEdge>,
         startId: String,
         endId: String
     ): List<String> {
         if (startId == endId) return listOf(startId)
-        val adj = HashMap<String, MutableList<String>>()
+
+        // Aggregate parallel undirected edges between the same pair
+        val adj = HashMap<String, HashMap<String, Double>>()
         for (e in edges) {
-            adj.getOrPut(e.sourceId) { ArrayList() }.add(e.targetId)
-            adj.getOrPut(e.targetId) { ArrayList() }.add(e.sourceId)
+            if (e.sourceId == e.targetId) continue
+            val w = if (e.weight.isFinite()) e.weight.toDouble().coerceAtLeast(0.05) else 1.0
+            val srcMap = adj.getOrPut(e.sourceId) { HashMap() }
+            srcMap[e.targetId] = (srcMap[e.targetId] ?: 0.0) + w
+            val dstMap = adj.getOrPut(e.targetId) { HashMap() }
+            dstMap[e.sourceId] = (dstMap[e.sourceId] ?: 0.0) + w
         }
-        val prev = HashMap<String, String>()
-        val visited = HashSet<String>()
-        val queue = ArrayDeque<String>()
-        visited.add(startId)
-        queue.addLast(startId)
-        while (queue.isNotEmpty()) {
-            val curr = queue.removeFirst()
-            for (next in adj[curr].orEmpty()) {
-                if (visited.add(next)) {
+        if (startId !in adj || endId !in adj) return emptyList()
+
+        data class HeapEntry(val id: String, val dist: Double) : Comparable<HeapEntry> {
+            override fun compareTo(other: HeapEntry): Int {
+                val c = dist.compareTo(other.dist)
+                return if (c != 0) c else id.compareTo(other.id)
+            }
+        }
+
+        val dist = HashMap<String, Double>(adj.size)
+        val prev = HashMap<String, String>(adj.size)
+        val pq = PriorityQueue<HeapEntry>()
+
+        dist[startId] = 0.0
+        pq.add(HeapEntry(startId, 0.0))
+
+        while (pq.isNotEmpty()) {
+            val (curr, d) = pq.poll() ?: break
+            val bestKnown = dist[curr] ?: Double.POSITIVE_INFINITY
+            if (d > bestKnown + 1e-12) continue
+            if (curr == endId) {
+                val path = ArrayList<String>()
+                var p: String? = endId
+                while (p != null) {
+                    path.add(p)
+                    p = prev[p]
+                }
+                path.reverse()
+                return path
+            }
+            val nbrs = adj[curr] ?: continue
+            for ((next, combinedW) in nbrs) {
+                val stepCost = 1.0 / combinedW.coerceAtLeast(0.05)
+                val nd = d + stepCost
+                val old = dist[next] ?: Double.POSITIVE_INFINITY
+                if (nd + 1e-12 < old || (kotlin.math.abs(nd - old) <= 1e-12 && curr < (prev[next] ?: ""))) {
+                    dist[next] = nd
                     prev[next] = curr
-                    if (next == endId) {
-                        val path = ArrayList<String>()
-                        var p: String? = endId
-                        while (p != null) {
-                            path.add(p)
-                            p = prev[p]
-                        }
-                        path.reverse()
-                        return path
-                    }
-                    queue.addLast(next)
+                    pq.add(HeapEntry(next, nd))
                 }
             }
         }

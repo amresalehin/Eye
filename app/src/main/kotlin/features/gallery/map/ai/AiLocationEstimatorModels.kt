@@ -1,5 +1,6 @@
 package com.amresalehin.emre.gallery.map
 
+import android.content.Context
 import org.osmdroid.util.GeoPoint
 import java.util.Locale
 
@@ -263,6 +264,59 @@ data class AiLocationEstimationOptions(
     val minConfidenceToKeep: Float = 0.35f,
     val allowFileTimeFallback: Boolean = true
 )
+
+/**
+ * SharedPreferences-backed persistence for [AiLocationEstimationOptions] so settings configured
+ * in AI Settings -> AI Location and the Map AI Location drawer stay synchronized across restarts.
+ */
+object AiLocationSettingsStore {
+    private const val PREFS_NAME = "emre_ai_location_settings"
+
+    fun load(context: Context): AiLocationEstimationOptions {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val d = AiLocationEstimationOptions()
+        return AiLocationEstimationOptions(
+            skipScreenshotsAndDownloads = prefs.getBoolean("skip_screenshots_downloads", d.skipScreenshotsAndDownloads),
+            maxTemporalGapMinutes = prefs.getInt("max_temporal_gap_min", d.maxTemporalGapMinutes).coerceIn(30, 720),
+            enableTemporalAnchors = prefs.getBoolean("enable_temporal_anchors", d.enableTemporalAnchors),
+            enableCameraAwarePairing = prefs.getBoolean("enable_camera_aware_pairing", d.enableCameraAwarePairing),
+            enableVisualVpr = prefs.getBoolean("enable_visual_vpr", d.enableVisualVpr),
+            enableOfflineZeroShot = prefs.getBoolean("enable_offline_zero_shot", d.enableOfflineZeroShot),
+            enableOcrClues = prefs.getBoolean("enable_ocr_clues", d.enableOcrClues),
+            enableSocialCooccurrence = prefs.getBoolean("enable_social_cooccurrence", d.enableSocialCooccurrence),
+            enableRoutinePrior = prefs.getBoolean("enable_routine_prior", d.enableRoutinePrior),
+            enableCalendarCrossCheck = prefs.getBoolean("enable_calendar_cross_check", d.enableCalendarCrossCheck),
+            enableVlmReasoning = prefs.getBoolean("enable_vlm_reasoning", d.enableVlmReasoning),
+            vlmOnlyWhenLowConfidence = prefs.getBoolean("vlm_only_low_conf", d.vlmOnlyWhenLowConfidence),
+            enablePhysicsVerification = prefs.getBoolean("enable_physics_verification", d.enablePhysicsVerification),
+            strictPrecisionMode = prefs.getBoolean("strict_precision_mode", d.strictPrecisionMode),
+            minConfidenceToKeep = prefs.getFloat("min_confidence_to_keep", d.minConfidenceToKeep).coerceIn(0.15f, 0.90f),
+            allowFileTimeFallback = prefs.getBoolean("allow_file_time_fallback", d.allowFileTimeFallback)
+        )
+    }
+
+    fun save(context: Context, options: AiLocationEstimationOptions) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean("skip_screenshots_downloads", options.skipScreenshotsAndDownloads)
+            .putInt("max_temporal_gap_min", options.maxTemporalGapMinutes.coerceIn(30, 720))
+            .putBoolean("enable_temporal_anchors", options.enableTemporalAnchors)
+            .putBoolean("enable_camera_aware_pairing", options.enableCameraAwarePairing)
+            .putBoolean("enable_visual_vpr", options.enableVisualVpr)
+            .putBoolean("enable_offline_zero_shot", options.enableOfflineZeroShot)
+            .putBoolean("enable_ocr_clues", options.enableOcrClues)
+            .putBoolean("enable_social_cooccurrence", options.enableSocialCooccurrence)
+            .putBoolean("enable_routine_prior", options.enableRoutinePrior)
+            .putBoolean("enable_calendar_cross_check", options.enableCalendarCrossCheck)
+            .putBoolean("enable_vlm_reasoning", options.enableVlmReasoning)
+            .putBoolean("vlm_only_low_conf", options.vlmOnlyWhenLowConfidence)
+            .putBoolean("enable_physics_verification", options.enablePhysicsVerification)
+            .putBoolean("strict_precision_mode", options.strictPrecisionMode)
+            .putFloat("min_confidence_to_keep", options.minConfidenceToKeep.coerceIn(0.15f, 0.90f))
+            .putBoolean("allow_file_time_fallback", options.allowFileTimeFallback)
+            .apply()
+    }
+}
 
 /**
  * Eligibility verdict preventing screenshots, memes, and messaging downloads from

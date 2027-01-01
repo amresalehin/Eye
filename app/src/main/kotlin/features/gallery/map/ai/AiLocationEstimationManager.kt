@@ -386,8 +386,46 @@ object AiLocationEstimationManager {
         }
     }
 
+    @Volatile
+    private var optionsHydrated = false
+    @Volatile
+    private var lastAppContext: Context? = null
+
+    fun ensureOptionsLoaded(context: Context): AiLocationEstimationOptions {
+        val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        if (!optionsHydrated) {
+            val loaded = runCatching { AiLocationSettingsStore.load(appCtx) }.getOrNull()
+            if (loaded != null) {
+                optionsHydrated = true
+                _batchState.update { it.copy(options = loaded) }
+                return loaded
+            }
+        }
+        return _batchState.value.options
+    }
+
     fun updateOptions(transform: (AiLocationEstimationOptions) -> AiLocationEstimationOptions) {
-        _batchState.update { it.copy(options = transform(it.options)) }
+        optionsHydrated = true
+        var updated: AiLocationEstimationOptions? = null
+        _batchState.update {
+            val next = transform(it.options)
+            updated = next
+            it.copy(options = next)
+        }
+        val ctx = lastAppContext
+        val next = updated
+        if (ctx != null && next != null) {
+            runCatching { AiLocationSettingsStore.save(ctx, next) }
+        }
+    }
+
+    fun updateOptions(context: Context, options: AiLocationEstimationOptions) {
+        val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        optionsHydrated = true
+        runCatching { AiLocationSettingsStore.save(appCtx, options) }
+        _batchState.update { it.copy(options = options) }
     }
 
     fun cancelBatch(context: Context? = null) {

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
@@ -106,6 +107,7 @@ enum class AiSettingsDestination(val title: String) {
     OCR_VLM("Text Recognition (OCR)"),
     GRAPH("Connections"),
     SPEECH("Speech"),
+    AI_LOCATION("AI Location"),
     KNOWLEDGE_INDEXING("Document Indexing")
 }
 
@@ -284,6 +286,14 @@ fun AiSettingsScreen(
                         onClick = { destination = AiSettingsDestination.SPEECH },
                         modifier = Modifier.testTag("ai_nav_speech")
                     )
+                    AiCardDivider()
+                    AiNavRow(
+                        icon = Icons.Outlined.LocationOn,
+                        title = "AI Location",
+                        trailingValue = assignedName(AiFeatureSlot.AI_LOCATION),
+                        onClick = { destination = AiSettingsDestination.AI_LOCATION },
+                        modifier = Modifier.testTag("ai_nav_ai_location")
+                    )
                 }
 
             }
@@ -293,6 +303,7 @@ fun AiSettingsScreen(
             config = config,
             providers = providers,
             providersLoaded = providersLoaded,
+            featureAssignments = featureAssignments,
             prefs = prefs,
             onBack = navigateBack,
             bottomBar = topLevelBottomBar
@@ -365,6 +376,15 @@ fun AiSettingsScreen(
         AiSettingsDestination.SPEECH -> AiSpeechScreen(
             configuredProviders = configuredProviders,
             assignedProviderId = featureAssignments[AiFeatureSlot.SPEECH_TRANSCRIPTION],
+            defaultProvider = defaultProvider,
+            prefs = prefs,
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
+        )
+
+        AiSettingsDestination.AI_LOCATION -> AiLocationScreen(
+            configuredProviders = configuredProviders,
+            assignedProviderId = featureAssignments[AiFeatureSlot.AI_LOCATION],
             defaultProvider = defaultProvider,
             prefs = prefs,
             onBack = navigateBack,
@@ -525,7 +545,8 @@ private fun AiBottomNavigationBar(
         Triple(AiSettingsDestination.BOOKMARKS, "Bookmarks", Icons.Filled.Language),
         Triple(AiSettingsDestination.OCR_VLM, "OCR", Icons.Filled.TextFields),
         Triple(AiSettingsDestination.GRAPH, "Connections", Icons.Outlined.Layers),
-        Triple(AiSettingsDestination.SPEECH, "Speech", Icons.Outlined.Audiotrack)
+        Triple(AiSettingsDestination.SPEECH, "Speech", Icons.Outlined.Audiotrack),
+        Triple(AiSettingsDestination.AI_LOCATION, "Location", Icons.Outlined.LocationOn)
     )
     val navScrollState = rememberScrollState()
     Surface(

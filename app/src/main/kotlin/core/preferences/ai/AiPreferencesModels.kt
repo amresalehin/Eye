@@ -30,8 +30,9 @@ enum class AiFeatureSlot(val key: String, val label: String) {
     RESEARCH("research", "Research"),
     BOOKMARKS("bookmarks", "Bookmarks"),
     OCR_VLM("ocr_deep_read", "Text Recognition (OCR)"),
-    VISUAL_GRAPH("visual_graph", "Graph"),
-    SPEECH_TRANSCRIPTION("speech_transcription", "Speech");
+    VISUAL_GRAPH("visual_graph", "Connections"),
+    SPEECH_TRANSCRIPTION("speech_transcription", "Speech"),
+    AI_LOCATION("ai_location", "AI Location");
 
     companion object {
         fun fromKey(raw: String?): AiFeatureSlot? =

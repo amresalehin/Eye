@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiProviderProfile
 import com.amresalehin.emre.core.preferences.isOllamaEndpoint
 import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
@@ -99,6 +100,7 @@ internal fun AiProvidersScreen(
     config: AiConfig,
     providers: List<AiProviderProfile>,
     providersLoaded: Boolean,
+    featureAssignments: Map<AiFeatureSlot, String> = emptyMap(),
     prefs: PreferencesRepository,
     onBack: () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null
@@ -279,6 +281,115 @@ internal fun AiProvidersScreen(
                                 scope.launch { prefs.selectAiProvider(provider.id) }
                             }
                         )
+                    }
+                }
+            }
+        }
+
+        if (configuredProviders.isNotEmpty()) {
+            val customAssignedCount = remember(featureAssignments, configuredProviders) {
+                AiFeatureSlot.entries.count { slot ->
+                    val id = featureAssignments[slot]
+                    id != null && configuredProviders.any { it.id == id }
+                }
+            }
+            AiCollapsibleCard(
+                title = "Feature Assignments",
+                icon = Icons.Outlined.Tune,
+                summary = if (customAssignedCount > 0) "$customAssignedCount custom" else "All Default",
+                initiallyExpanded = false,
+                modifier = Modifier.testTag("ai_provider_feature_assignments_card")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AiFeatureSlot.entries.forEachIndexed { idx, slot ->
+                        if (idx > 0) AiCardDivider()
+                        var slotMenuExpanded by remember(slot) { mutableStateOf(false) }
+                        val assignedId = featureAssignments[slot]
+                        val assignedProvider = assignedId?.let { id -> configuredProviders.firstOrNull { it.id == id } }
+                        val valueLabel = assignedProvider?.name
+                            ?: defaultProvider?.let { "Default (${it.name})" }
+                            ?: "Default"
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { slotMenuExpanded = true }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = slot.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                                Text(
+                                    text = valueLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (assignedProvider != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowDropDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = slotMenuExpanded,
+                                onDismissRequest = { slotMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = defaultProvider?.let { "Default (${it.name})" } ?: "Default",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                    },
+                                    trailingIcon = if (assignedProvider == null) {
+                                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        slotMenuExpanded = false
+                                        scope.launch { prefs.setAiFeatureProvider(slot, null) }
+                                    }
+                                )
+                                configuredProviders.forEach { provider ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "${provider.name} · ${provider.modelId}",
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                        },
+                                        trailingIcon = if (provider.id == assignedProvider?.id) {
+                                            { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            slotMenuExpanded = false
+                                            scope.launch { prefs.setAiFeatureProvider(slot, provider.id) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

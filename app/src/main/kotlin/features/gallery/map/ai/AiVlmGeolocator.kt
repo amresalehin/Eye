@@ -26,18 +26,22 @@ import java.util.Locale
 object AiVlmGeolocator {
 
     /**
-     * Resolves the best configured vision-capable [AiConfig], preferring [AiFeatureSlot.MEDIA_ANALYSIS]
-     * and falling back to [AiFeatureSlot.ASK_EMRE]. Returns `null` if no AI provider is configured.
+     * Resolves the best configured vision-capable [AiConfig], preferring [AiFeatureSlot.AI_LOCATION],
+     * then [AiFeatureSlot.MEDIA_ANALYSIS], and falling back to [AiFeatureSlot.ASK_EMRE].
+     * Returns `null` if no AI provider is configured.
      */
     suspend fun resolveVisionConfig(context: Context): AiConfig? {
         val prefs = AiPreferencesManager(context.applicationContext)
-        val mediaCfg = runCatching { prefs.currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS) }.getOrNull()
-        if (mediaCfg != null && mediaCfg.enabled && mediaCfg.baseUrl.isNotBlank() && mediaCfg.modelId.isNotBlank()) {
-            return mediaCfg
-        }
-        val askCfg = runCatching { prefs.currentConfigFor(AiFeatureSlot.ASK_EMRE) }.getOrNull()
-        if (askCfg != null && askCfg.enabled && askCfg.baseUrl.isNotBlank() && askCfg.modelId.isNotBlank()) {
-            return askCfg
+        val slots = listOf(
+            AiFeatureSlot.AI_LOCATION,
+            AiFeatureSlot.MEDIA_ANALYSIS,
+            AiFeatureSlot.ASK_EMRE
+        )
+        for (slot in slots) {
+            val cfg = runCatching { prefs.currentConfigFor(slot) }.getOrNull()
+            if (cfg != null && cfg.enabled && cfg.baseUrl.isNotBlank() && cfg.modelId.isNotBlank()) {
+                return cfg
+            }
         }
         return null
     }

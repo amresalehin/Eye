@@ -88,6 +88,9 @@ import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
 import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
 import com.amresalehin.emre.ai.documents.VaultGroundedQaEngine
 import com.amresalehin.emre.ai.documents.KnowledgeFileWatcher
+import com.amresalehin.emre.notes.KnowledgeLinkEvents
+import com.amresalehin.emre.gallery.map.AiLocationEstimationManager
+import com.amresalehin.emre.gallery.map.AiLocationEstimationOptions
 import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
 import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
 import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
@@ -1790,6 +1793,9 @@ internal fun AiKnowledgeIndexingScreen(
     val initial = remember { KnowledgeIndexingSettings.load(context) }
 
     var autoIndexEnabled by remember { mutableStateOf(initial.autoIndexEnabled) }
+    var includeAiDescribedMedia by remember { mutableStateOf(initial.includeAiDescribedMedia) }
+    var includeOcrOrTranscriptOnlyMedia by remember { mutableStateOf(initial.includeOcrOrTranscriptOnlyMedia) }
+    var pdfVisualCaptioningEnabled by remember { mutableStateOf(initial.pdfVisualCaptioningEnabled) }
     var maxFileSizeMb by remember { mutableIntStateOf(initial.maxFileSizeMb) }
     var maxChunks by remember { mutableIntStateOf(initial.maxChunksPerFile) }
     var maxFilesPerPass by remember { mutableIntStateOf(initial.maxFilesPerPass) }
@@ -1856,20 +1862,55 @@ internal fun AiKnowledgeIndexingScreen(
             )
         }
         AiGroupedCard {
-            AiSwitchRow(
-                title = "Auto-Index Documents",
-                checked = autoIndexEnabled,
-                onCheckedChange = { enabled ->
-                    autoIndexEnabled = enabled
-                    KnowledgeIndexingSettings.saveAutoIndexEnabled(context, enabled)
-                    IndexingForegroundService.markAutoTask(context, IndexingForegroundService.TASK_KNOWLEDGE, enabled)
-                    if (enabled) {
-                        KnowledgeFileWatcher.start(context)
-                    } else {
-                        KnowledgeFileWatcher.stop()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AiSwitchRow(
+                    title = "Auto-Index Documents",
+                    checked = autoIndexEnabled,
+                    onCheckedChange = { enabled ->
+                        autoIndexEnabled = enabled
+                        KnowledgeIndexingSettings.saveAutoIndexEnabled(context, enabled)
+                        IndexingForegroundService.markAutoTask(context, IndexingForegroundService.TASK_KNOWLEDGE, enabled)
+                        if (enabled) {
+                            KnowledgeFileWatcher.start(context)
+                        } else {
+                            KnowledgeFileWatcher.stop()
+                        }
                     }
-                }
-            )
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Include AI-Described Media",
+                    checked = includeAiDescribedMedia,
+                    onCheckedChange = { enabled ->
+                        includeAiDescribedMedia = enabled
+                        KnowledgeIndexingSettings.saveIncludeAiDescribedMedia(context, enabled)
+                        UnifiedKnowledgeIndexer.invalidateCountCache()
+                        KnowledgeLinkEvents.notifyChanged()
+                        docRefreshTick++
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Include OCR & Transcript Media",
+                    checked = includeOcrOrTranscriptOnlyMedia,
+                    onCheckedChange = { enabled ->
+                        includeOcrOrTranscriptOnlyMedia = enabled
+                        KnowledgeIndexingSettings.saveIncludeOcrOrTranscriptOnlyMedia(context, enabled)
+                        UnifiedKnowledgeIndexer.invalidateCountCache()
+                        KnowledgeLinkEvents.notifyChanged()
+                        docRefreshTick++
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "PDF Visual Captioning",
+                    checked = pdfVisualCaptioningEnabled,
+                    onCheckedChange = { enabled ->
+                        pdfVisualCaptioningEnabled = enabled
+                        KnowledgeIndexingSettings.savePdfVisualCaptioningEnabled(context, enabled)
+                    }
+                )
+            }
         }
         AiCollapsibleCard(
             title = "Document Splitting & Limits",
@@ -2899,4 +2940,123 @@ private object RerankerDownloadSession {
     val state: StateFlow<RerankerDownloadState> = _state.asStateFlow()
     val current: RerankerDownloadState get() = _state.value
     fun update(transform: (RerankerDownloadState) -> RerankerDownloadState) = _state.update(transform)
+}
+
+@Composable
+internal fun AiLocationScreen(
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
+) {
+    val context = LocalContext.current
+    var options by remember { mutableStateOf(AiLocationEstimationManager.ensureOptionsLoaded(context)) }
+
+    fun update(transform: (AiLocationEstimationOptions) -> AiLocationEstimationOptions) {
+        val next = transform(options)
+        options = next
+        AiLocationEstimationManager.updateOptions(context, next)
+    }
+
+    AiScreenScaffold(title = "AI Location", onBack = onBack, bottomBar = bottomBar) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.AI_LOCATION,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs
+        )
+
+        AiSectionLabel("Signals & Vision")
+        AiGroupedCard {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AiSwitchRow(
+                    title = "Vision AI Reasoning",
+                    checked = options.enableVlmReasoning,
+                    onCheckedChange = { enabled -> update { it.copy(enableVlmReasoning = enabled) } }
+                )
+                if (options.enableVlmReasoning) {
+                    AiCardDivider()
+                    AiSwitchRow(
+                        title = "Vision AI Only on Low Confidence",
+                        checked = options.vlmOnlyWhenLowConfidence,
+                        onCheckedChange = { enabled -> update { it.copy(vlmOnlyWhenLowConfidence = enabled) } }
+                    )
+                }
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Temporal Anchors",
+                    checked = options.enableTemporalAnchors,
+                    onCheckedChange = { enabled -> update { it.copy(enableTemporalAnchors = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Visual Place Recognition",
+                    checked = options.enableVisualVpr,
+                    onCheckedChange = { enabled -> update { it.copy(enableVisualVpr = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Offline GeoNames & CLIP",
+                    checked = options.enableOfflineZeroShot,
+                    onCheckedChange = { enabled -> update { it.copy(enableOfflineZeroShot = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "OCR Place Clues",
+                    checked = options.enableOcrClues,
+                    onCheckedChange = { enabled -> update { it.copy(enableOcrClues = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Social Co-Occurrence",
+                    checked = options.enableSocialCooccurrence,
+                    onCheckedChange = { enabled -> update { it.copy(enableSocialCooccurrence = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Routine Prior",
+                    checked = options.enableRoutinePrior,
+                    onCheckedChange = { enabled -> update { it.copy(enableRoutinePrior = enabled) } }
+                )
+            }
+        }
+
+        AiSectionLabel("Precision & Coverage")
+        AiGroupedCard {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AiSwitchRow(
+                    title = "Physics Verification",
+                    checked = options.enablePhysicsVerification,
+                    onCheckedChange = { enabled -> update { it.copy(enablePhysicsVerification = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Strict Precision Mode",
+                    checked = options.strictPrecisionMode,
+                    onCheckedChange = { enabled -> update { it.copy(strictPrecisionMode = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Allow File-Time Fallback",
+                    checked = options.allowFileTimeFallback,
+                    onCheckedChange = { enabled -> update { it.copy(allowFileTimeFallback = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Skip Screenshots & Downloads",
+                    checked = options.skipScreenshotsAndDownloads,
+                    onCheckedChange = { enabled -> update { it.copy(skipScreenshotsAndDownloads = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Calendar Cross-Check",
+                    checked = options.enableCalendarCrossCheck,
+                    onCheckedChange = { enabled -> update { it.copy(enableCalendarCrossCheck = enabled) } }
+                )
+            }
+        }
+    }
 }

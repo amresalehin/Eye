@@ -47,6 +47,10 @@ import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.people.ui.IndexingCardAction
 import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
@@ -94,6 +98,49 @@ private data class OcrEnrichCounts(
     val enrichedItems: Int = 0
 )
 
+private data class OcrEnrichCardSnapshot(
+    val counts: OcrEnrichCounts = OcrEnrichCounts(),
+    val countsLoaded: Boolean = false,
+    val lastCountsKey: String? = null,
+    val isAiReady: Boolean = false,
+    val readinessLoaded: Boolean = false,
+    val lastReadinessKey: String? = null
+)
+
+private object OcrEnrichCardCache {
+    private val _state = MutableStateFlow(OcrEnrichCardSnapshot())
+    val state: StateFlow<OcrEnrichCardSnapshot> = _state.asStateFlow()
+
+    fun updateCounts(key: String, counts: OcrEnrichCounts) {
+        _state.update {
+            it.copy(
+                counts = counts,
+                countsLoaded = true,
+                lastCountsKey = key
+            )
+        }
+    }
+
+    fun updateReadiness(key: String, isReady: Boolean) {
+        _state.update {
+            it.copy(
+                isAiReady = isReady,
+                readinessLoaded = true,
+                lastReadinessKey = key
+            )
+        }
+    }
+
+    fun clearCounts() {
+        _state.update {
+            it.copy(
+                counts = it.counts.copy(enrichedItems = 0),
+                lastCountsKey = null
+            )
+        }
+    }
+}
+
 /**
  * Minimalist monochrome AI OCR Enrichment card for Indexing Status.
  * Pixel-aligned with OcrIndexingCard, AiIndexingCard, SemanticIndexingCard, KnowledgeVaultIndexingCard,
@@ -111,11 +158,15 @@ fun OcrEnrichCard(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val aiPrefs = remember(context) { PreferencesRepository.getInstance(context) }
-    val aiConfig by remember(aiPrefs) {
+    val aiConfigState by remember(aiPrefs) {
         aiPrefs.aiConfigFor(AiFeatureSlot.OCR_VLM)
-    }.collectAsStateWithLifecycle(initialValue = AiConfig())
-    val allProviders by aiPrefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
-    val featureAssignments by aiPrefs.aiFeatureAssignments.collectAsStateWithLifecycle(initialValue = emptyMap())
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val allProvidersState by aiPrefs.aiProviders.collectAsStateWithLifecycle(initialValue = null)
+    val featureAssignmentsState by aiPrefs.aiFeatureAssignments.collectAsStateWithLifecycle(initialValue = null)
+    val aiConfig = aiConfigState ?: AiConfig()
+    val allProviders = allProvidersState ?: emptyList()
+    val featureAssignments = featureAssignmentsState ?: emptyMap()
+    val prefsHydrated = aiConfigState != null && allProvidersState != null && featureAssignmentsState != null
     val ocrDataVersion by OcrSyncEvents.dataVersion.collectAsStateWithLifecycle()
     val modelInventoryVersion by OcrSyncEvents.modelInventoryVersion.collectAsStateWithLifecycle()
     val restoreVersion by BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
@@ -129,28 +180,45 @@ fun OcrEnrichCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var isResetting by remember { mutableStateOf(false) }
-    var counts by remember { mutableStateOf(OcrEnrichCounts()) }
-    var countsLoaded by remember { mutableStateOf(false) }
-    var isAiReady by remember { mutableStateOf(false) }
+    val cachedSnapshot by OcrEnrichCardCache.state.collectAsStateWithLifecycle()
+    val counts = cachedSnapshot.counts
+    val countsLoaded = cachedSnapshot.countsLoaded
+    val isAiReady = cachedSnapshot.isAiReady
+    val readinessLoaded = cachedSnapshot.readinessLoaded
 
-    LaunchedEffect(context, restoreVersion, refreshTrigger, ocrDataVersion, isTaskActive) {
+    val countsKey = "$restoreVersion|$refreshTrigger|$ocrDataVersion|$isTaskActive"
+    LaunchedEffect(context, countsKey) {
+        val snap = OcrEnrichCardCache.state.value
         // While enrichment is actively running, liveTotal/liveProcessed come from enrichTask;
         // avoid re-querying ocr_results on every single commit.
-        if (isTaskActive && countsLoaded) return@LaunchedEffect
+        if (isTaskActive && snap.countsLoaded) return@LaunchedEffect
+        // Skip redundant DB queries when reopening the screen if nothing invalidated the snapshot.
+        if (snap.countsLoaded && snap.lastCountsKey == countsKey) return@LaunchedEffect
         val (totalEligible, enrichedItems) = withContext(Dispatchers.IO) {
             runCatching { TesseractOcr.countOcrEnrichmentProgress(context) }.getOrDefault(0 to 0)
         }
-        counts = OcrEnrichCounts(
-            totalEligible = totalEligible,
-            enrichedItems = enrichedItems
+        OcrEnrichCardCache.updateCounts(
+            key = countsKey,
+            counts = OcrEnrichCounts(
+                totalEligible = totalEligible,
+                enrichedItems = enrichedItems
+            )
         )
-        countsLoaded = true
     }
 
-    LaunchedEffect(context, aiConfig, allProviders, featureAssignments, modelInventoryVersion, restoreVersion, refreshTrigger) {
-        isAiReady = withContext(Dispatchers.IO) {
+    val readinessKey = if (prefsHydrated) {
+        "${aiConfig.providerId}|${aiConfig.baseUrl}|${aiConfig.modelId}|${aiConfig.isConfigured}|${aiConfig.strictLocalOnly}|${featureAssignments[AiFeatureSlot.OCR_VLM]}|${allProviders.size}|$modelInventoryVersion|$restoreVersion|$refreshTrigger"
+    } else {
+        null
+    }
+    LaunchedEffect(context, readinessKey) {
+        val key = readinessKey ?: return@LaunchedEffect
+        val snap = OcrEnrichCardCache.state.value
+        if (snap.readinessLoaded && snap.lastReadinessKey == key) return@LaunchedEffect
+        val ready = withContext(Dispatchers.IO) {
             AiOcrEnricher.isEnrichmentReady(context)
         }
+        OcrEnrichCardCache.updateReadiness(key = key, isReady = ready)
     }
 
     val configuredProviders = remember(allProviders) {
@@ -233,6 +301,7 @@ fun OcrEnrichCard(
                     append(" failed")
                 }
             }
+            !readinessLoaded -> "Loading…"
             !isAiReady -> "AI not configured"
             liveTotal > 0 -> buildString {
                 append(numberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
@@ -670,6 +739,7 @@ fun OcrEnrichCard(
                             try {
                                 withContext(Dispatchers.IO) {
                                     TesseractOcr.clearEnrichmentResults(context)
+                                    OcrEnrichCardCache.clearCounts()
                                     IndexingForegroundService.clearIdleTaskSnapshot(
                                         context,
                                         IndexingForegroundService.TASK_OCR_ENRICH

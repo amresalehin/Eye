@@ -248,33 +248,27 @@ internal class OcrResultStore(
      * preventing CursorWindow overflow or OOM on large OCR libraries.
      */
     fun countEnrichmentProgress(): Pair<Int, Int> = rwLock.read {
-        val eligibleUris = HashSet<String>()
         readableDatabase.rawQuery(
-            "SELECT DISTINCT media_uri FROM ocr_results " +
-                "WHERE LOWER(COALESCE(engine_id, '')) != 'ai_ocr_enrichment' " +
-                "AND UPPER(COALESCE(status, '')) = 'SUCCESS' " +
-                "AND LENGTH(TRIM(recognized_text)) > 0",
-            null
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { eligibleUris.add(it) }
-            }
-        }
-        if (eligibleUris.isEmpty()) return@read 0 to 0
-        var enrichedCount = 0
-        readableDatabase.rawQuery(
-            "SELECT DISTINCT media_uri FROM ocr_results " +
-                "WHERE LOWER(COALESCE(engine_id, '')) = 'ai_ocr_enrichment' " +
+            "SELECT COUNT(*), COALESCE(SUM(has_enriched), 0) FROM (" +
+                "SELECT media_uri, " +
+                "MAX(CASE WHEN LOWER(COALESCE(engine_id, '')) = 'ai_ocr_enrichment' " +
                 "AND LOWER(COALESCE(language_code, '')) = 'enriched' " +
-                "AND UPPER(COALESCE(status, '')) IN ('SUCCESS', 'EMPTY')",
+                "AND UPPER(COALESCE(status, '')) IN ('SUCCESS', 'EMPTY') THEN 1 ELSE 0 END) AS has_enriched " +
+                "FROM ocr_results " +
+                "WHERE media_uri IS NOT NULL AND media_uri != '' " +
+                "GROUP BY media_uri " +
+                "HAVING MAX(CASE WHEN LOWER(COALESCE(engine_id, '')) != 'ai_ocr_enrichment' " +
+                "AND UPPER(COALESCE(status, '')) = 'SUCCESS' " +
+                "AND LENGTH(TRIM(recognized_text)) > 0 THEN 1 ELSE 0 END) = 1" +
+                ")",
             null
         ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val uri = cursor.getString(0) ?: continue
-                if (uri in eligibleUris) enrichedCount++
+            if (cursor.moveToFirst()) {
+                cursor.getInt(0) to cursor.getInt(1)
+            } else {
+                0 to 0
             }
         }
-        eligibleUris.size to enrichedCount
     }
 
     /**

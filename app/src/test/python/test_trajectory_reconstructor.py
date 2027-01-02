@@ -1330,3 +1330,71 @@ class TrajectoryReconstructorMilitaryGradeTest(unittest.TestCase):
         by_id = {e["id"]: e for e in rep["estimates"]}
         self.assertLess(tr.haversine_m(by_id["phone_photo"]["latitude"], by_id["phone_photo"]["longitude"], 22.5050, 88.3650), 20.0)
         self.assertLess(tr.haversine_m(by_id["dslr_photo"]["latitude"], by_id["dslr_photo"]["longitude"], 22.5120, 88.3650), 20.0)
+
+    def test_reconstruct_polylines_with_activity_types_and_overnight_visit(self):
+        """Polyline export uses ActivityIndex.find_mode, splits at visits, and exports telemetry + overnight visits."""
+        payload = {
+            "semanticSegments": [
+                {
+                    "startTime": "2026-06-10T08:00:00Z",
+                    "endTime": "2026-06-10T09:00:00Z",
+                    "visit": {
+                        "probability": 0.96,
+                        "topCandidate": {
+                            "placeId": "ChIJcafe123",
+                            "semanticType": "INFERRED_WORK",
+                            "placeLocation": {"latLng": "22.5250°, 88.3650°"},
+                            "probability": 0.96,
+                        },
+                    },
+                },
+                {
+                    "startTime": "2026-06-10T09:00:00Z",
+                    "endTime": "2026-06-10T09:20:00Z",
+                    "activity": {
+                        "start": {"latLng": "22.5250°, 88.3650°"},
+                        "end": {"latLng": "22.5650°, 88.3650°"},
+                        "distanceMeters": 4450.0,
+                        "topCandidate": {
+                            "type": "IN_PASSENGER_VEHICLE",
+                            "probability": 0.94,
+                        },
+                    },
+                },
+                {
+                    "startTime": "2026-06-10T22:30:00Z",
+                    "endTime": "2026-06-11T07:30:00Z",
+                    "visit": {
+                        "probability": 0.98,
+                        "topCandidate": {
+                            "placeId": "ChIJhotel456",
+                            "semanticType": "INFERRED_HOME",
+                            "placeLocation": {"latLng": "22.5650°, 88.3650°"},
+                            "probability": 0.98,
+                        },
+                    },
+                },
+            ],
+            "rawSignals": [
+                {
+                    "position": {
+                        "LatLng": f"{22.5250 + i * 0.004:.6f}°, 88.365000°",
+                        "accuracyMeters": 10,
+                        "altitudeMeters": 10.0 + i * 2.5,
+                        "timestamp": f"2026-06-10T09:{i * 2:02d}:00Z",
+                    }
+                }
+                for i in range(11)
+            ],
+        }
+        path = _write_json(self.tmp, "activity_overnight_poly.json", payload)
+        poly = json.loads(tr.reconstruct_trajectory_polylines(path, simplify_epsilon_m=15.0))
+        self.assertTrue(poly["success"], poly.get("error"))
+        self.assertGreaterEqual(len(poly["visits"]), 2)
+        self.assertGreaterEqual(len(poly["segments"]), 1)
+        seg = poly["segments"][0]
+        self.assertEqual(seg.get("activityMode"), "DRIVING")
+        self.assertGreater(seg["distanceMeters"], 3500.0)
+        self.assertGreater(seg["avgSpeedMps"], 2.0)
+        self.assertGreaterEqual(seg["maxSpeedMps"], seg["avgSpeedMps"])
+        self.assertGreater(seg.get("elevationGainMeters", 0.0), 10.0)

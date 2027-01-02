@@ -3148,8 +3148,8 @@ def reconstruct_trajectory_polylines(
         def _compute_elevation_gain_loss(t0: int, t1: int) -> Tuple[Optional[float], Optional[float]]:
             if len(alt_samples) < 2:
                 return None, None
-            lo = bisect_left(alt_samples, (t0, -1e18))
-            hi = bisect_right(alt_samples, (t1, 1e18))
+            lo = bisect.bisect_left(alt_samples, (t0, -1e18))
+            hi = bisect.bisect_right(alt_samples, (t1, 1e18))
             if hi - lo < 2:
                 return None, None
             gain = 0.0
@@ -3261,8 +3261,7 @@ def reconstruct_trajectory_polylines(
         for pts, mode in stitched:
             sub_runs = _split_pts_at_visits(pts, visit_index._visits)
             for run in sub_runs:
-                leg_act = act_index.find((run[0][2] + run[-1][2]) // 2) if act_index is not None else None
-                leg_mode = leg_act.mode if leg_act is not None else None
+                leg_mode = act_index.find_mode((run[0][2] + run[-1][2]) // 2) if act_index is not None else None
                 split_legs.append((run, leg_mode or mode))
 
         out_segments: List[Dict[str, Any]] = []

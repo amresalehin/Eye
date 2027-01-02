@@ -63,6 +63,10 @@ data class VisualGraphUiState(
     val linkFilter: VisualLinkFilter = VisualLinkFilter.SIGNAL,
     /** Empty set means all kinds are visible. */
     val enabledKinds: Set<GraphNodeKind> = emptySet(),
+    val selectedClusterId: Int? = null,
+    val availableClusters: List<VisualGraphCluster> = emptyList(),
+    val selectedKindLabel: String? = null,
+    val availableKindLabels: List<Pair<String, Int>> = emptyList(),
     val selectedFolder: String? = null,
     val availableFolders: List<Pair<String, Int>> = emptyList(),
     val nodes: List<VisualGraphNode> = emptyList(),

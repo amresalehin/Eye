@@ -63,6 +63,9 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
     private var cachedNodeIndexById: Map<String, Int> = emptyMap()
 
     @Volatile
+    private var cachedClusterMembersById: Map<Int, Set<String>> = emptyMap()
+
+    @Volatile
     private var secondaryViewsDirty: Boolean = true
 
     init {
@@ -320,6 +323,18 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(pendingLinkTargetId = null, isLinkingTarget = false) }
     }
 
+    fun selectCluster(clusterId: Int?) {
+        val next = if (_uiState.value.selectedClusterId == clusterId) null else clusterId
+        _uiState.update { it.copy(selectedClusterId = next, pathNodeIds = emptyList(), isPickingPathTarget = false) }
+        recomputeLayoutAsync(fitAfter = true)
+    }
+
+    fun selectKindLabel(label: String?) {
+        val next = if (_uiState.value.selectedKindLabel.equals(label, ignoreCase = true)) null else label
+        _uiState.update { it.copy(selectedKindLabel = next, pathNodeIds = emptyList(), isPickingPathTarget = false) }
+        recomputeLayoutAsync(fitAfter = true)
+    }
+
     fun selectFolder(folder: String?) {
         val next = if (_uiState.value.selectedFolder.equals(folder, ignoreCase = true)) null else folder
         _uiState.update { it.copy(selectedFolder = next, pathNodeIds = emptyList(), isPickingPathTarget = false) }
@@ -340,10 +355,17 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun clearAllFilters() {
         val state = _uiState.value
-        if (state.enabledKinds.isEmpty() && state.selectedFolder == null && state.scope == VisualGraphScope.ALL) return
+        if (state.enabledKinds.isEmpty() &&
+            state.selectedClusterId == null &&
+            state.selectedKindLabel == null &&
+            state.selectedFolder == null &&
+            state.scope == VisualGraphScope.ALL
+        ) return
         _uiState.update {
             it.copy(
                 enabledKinds = emptySet(),
+                selectedClusterId = null,
+                selectedKindLabel = null,
                 selectedFolder = null,
                 scope = VisualGraphScope.ALL,
                 pathNodeIds = emptyList(),
@@ -573,7 +595,16 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
             ensureActive()
             _uiState.update { current ->
                 if (current.clusters.size == clustersSnap.size) {
-                    current.copy(clusters = enrichedClusters, isNamingClusters = false)
+                    val updatedAvailable = if (current.selectedClusterId == null) {
+                        enrichedClusters
+                    } else {
+                        current.availableClusters
+                    }
+                    current.copy(
+                        clusters = enrichedClusters,
+                        availableClusters = updatedAvailable,
+                        isNamingClusters = false
+                    )
                 } else {
                     current.copy(isNamingClusters = false)
                 }
@@ -719,17 +750,27 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
             runCatching { store.loadPinnedPositions(state.layout.name) }.getOrDefault(emptyMap())
         }
         kotlin.coroutines.coroutineContext.ensureActive()
+        val activeClusterMembers = state.selectedClusterId?.let { cachedClusterMembersById[it] }
         val snapshot = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = cachedEntities,
             relations = cachedRelations,
             layout = state.layout,
             enabledKinds = state.enabledKinds,
             folderScope = state.selectedFolder,
+            selectedKindLabel = state.selectedKindLabel,
+            clusterEntityIds = activeClusterMembers,
             focusNodeId = state.selectedNodeId,
             scope = state.scope,
             pinnedPositions = pinnedPositions,
             linkFilter = state.linkFilter
         )
+        if (state.selectedClusterId == null) {
+            val memberMap = HashMap<Int, MutableSet<String>>(snapshot.clusters.size * 2)
+            for (node in snapshot.nodes) {
+                memberMap.getOrPut(node.communityId) { HashSet() }.add(node.id)
+            }
+            cachedClusterMembersById = memberMap
+        }
         kotlin.coroutines.coroutineContext.ensureActive()
         val indexById = HashMap<String, Int>(snapshot.nodes.size * 2)
         for (i in snapshot.nodes.indices) indexById[snapshot.nodes[i].id] = i
@@ -757,11 +798,13 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                 nodes = snapshot.nodes,
                 edges = snapshot.edges,
                 clusters = snapshot.clusters,
+                availableClusters = if (current.selectedClusterId == null) snapshot.clusters else current.availableClusters,
                 pinnedCount = snapshot.nodes.count { it.isPinned },
                 bounds = snapshot.bounds,
                 totalEntityCount = snapshot.totalEntityCount,
                 totalRelationCount = snapshot.totalRelationCount,
                 kindCounts = snapshot.kindCounts,
+                availableKindLabels = snapshot.availableKindLabels,
                 availableFolders = snapshot.availableFolders,
                 selectedNodeId = validSelected,
                 selectedNeighbors = neighbors,

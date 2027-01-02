@@ -455,7 +455,11 @@ fun ConnectionsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center
                         )
-                        if (uiState.enabledKinds.isNotEmpty() || uiState.selectedFolder != null) {
+                        if (uiState.enabledKinds.isNotEmpty() ||
+                            uiState.selectedClusterId != null ||
+                            uiState.selectedKindLabel != null ||
+                            uiState.selectedFolder != null
+                        ) {
                             VisualChoicePill(
                                 label = "Show all",
                                 selected = true,
@@ -546,11 +550,19 @@ fun ConnectionsScreen(
                     }
                 }
 
-                // Outlined Row of Choice Pills: Kind & Project/Folder Scope Filter
-                val availableKinds = remember(uiState.kindCounts) {
-                    GraphNodeKind.entries.filter { (uiState.kindCounts[it] ?: 0) > 0 }
+                // Outlined Row of Choice Pills: Emergent Community Clusters, Emergent Types, Concrete Sources & Folders
+                val availableConcreteKinds = remember(uiState.kindCounts) {
+                    GraphNodeKind.entries.filter { it != GraphNodeKind.CONCEPT && (uiState.kindCounts[it] ?: 0) > 0 }
                 }
-                if (displayOptions.showFilters && (availableKinds.size > 1 || uiState.availableFolders.isNotEmpty())) {
+                val hasEmergentFilters = uiState.availableClusters.size > 1 ||
+                    uiState.availableKindLabels.isNotEmpty() ||
+                    availableConcreteKinds.size > 1 ||
+                    uiState.availableFolders.isNotEmpty()
+                if (displayOptions.showFilters && hasEmergentFilters) {
+                    val isAllSelected = uiState.enabledKinds.isEmpty() &&
+                        uiState.selectedClusterId == null &&
+                        uiState.selectedKindLabel == null &&
+                        uiState.selectedFolder == null
                     CenteredScrollablePillRow(
                         rowModifier = Modifier.testTag("visual_filter_pills_row"),
                         spacing = 4.dp,
@@ -559,10 +571,26 @@ fun ConnectionsScreen(
                     ) {
                         VisualChoicePill(
                             label = "All",
-                            selected = uiState.enabledKinds.isEmpty() && uiState.selectedFolder == null,
+                            selected = isAllSelected,
                             onClick = { viewModel.clearAllFilters() }
                         )
-                        availableKinds.forEach { kind ->
+                        if (uiState.availableClusters.size > 1) {
+                            uiState.availableClusters.forEach { cluster ->
+                                VisualChoicePill(
+                                    label = "${cluster.label} ${cluster.nodeCount}",
+                                    selected = uiState.selectedClusterId == cluster.id,
+                                    onClick = { viewModel.selectCluster(cluster.id) }
+                                )
+                            }
+                        }
+                        uiState.availableKindLabels.forEach { (kindLabel, count) ->
+                            VisualChoicePill(
+                                label = "$kindLabel $count",
+                                selected = uiState.selectedKindLabel.equals(kindLabel, ignoreCase = true),
+                                onClick = { viewModel.selectKindLabel(kindLabel) }
+                            )
+                        }
+                        availableConcreteKinds.forEach { kind ->
                             val count = uiState.kindCounts[kind] ?: 0
                             VisualChoicePill(
                                 label = "${VisualKnowledgeGraphEngine.formatKindLabel(kind)} $count",

@@ -197,29 +197,47 @@ object VisualKnowledgeGraphEngine {
         append("Summarize the overarching themes, how these communities connect through the bridge entities, and any surprising patterns or missing links worth exploring.")
     }
 
+    private val GENERIC_KIND_LABELS = setOf(
+        "concept", "concepts", "entity", "entities", "topic", "topics",
+        "item", "items", "node", "nodes", "other", "general", "misc", "unknown"
+    )
+
     fun buildSnapshot(
         entities: List<GraphEntity>,
         relations: List<GraphRelation>,
         layout: VisualGraphLayout = VisualGraphLayout.FREE,
         enabledKinds: Set<GraphNodeKind>,
         folderScope: String? = null,
+        selectedKindLabel: String? = null,
+        clusterEntityIds: Set<String>? = null,
         focusNodeId: String? = null,
         scope: VisualGraphScope = VisualGraphScope.ALL,
         pinnedPositions: Map<String, Pair<Float, Float>> = emptyMap(),
         linkFilter: VisualLinkFilter = VisualLinkFilter.SIGNAL
     ): VisualGraphSnapshot {
         val kindCounts = LinkedHashMap<GraphNodeKind, Int>()
+        val kindLabelCounts = LinkedHashMap<String, Int>()
         val folderCounts = HashMap<String, Int>()
         val entityFolders = HashMap<String, String?>(entities.size)
 
         for (entity in entities) {
             kindCounts[entity.kind] = (kindCounts[entity.kind] ?: 0) + 1
+            val rawLabel = entity.kindLabel.trim()
+            if (rawLabel.isNotEmpty() && rawLabel.lowercase() !in GENERIC_KIND_LABELS) {
+                val normalized = rawLabel.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+                kindLabelCounts[normalized] = (kindLabelCounts[normalized] ?: 0) + 1
+            }
             val folder = extractFolderScope(entity)
             entityFolders[entity.id] = folder
             if (!folder.isNullOrBlank()) {
                 folderCounts[folder] = (folderCounts[folder] ?: 0) + 1
             }
         }
+
+        val availableKindLabels = kindLabelCounts.entries
+            .filter { it.value >= 2 }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
+            .map { it.key to it.value }
 
         val availableFolders = folderCounts.entries
             .filter { it.value >= 2 }
@@ -235,16 +253,24 @@ object VisualKnowledgeGraphEngine {
                 totalEntityCount = 0,
                 totalRelationCount = 0,
                 kindCounts = kindCounts,
+                availableKindLabels = availableKindLabels,
                 availableFolders = availableFolders
             )
         }
 
-        // 0. Optional Folder/Project Inheritance filter: keep entities in that folder + their 1-hop linked concepts/entities
-        val folderFiltered: List<GraphEntity> = if (folderScope.isNullOrBlank()) {
+        // 0a. Optional Emergent Community Cluster filter
+        val clusterFiltered: List<GraphEntity> = if (clusterEntityIds.isNullOrEmpty()) {
             entities
         } else {
+            entities.filter { it.id in clusterEntityIds || it.id == focusNodeId }
+        }
+
+        // 0b. Optional Folder/Project Inheritance filter: keep entities in that folder + their 1-hop linked entities
+        val folderFiltered: List<GraphEntity> = if (folderScope.isNullOrBlank()) {
+            clusterFiltered
+        } else {
             val directIds = HashSet<String>()
-            for (e in entities) {
+            for (e in clusterFiltered) {
                 if (entityFolders[e.id].equals(folderScope, ignoreCase = true) || e.id == focusNodeId) {
                     directIds.add(e.id)
                 }
@@ -254,15 +280,24 @@ object VisualKnowledgeGraphEngine {
                 if (rel.sourceId in directIds) inheritedIds.add(rel.targetId)
                 if (rel.targetId in directIds) inheritedIds.add(rel.sourceId)
             }
-            entities.filter { it.id in inheritedIds }
+            clusterFiltered.filter { it.id in inheritedIds }
+        }
+
+        // 0c. Optional Emergent KindLabel filter (e.g. Medication, Article, Project)
+        val labelFiltered: List<GraphEntity> = if (selectedKindLabel.isNullOrBlank()) {
+            folderFiltered
+        } else {
+            folderFiltered.filter {
+                it.kindLabel.trim().equals(selectedKindLabel.trim(), ignoreCase = true) || it.id == focusNodeId
+            }
         }
 
         // 1. Filter by enabled kinds (empty set = all kinds enabled)
         val kindFilterActive = enabledKinds.isNotEmpty()
         val filteredByKind = if (!kindFilterActive) {
-            folderFiltered
+            labelFiltered
         } else {
-            folderFiltered.filter { it.kind in enabledKinds || it.id == focusNodeId }
+            labelFiltered.filter { it.kind in enabledKinds || it.id == focusNodeId }
         }
         if (filteredByKind.isEmpty()) {
             return VisualGraphSnapshot(
@@ -273,6 +308,7 @@ object VisualKnowledgeGraphEngine {
                 totalEntityCount = entities.size,
                 totalRelationCount = relations.size,
                 kindCounts = kindCounts,
+                availableKindLabels = availableKindLabels,
                 availableFolders = availableFolders
             )
         }
@@ -520,6 +556,7 @@ object VisualKnowledgeGraphEngine {
             totalEntityCount = entities.size,
             totalRelationCount = relations.size,
             kindCounts = kindCounts,
+            availableKindLabels = availableKindLabels,
             availableFolders = availableFolders,
             clusters = clusters
         )

@@ -83,6 +83,7 @@ data class VisualGraphSnapshot(
     val totalEntityCount: Int,
     val totalRelationCount: Int,
     val kindCounts: Map<GraphNodeKind, Int>,
+    val availableKindLabels: List<Pair<String, Int>> = emptyList(),
     val availableFolders: List<Pair<String, Int>> = emptyList(),
     val clusters: List<VisualGraphCluster> = emptyList()
 )

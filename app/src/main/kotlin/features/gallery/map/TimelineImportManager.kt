@@ -50,6 +50,7 @@ data class TimelineImportSessionState(
     val allowBoundary: Boolean = false,
     val clockOffsetMinutes: Int? = null,
     val selectedDeviceTag: String? = null,
+    val includedFolders: Set<String>? = null,
     val completedApplyEvent: TimelineApplyCompletedEvent? = null
 ) {
     val hasActiveSession: Boolean
@@ -794,7 +795,8 @@ object TimelineImportManager {
     fun startImportFromUri(
         context: Context,
         uri: Uri,
-        media: List<MediaItem>
+        media: List<MediaItem>,
+        includedFolders: Set<String>? = _state.value.includedFolders
     ) {
         val appCtx = context.applicationContext
         val defaults = TimelineGeotagSettings.ensureLoaded(appCtx)
@@ -899,7 +901,8 @@ object TimelineImportManager {
                     useFileTime = defaults.useFileTimeFallback,
                     allowBoundary = defaults.allowBoundaryExtrapolation,
                     manualOffsetMinutes = null,
-                    deviceTag = null
+                    deviceTag = null,
+                    includedFolders = includedFolders
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -921,7 +924,8 @@ object TimelineImportManager {
         useFileTime: Boolean = _state.value.useFileTime,
         allowBoundary: Boolean = _state.value.allowBoundary,
         manualOffsetMinutes: Int? = _state.value.clockOffsetMinutes,
-        deviceTag: String? = _state.value.selectedDeviceTag
+        deviceTag: String? = _state.value.selectedDeviceTag,
+        includedFolders: Set<String>? = _state.value.includedFolders
     ) {
         val path = _state.value.cachePath ?: return
         val appCtx = context.applicationContext
@@ -934,6 +938,7 @@ object TimelineImportManager {
                 allowBoundary = allowBoundary,
                 clockOffsetMinutes = manualOffsetMinutes,
                 selectedDeviceTag = deviceTag,
+                includedFolders = includedFolders,
                 statusMessage = "Inspecting Timeline backup…"
             )
         }
@@ -946,7 +951,8 @@ object TimelineImportManager {
                     useFileTime = useFileTime,
                     allowBoundary = allowBoundary,
                     manualOffsetMinutes = manualOffsetMinutes,
-                    deviceTag = deviceTag
+                    deviceTag = deviceTag,
+                    includedFolders = includedFolders
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -969,7 +975,8 @@ object TimelineImportManager {
         useFileTime: Boolean,
         allowBoundary: Boolean,
         manualOffsetMinutes: Int?,
-        deviceTag: String?
+        deviceTag: String?,
+        includedFolders: Set<String>? = null
     ) {
         val isGpx = path.endsWith(".gpx", ignoreCase = true)
         _state.update { it.copy(statusMessage = if (isGpx) "Reading GPX track…" else "Inspecting Timeline backup…") }
@@ -996,6 +1003,7 @@ object TimelineImportManager {
             clockOffsetSeconds = manualOffsetMinutes?.let { it * 60L },
             autoSolveClockOffset = manualOffsetMinutes == null,
             deviceTag = deviceTag,
+            includedFolders = includedFolders,
             allowFileTimeFallback = useFileTime
         )
         val report = TrajectoryLocationEstimator.estimateMissingMediaLocations(

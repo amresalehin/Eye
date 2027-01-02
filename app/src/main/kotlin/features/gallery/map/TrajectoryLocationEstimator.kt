@@ -67,6 +67,7 @@ data class TrajectoryEstimationOptions(
     val clockOffsetSeconds: Long? = null,
     val autoSolveClockOffset: Boolean = true,
     val deviceTag: String? = null,
+    val includedFolders: Set<String>? = null,
     val allowFileTimeFallback: Boolean = false,
     val skipNonCameraMedia: Boolean = true,
     val enablePhysicsVerification: Boolean = true
@@ -365,10 +366,15 @@ object TrajectoryLocationEstimator {
         allowFileTimeFallback: Boolean = false,
         context: Context? = null,
         skipNonCameraMedia: Boolean = false,
-        cameraClockOffsetsSecByUri: Map<String, Long> = emptyMap()
+        cameraClockOffsetsSecByUri: Map<String, Long> = emptyMap(),
+        includedFolders: Set<String>? = null
     ): List<TrajectoryQuery> {
         val queries = ArrayList<TrajectoryQuery>()
         for (item in mediaItems) {
+            if (includedFolders != null) {
+                val folderKey = item.relativePath.trim().trimEnd('/').ifBlank { "Root" }
+                if (folderKey !in includedFolders) continue
+            }
             val existing = cachedLocations[item.uri]?.point
             if (existing != null && !(existing.latitude == 0.0 && existing.longitude == 0.0)) {
                 continue
@@ -916,7 +922,8 @@ object TrajectoryLocationEstimator {
             allowFileTimeFallback = options.allowFileTimeFallback,
             context = context,
             skipNonCameraMedia = options.skipNonCameraMedia,
-            cameraClockOffsetsSecByUri = cameraOffsetsSecByUri
+            cameraClockOffsetsSecByUri = cameraOffsetsSecByUri,
+            includedFolders = options.includedFolders
         )
         if (queries.isEmpty()) {
             return@withContext TrajectoryEstimationReport(

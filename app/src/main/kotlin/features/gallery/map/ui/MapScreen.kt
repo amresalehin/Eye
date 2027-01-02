@@ -333,6 +333,17 @@ fun PhotoMapScreen(
     var selectedTab by rememberSaveable { mutableStateOf(PhotoMapTab.EXPLORE) }
     val aiBatchState by AiLocationEstimationManager.batchState.collectAsStateWithLifecycle()
     var isDrawerExpanded by rememberSaveable { mutableStateOf(false) }
+    var drawerHeightFraction by rememberSaveable { mutableStateOf(0.46f) }
+    var isDraggingDrawer by remember { mutableStateOf(false) }
+    LaunchedEffect(isDrawerExpanded) {
+        if (!isDraggingDrawer) {
+            if (isDrawerExpanded && drawerHeightFraction < 0.92f) {
+                drawerHeightFraction = 1f
+            } else if (!isDrawerExpanded && drawerHeightFraction >= 0.92f) {
+                drawerHeightFraction = 0.46f
+            }
+        }
+    }
     var selectedMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(selectedTab) {
@@ -387,6 +398,7 @@ fun PhotoMapScreen(
     }
     var timelineMediaScope by remember { mutableStateOf(TimelineMediaScope.ALL) }
     var timelineSelectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hasCustomizedTimelineFolders by remember { mutableStateOf(false) }
     var timelineExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var timelineMaxGapMinutes by rememberSaveable { mutableIntStateOf(120) }
     var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -458,10 +470,12 @@ fun PhotoMapScreen(
             syncedFoldersForReport = report
             timelineExcludedIds = emptySet()
             timelinePlaceNames = emptyMap()
-            val matchedFolders = report.estimates.mapNotNullTo(LinkedHashSet()) { est ->
-                mediaByUri[est.id]?.let { normalizeTimelineFolder(it.relativePath) }
+            if (!hasCustomizedTimelineFolders) {
+                val matchedFolders = report.estimates.mapNotNullTo(LinkedHashSet()) { est ->
+                    mediaByUri[est.id]?.let { normalizeTimelineFolder(it.relativePath) }
+                }
+                timelineSelectedFolders = matchedFolders
             }
-            timelineSelectedFolders = matchedFolders
         }
     }
 
@@ -536,7 +550,8 @@ fun PhotoMapScreen(
         useFileTime: Boolean = timelineUseFileTime,
         allowBoundary: Boolean = timelineAllowBoundary,
         manualOffsetMinutes: Int? = timelineClockOffsetMinutes,
-        deviceTag: String? = timelineSelectedDeviceTag
+        deviceTag: String? = timelineSelectedDeviceTag,
+        includedFolders: Set<String>? = if (hasCustomizedTimelineFolders) timelineSelectedFolders else null
     ) {
         TimelineImportManager.rerunEstimation(
             context = context,
@@ -544,7 +559,8 @@ fun PhotoMapScreen(
             useFileTime = useFileTime,
             allowBoundary = allowBoundary,
             manualOffsetMinutes = manualOffsetMinutes,
-            deviceTag = deviceTag
+            deviceTag = deviceTag,
+            includedFolders = includedFolders
         )
     }
 
@@ -556,7 +572,8 @@ fun PhotoMapScreen(
         TimelineImportManager.startImportFromUri(
             context = context,
             uri = uri,
-            media = media
+            media = media,
+            includedFolders = if (hasCustomizedTimelineFolders) timelineSelectedFolders else null
         )
     }
 
@@ -1127,16 +1144,21 @@ fun PhotoMapScreen(
         }
     }
 
-    val timelineFolderOptions = remember(timelineReport, mediaByUri) {
+    val timelineFolderOptions = remember(timelineReport, media, mediaByUri, timelineSession.includedFolders) {
         val estimates = timelineReport?.estimates.orEmpty()
-        if (estimates.isEmpty()) return@remember emptyList()
+        if (estimates.isEmpty() && media.isEmpty()) return@remember emptyList()
         val counts = LinkedHashMap<String, Int>()
+        media.forEach { item ->
+            val folder = normalizeTimelineFolder(item.relativePath)
+            if (folder !in counts) counts[folder] = 0
+        }
         estimates.forEach { est ->
             val item = mediaByUri[est.id] ?: return@forEach
             val folder = normalizeTimelineFolder(item.relativePath)
             counts[folder] = (counts[folder] ?: 0) + 1
         }
         counts.entries
+            .filter { it.value > 0 || timelineSession.includedFolders != null }
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
             .map { (path, count) ->
                 TimelineFolderOption(
@@ -1508,13 +1530,21 @@ fun PhotoMapScreen(
     }
 
     val density = LocalDensity.current
-    var collapsedDrawerHeightPx by remember { mutableIntStateOf(0) }
-    val effectiveExpanded = isDrawerExpanded && placeEditor == null
-    val expansionFraction by animateFloatAsState(
-        targetValue = if (effectiveExpanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
-        label = "photo_map_drawer_expansion"
+    val targetDrawerFraction = if (placeEditor != null) {
+        0.46f
+    } else {
+        drawerHeightFraction.coerceIn(0.16f, 1f)
+    }
+    val animatedDrawerFraction by animateFloatAsState(
+        targetValue = targetDrawerFraction,
+        animationSpec = spring(dampingRatio = 0.95f, stiffness = 460f),
+        label = "photo_map_drawer_fraction"
     )
+    val liveDrawerFraction = if (isDraggingDrawer && placeEditor == null) {
+        targetDrawerFraction
+    } else {
+        animatedDrawerFraction
+    }
 
     Box(
         Modifier.fillMaxSize()
@@ -1523,16 +1553,34 @@ fun PhotoMapScreen(
             .navigationBarsPadding()
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val collapsedDrawerHeight = with(density) {
-                if (collapsedDrawerHeightPx > 0) collapsedDrawerHeightPx.toDp()
-                else (maxHeight * 0.46f).coerceAtLeast(220.dp)
+            val maxHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+            val collapsedDrawerHeight = (maxHeight * 0.46f).coerceAtLeast(220.dp)
+            val drawerHeight = if (placeEditor != null) {
+                collapsedDrawerHeight
+            } else {
+                (maxHeight * liveDrawerFraction).coerceIn(112.dp, maxHeight)
             }
-            val clampedExpansion = expansionFraction.coerceIn(0f, 1f)
-            val drawerHeight = lerp(collapsedDrawerHeight, maxHeight, clampedExpansion).coerceAtLeast(0.dp)
-            val horizontalPadding = lerp(16.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
-            val topPadding = lerp(6.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
-            val bottomPadding = lerp(12.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
-            val cornerRadius = lerp(20.dp, 0.dp, clampedExpansion).coerceAtLeast(0.dp)
+            val fullScreenBlend = ((liveDrawerFraction - 0.86f) / 0.14f).coerceIn(0f, 1f)
+            val horizontalPadding = lerp(16.dp, 0.dp, fullScreenBlend).coerceAtLeast(0.dp)
+            val topPadding = lerp(6.dp, 0.dp, fullScreenBlend).coerceAtLeast(0.dp)
+            val bottomPadding = lerp(12.dp, 0.dp, fullScreenBlend).coerceAtLeast(0.dp)
+            val cornerRadius = lerp(20.dp, 0.dp, fullScreenBlend).coerceAtLeast(0.dp)
+            val onDrawerDragDelta: (Float) -> Unit = { deltaPx ->
+                isDraggingDrawer = true
+                val next = (drawerHeightFraction - (deltaPx / maxHeightPx)).coerceIn(0.16f, 1f)
+                drawerHeightFraction = next
+                isDrawerExpanded = next >= 0.92f
+            }
+            val onDrawerDragEnd: () -> Unit = {
+                isDraggingDrawer = false
+                val snapped = when {
+                    drawerHeightFraction >= 0.92f -> 1f
+                    drawerHeightFraction <= 0.21f -> 0.18f
+                    else -> drawerHeightFraction
+                }
+                drawerHeightFraction = snapped
+                isDrawerExpanded = snapped >= 0.92f
+            }
 
             Column(Modifier.fillMaxSize()) {
                 PhotoMapTopBar(
@@ -1715,13 +1763,15 @@ fun PhotoMapScreen(
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
 
+                        val mapBottomSpacerHeight = if (placeEditor != null) {
+                            collapsedDrawerHeight
+                        } else {
+                            drawerHeight.coerceAtMost(collapsedDrawerHeight)
+                        }
                         Spacer(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
-                                .onSizeChanged { size ->
-                                    if (size.height > 0) collapsedDrawerHeightPx = size.height
-                                }
+                                .height(mapBottomSpacerHeight)
                         )
                     }
                 }
@@ -1877,8 +1927,22 @@ fun PhotoMapScreen(
                             }
                         },
                         isExpanded = isDrawerExpanded,
-                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
-                        onSetExpanded = { isDrawerExpanded = it },
+                        onToggleExpand = {
+                            if (drawerHeightFraction < 0.30f) {
+                                drawerHeightFraction = 0.46f
+                                isDrawerExpanded = false
+                            } else {
+                                val nextExpanded = !isDrawerExpanded
+                                isDrawerExpanded = nextExpanded
+                                drawerHeightFraction = if (nextExpanded) 1f else 0.46f
+                            }
+                        },
+                        onSetExpanded = { expanded ->
+                            isDrawerExpanded = expanded
+                            drawerHeightFraction = if (expanded) 1f else 0.46f
+                        },
+                        onDragResizeDelta = onDrawerDragDelta,
+                        onDragResizeEnd = onDrawerDragEnd,
                         cornerRadius = cornerRadius,
                         outerPadding = drawerPadding,
                         modifier = drawerModifier
@@ -1929,8 +1993,22 @@ fun PhotoMapScreen(
                         onEditPlace = startEditingPlace,
                         onDeletePlace = deleteCustomPlaceWithUndo,
                         isExpanded = isDrawerExpanded,
-                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
-                        onSetExpanded = { isDrawerExpanded = it },
+                        onToggleExpand = {
+                            if (drawerHeightFraction < 0.30f) {
+                                drawerHeightFraction = 0.46f
+                                isDrawerExpanded = false
+                            } else {
+                                val nextExpanded = !isDrawerExpanded
+                                isDrawerExpanded = nextExpanded
+                                drawerHeightFraction = if (nextExpanded) 1f else 0.46f
+                            }
+                        },
+                        onSetExpanded = { expanded ->
+                            isDrawerExpanded = expanded
+                            drawerHeightFraction = if (expanded) 1f else 0.46f
+                        },
+                        onDragResizeDelta = onDrawerDragDelta,
+                        onDragResizeEnd = onDrawerDragEnd,
                         cornerRadius = cornerRadius,
                         outerPadding = drawerPadding,
                         modifier = drawerModifier
@@ -2011,16 +2089,29 @@ fun PhotoMapScreen(
                         folderOptions = timelineFolderOptions,
                         selectedFolders = timelineSelectedFolders,
                         onToggleFolder = { folder ->
-                            timelineSelectedFolders = if (folder in timelineSelectedFolders) {
-                                timelineSelectedFolders - folder
-                            } else {
+                            hasCustomizedTimelineFolders = true
+                            val adding = folder !in timelineSelectedFolders
+                            val updated = if (adding) {
                                 timelineSelectedFolders + folder
+                            } else {
+                                timelineSelectedFolders - folder
+                            }
+                            timelineSelectedFolders = updated
+                            val lastComputed = timelineSession.includedFolders
+                            if (adding && timelineCachePath != null && lastComputed != null && folder !in lastComputed) {
+                                runTimelineEstimation(includedFolders = updated)
                             }
                         },
                         onSelectAllFolders = {
-                            timelineSelectedFolders = timelineFolderOptions.mapTo(LinkedHashSet()) { it.folderPath }
+                            hasCustomizedTimelineFolders = true
+                            val allFolders = timelineFolderOptions.mapTo(LinkedHashSet()) { it.folderPath }
+                            timelineSelectedFolders = allFolders
+                            if (timelineCachePath != null && timelineSession.includedFolders != null) {
+                                runTimelineEstimation(includedFolders = allFolders)
+                            }
                         },
                         onClearFolders = {
+                            hasCustomizedTimelineFolders = true
                             timelineSelectedFolders = emptySet()
                         },
                         mediaScope = timelineMediaScope,
@@ -2189,8 +2280,22 @@ fun PhotoMapScreen(
                             }
                         },
                         isExpanded = isDrawerExpanded,
-                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
-                        onSetExpanded = { isDrawerExpanded = it },
+                        onToggleExpand = {
+                            if (drawerHeightFraction < 0.30f) {
+                                drawerHeightFraction = 0.46f
+                                isDrawerExpanded = false
+                            } else {
+                                val nextExpanded = !isDrawerExpanded
+                                isDrawerExpanded = nextExpanded
+                                drawerHeightFraction = if (nextExpanded) 1f else 0.46f
+                            }
+                        },
+                        onSetExpanded = { expanded ->
+                            isDrawerExpanded = expanded
+                            drawerHeightFraction = if (expanded) 1f else 0.46f
+                        },
+                        onDragResizeDelta = onDrawerDragDelta,
+                        onDragResizeEnd = onDrawerDragEnd,
                         cornerRadius = cornerRadius,
                         outerPadding = drawerPadding,
                         modifier = drawerModifier
@@ -2274,8 +2379,22 @@ fun PhotoMapScreen(
                             }
                         },
                         isExpanded = isDrawerExpanded,
-                        onToggleExpand = { isDrawerExpanded = !isDrawerExpanded },
-                        onSetExpanded = { isDrawerExpanded = it },
+                        onToggleExpand = {
+                            if (drawerHeightFraction < 0.30f) {
+                                drawerHeightFraction = 0.46f
+                                isDrawerExpanded = false
+                            } else {
+                                val nextExpanded = !isDrawerExpanded
+                                isDrawerExpanded = nextExpanded
+                                drawerHeightFraction = if (nextExpanded) 1f else 0.46f
+                            }
+                        },
+                        onSetExpanded = { expanded ->
+                            isDrawerExpanded = expanded
+                            drawerHeightFraction = if (expanded) 1f else 0.46f
+                        },
+                        onDragResizeDelta = onDrawerDragDelta,
+                        onDragResizeEnd = onDrawerDragEnd,
                         cornerRadius = cornerRadius,
                         outerPadding = drawerPadding,
                         modifier = drawerModifier

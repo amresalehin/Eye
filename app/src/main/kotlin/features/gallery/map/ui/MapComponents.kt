@@ -753,6 +753,8 @@ fun PhotoMapDetailsCard(
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
     onSetExpanded: (Boolean) -> Unit = {},
+    onDragResizeDelta: ((Float) -> Unit)? = null,
+    onDragResizeEnd: (() -> Unit)? = null,
     cornerRadius: Dp = 20.dp,
     outerPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
     modifier: Modifier = Modifier
@@ -762,6 +764,8 @@ fun PhotoMapDetailsCard(
     val haptic = LocalHapticFeedback.current
     val selectionMode = selectedUris.isNotEmpty()
     val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
+    val latestOnDragResizeDelta = rememberUpdatedState(onDragResizeDelta)
+    val latestOnDragResizeEnd = rememberUpdatedState(onDragResizeEnd)
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val hasActiveFilters = mediaTypeFilter != "all" || selectedYear != null
 
@@ -790,16 +794,28 @@ fun PhotoMapDetailsCard(
                         detectVerticalDragGestures(
                             onDragStart = { cumulativeDrag = 0f },
                             onDragEnd = {
-                                if (cumulativeDrag < -dragThresholdPx) {
+                                val resizeEnd = latestOnDragResizeEnd.value
+                                if (resizeEnd != null) {
+                                    resizeEnd()
+                                } else if (cumulativeDrag < -dragThresholdPx) {
                                     latestOnSetExpanded.value(true)
                                 } else if (cumulativeDrag > dragThresholdPx) {
                                     latestOnSetExpanded.value(false)
                                 }
                                 cumulativeDrag = 0f
                             },
-                            onDragCancel = { cumulativeDrag = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                cumulativeDrag += dragAmount
+                            onDragCancel = {
+                                latestOnDragResizeEnd.value?.invoke()
+                                cumulativeDrag = 0f
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                val resizeDelta = latestOnDragResizeDelta.value
+                                if (resizeDelta != null) {
+                                    change.consume()
+                                    resizeDelta(dragAmount)
+                                } else {
+                                    cumulativeDrag += dragAmount
+                                }
                             }
                         )
                     }
@@ -1207,6 +1223,8 @@ fun PhotoMapPlacesTabContent(
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
     onSetExpanded: (Boolean) -> Unit = {},
+    onDragResizeDelta: ((Float) -> Unit)? = null,
+    onDragResizeEnd: (() -> Unit)? = null,
     cornerRadius: Dp = 20.dp,
     outerPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
     modifier: Modifier = Modifier
@@ -1214,6 +1232,8 @@ fun PhotoMapPlacesTabContent(
     val context = LocalContext.current
     val density = LocalDensity.current
     val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
+    val latestOnDragResizeDelta = rememberUpdatedState(onDragResizeDelta)
+    val latestOnDragResizeEnd = rememberUpdatedState(onDragResizeEnd)
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
     var searchQuery by remember { mutableStateOf("") }
@@ -1275,16 +1295,28 @@ fun PhotoMapPlacesTabContent(
                         detectVerticalDragGestures(
                             onDragStart = { cumulativeDrag = 0f },
                             onDragEnd = {
-                                if (cumulativeDrag < -dragThresholdPx) {
+                                val resizeEnd = latestOnDragResizeEnd.value
+                                if (resizeEnd != null) {
+                                    resizeEnd()
+                                } else if (cumulativeDrag < -dragThresholdPx) {
                                     latestOnSetExpanded.value(true)
                                 } else if (cumulativeDrag > dragThresholdPx) {
                                     latestOnSetExpanded.value(false)
                                 }
                                 cumulativeDrag = 0f
                             },
-                            onDragCancel = { cumulativeDrag = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                cumulativeDrag += dragAmount
+                            onDragCancel = {
+                                latestOnDragResizeEnd.value?.invoke()
+                                cumulativeDrag = 0f
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                val resizeDelta = latestOnDragResizeDelta.value
+                                if (resizeDelta != null) {
+                                    change.consume()
+                                    resizeDelta(dragAmount)
+                                } else {
+                                    cumulativeDrag += dragAmount
+                                }
                             }
                         )
                     }
@@ -2927,6 +2959,8 @@ fun PhotoMapTimelineTabContent(
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
     onSetExpanded: (Boolean) -> Unit = {},
+    onDragResizeDelta: ((Float) -> Unit)? = null,
+    onDragResizeEnd: (() -> Unit)? = null,
     cornerRadius: Dp = 20.dp,
     outerPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
     modifier: Modifier = Modifier
@@ -2936,6 +2970,8 @@ fun PhotoMapTimelineTabContent(
     val haptic = LocalHapticFeedback.current
     val selectionMode = selectedUris.isNotEmpty()
     val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
+    val latestOnDragResizeDelta = rememberUpdatedState(onDragResizeDelta)
+    val latestOnDragResizeEnd = rememberUpdatedState(onDragResizeEnd)
     val dragThresholdPx = with(density) { 40.dp.toPx() }
     val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
 
@@ -3033,16 +3069,28 @@ fun PhotoMapTimelineTabContent(
                         detectVerticalDragGestures(
                             onDragStart = { cumulativeDrag = 0f },
                             onDragEnd = {
-                                if (cumulativeDrag < -dragThresholdPx) {
+                                val resizeEnd = latestOnDragResizeEnd.value
+                                if (resizeEnd != null) {
+                                    resizeEnd()
+                                } else if (cumulativeDrag < -dragThresholdPx) {
                                     latestOnSetExpanded.value(true)
                                 } else if (cumulativeDrag > dragThresholdPx) {
                                     latestOnSetExpanded.value(false)
                                 }
                                 cumulativeDrag = 0f
                             },
-                            onDragCancel = { cumulativeDrag = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                cumulativeDrag += dragAmount
+                            onDragCancel = {
+                                latestOnDragResizeEnd.value?.invoke()
+                                cumulativeDrag = 0f
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                val resizeDelta = latestOnDragResizeDelta.value
+                                if (resizeDelta != null) {
+                                    change.consume()
+                                    resizeDelta(dragAmount)
+                                } else {
+                                    cumulativeDrag += dragAmount
+                                }
                             }
                         )
                     }

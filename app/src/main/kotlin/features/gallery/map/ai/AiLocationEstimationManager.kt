@@ -75,6 +75,8 @@ object AiLocationEstimationManager {
 
     private var batchJob: Job? = null
     private var applyJob: Job? = null
+    private val batchRunSeq = AtomicLong(0L)
+    private val applyRunSeq = AtomicLong(0L)
 
     private fun postProgressNotification(
         context: Context,
@@ -131,7 +133,7 @@ object AiLocationEstimationManager {
     fun startSinglePhotoEstimation(
         context: Context,
         item: MediaItem,
-        options: AiLocationEstimationOptions = _batchState.value.options,
+        options: AiLocationEstimationOptions? = null,
         allMedia: List<MediaItem>? = null
     ) {
         val appCtx = context.applicationContext
@@ -153,26 +155,33 @@ object AiLocationEstimationManager {
             progressPercent = null,
             cancellable = false
         )
+        var launchedJob: Job? = null
         val job = scope.launch {
             try {
+                val effectiveOptions = options ?: ensureOptionsLoaded(appCtx)
                 val result = estimateSinglePhoto(
                     context = appCtx,
                     item = item,
-                    options = options,
+                    options = effectiveOptions,
                     allMedia = allMedia
                 )
                 if (result != null) {
+                    var cacheUpdated = false
                     runCatching {
                         val cache = PhotoMapLocationCache.getInstance(appCtx)
                         val existing = cache.get(uri)
-                        if (existing == null || existing.point == null || existing.isEstimated) {
+                        if (existing == null || existing.point == null || existing.isUnconfirmedAiEstimated) {
                             cache.save(
                                 uri = uri,
                                 point = GeoPoint(result.latitude, result.longitude),
                                 source = "estimated_ai_${result.primarySource.storageKey}",
                                 accuracyMeters = result.cep50Meters
                             )
+                            cacheUpdated = true
                         }
+                    }
+                    if (cacheUpdated) {
+                        PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
                     }
                     val label = result.placeName ?: String.format(java.util.Locale.US, "%.4f, %.4f", result.latitude, result.longitude)
                     updateSingleState(uri) {
@@ -200,10 +209,12 @@ object AiLocationEstimationManager {
                     AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
                 }
             } catch (e: CancellationException) {
-                updateSingleState(uri) {
-                    it.copy(isRunning = false, statusMessage = "Stopped")
+                if (singleJobs[uri] === launchedJob) {
+                    updateSingleState(uri) {
+                        it.copy(isRunning = false, statusMessage = "Stopped")
+                    }
+                    AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
                 }
-                AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
                 throw e
             } catch (e: Exception) {
                 val msg = e.message ?: "Location estimation failed."
@@ -216,9 +227,10 @@ object AiLocationEstimationManager {
                     detail = msg
                 )
             } finally {
-                singleJobs.remove(uri)
+                launchedJob?.let { singleJobs.remove(uri, it) }
             }
         }
+        launchedJob = job
         singleJobs[uri] = job
     }
 
@@ -249,7 +261,7 @@ object AiLocationEstimationManager {
             updateSingleState(uri) { it.copy(isApplying = true, error = null) }
             try {
                 val matches = confirmEstimateAndFindSimilarMatches(appCtx, estimate)
-                PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
+                PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
                 updateSingleState(uri) {
                     it.copy(
                         isApplying = false,
@@ -258,7 +270,9 @@ object AiLocationEstimationManager {
                         statusMessage = "Confirmed as ground-truth anchor"
                     )
                 }
-                onCompleted?.invoke()
+                if (onCompleted != null) {
+                    withContext(Dispatchers.Main.immediate) { onCompleted.invoke() }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -282,6 +296,7 @@ object AiLocationEstimationManager {
             updateSingleState(mediaUri) { it.copy(isPropagating = true, error = null) }
             try {
                 val count = propagateConfirmedLocationToMatches(appCtx, estimate, matches)
+                PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
                 updateSingleState(mediaUri) {
                     it.copy(
                         isPropagating = false,
@@ -289,7 +304,9 @@ object AiLocationEstimationManager {
                         statusMessage = "Applied to $count matching photo${if (count == 1) "" else "s"}"
                     )
                 }
-                onCompleted?.invoke(count)
+                if (onCompleted != null) {
+                    withContext(Dispatchers.Main.immediate) { onCompleted.invoke(count) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -315,12 +332,14 @@ object AiLocationEstimationManager {
                 suppressRadiusMeters = maxOf(UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS, estimate.cep95Meters)
             )
             PhotoMapLocationCache.getInstance(appCtx).deleteBatch(listOf(mediaUri))
-            PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
+            PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
             _singleStates.update { it - mediaUri }
             _batchState.update { state ->
                 state.copy(estimates = state.estimates.filterNot { it.mediaUri == mediaUri })
             }
-            onCompleted?.invoke()
+            if (onCompleted != null) {
+                withContext(Dispatchers.Main.immediate) { onCompleted.invoke() }
+            }
         }
     }
 
@@ -343,7 +362,7 @@ object AiLocationEstimationManager {
                     source = "user_confirmed_ai_cached",
                     accuracyMeters = acc
                 )
-                PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
+                PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
                 UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
                     listOf(
                         UserConfirmedAnchorStore.ConfirmedAnchorRecord(
@@ -358,7 +377,9 @@ object AiLocationEstimationManager {
                     )
                 )
             }
-            onCompleted?.invoke()
+            if (onCompleted != null) {
+                withContext(Dispatchers.Main.immediate) { onCompleted.invoke() }
+            }
         }
     }
 
@@ -384,12 +405,14 @@ object AiLocationEstimationManager {
                 )
             }
             cache.deleteBatch(listOf(mediaUri))
-            PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
+            PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
             _singleStates.update { it - mediaUri }
             _batchState.update { state ->
                 state.copy(estimates = state.estimates.filterNot { it.mediaUri == mediaUri })
             }
-            onCompleted?.invoke()
+            if (onCompleted != null) {
+                withContext(Dispatchers.Main.immediate) { onCompleted.invoke() }
+            }
         }
     }
 
@@ -436,9 +459,10 @@ object AiLocationEstimationManager {
     }
 
     fun cancelBatch(context: Context? = null) {
+        batchRunSeq.incrementAndGet()
         batchJob?.cancel()
         batchJob = null
-        (context ?: lastNotificationContext)?.let {
+        (context ?: lastNotificationContext ?: lastAppContext)?.let {
             AppNotifications.safeCancel(it, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
         }
         _batchState.update {
@@ -455,27 +479,41 @@ object AiLocationEstimationManager {
 
 
     /**
-     * Removes only unconfirmed AI-estimated coordinates from [PhotoMapLocationCache],
-     * preserving all real EXIF GPS entries and user-confirmed ground-truth anchors.
+     * Cancels any in-flight AI location work and removes only unconfirmed AI-estimated
+     * coordinates (`estimated_ai_*`) from [PhotoMapLocationCache], preserving real EXIF GPS,
+     * Timeline-imported locations, and user-confirmed ground-truth anchors.
      */
     suspend fun clearUnconfirmedEstimates(context: Context): Int = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        // Stop any active estimation/apply/background indexing pass so nothing writes back after clear
+        batchRunSeq.incrementAndGet()
+        applyRunSeq.incrementAndGet()
+        batchJob?.cancel()
+        batchJob = null
+        applyJob?.cancel()
+        applyJob = null
+        singleJobs.values.forEach { it.cancel() }
+        singleJobs.clear()
+        PhotoMapBackgroundIndexer.cancelIndexing()
+        AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+
         val cache = PhotoMapLocationCache.getInstance(appCtx)
         val inMemoryUris = _batchState.value.estimates.map { it.mediaUri }.toSet()
         val estimatedUris = cache.loadAll()
-            .filterValues { it.isEstimated }
+            .filterValues { it.isUnconfirmedAiEstimated }
             .keys
         if (estimatedUris.isNotEmpty()) {
             cache.deleteBatch(estimatedUris)
         }
         val clearedUris = estimatedUris + inMemoryUris
-        PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
+        PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
         _singleStates.update { states -> states - clearedUris }
         _batchState.update {
-            it.copy(
-                estimates = emptyList(),
+            AiLocationBatchState(
+                options = it.options,
                 statusMessage = if (clearedUris.isNotEmpty()) {
-                    "Cleared ${clearedUris.size} unconfirmed AI estimates"
+                    "Cleared ${clearedUris.size} unconfirmed AI estimate${if (clearedUris.size == 1) "" else "s"}"
                 } else {
                     "No unconfirmed AI estimates to clear"
                 }
@@ -484,9 +522,16 @@ object AiLocationEstimationManager {
         clearedUris.size
     }
 
-    fun clearResults() {
+    fun clearResults(context: Context? = null) {
+        batchRunSeq.incrementAndGet()
+        applyRunSeq.incrementAndGet()
         batchJob?.cancel()
         batchJob = null
+        applyJob?.cancel()
+        applyJob = null
+        (context ?: lastNotificationContext ?: lastAppContext)?.let {
+            AppNotifications.safeCancel(it, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+        }
         _batchState.update {
             AiLocationBatchState(options = it.options)
         }
@@ -1082,10 +1127,12 @@ object AiLocationEstimationManager {
         mediaItems: List<MediaItem>
     ) {
         val appCtx = context.applicationContext
+        val runToken = batchRunSeq.incrementAndGet()
         batchJob?.cancel()
-        val opts = _batchState.value.options
 
         batchJob = scope.launch {
+            val opts = ensureOptionsLoaded(appCtx)
+            var wroteAnyToCache = false
             try {
                 _batchState.update {
                     it.copy(
@@ -1145,8 +1192,9 @@ object AiLocationEstimationManager {
                 }
 
                 val unlocated = mediaItems.filter { item ->
-                    val pt = cachedLocations[item.uri]?.point
-                    pt == null || (pt.latitude == 0.0 && pt.longitude == 0.0)
+                    val cached = cachedLocations[item.uri]
+                    val pt = cached?.point
+                    pt == null || (pt.latitude == 0.0 && pt.longitude == 0.0) || cached.isUnconfirmedAiEstimated
                 }
 
                 if (unlocated.isEmpty()) {
@@ -1279,7 +1327,11 @@ object AiLocationEstimationManager {
                                         }
                                     }
                                     if (flushChunk != null) {
-                                        runCatching { batchCache.saveBatch(flushChunk!!) }
+                                        runCatching {
+                                            batchCache.saveBatch(flushChunk!!)
+                                            wroteAnyToCache = true
+                                        }
+                                        PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
                                     }
                                 }
                                 val done = processedAtomic.incrementAndGet()
@@ -1324,7 +1376,13 @@ object AiLocationEstimationManager {
                     }
                 }
                 if (remainingWrites != null) {
-                    runCatching { batchCache.saveBatch(remainingWrites) }
+                    runCatching {
+                        batchCache.saveBatch(remainingWrites)
+                        wroteAnyToCache = true
+                    }
+                }
+                if (wroteAnyToCache) {
+                    PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
                 }
 
                 val vlmCalls = vlmCallsAtomic.get()
@@ -1359,7 +1417,12 @@ object AiLocationEstimationManager {
                     detail = finalMessage
                 )
             } catch (e: CancellationException) {
-                AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+                if (wroteAnyToCache) {
+                    PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
+                }
+                if (batchRunSeq.get() == runToken) {
+                    AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+                }
                 throw e
             } catch (e: Exception) {
                 val errMsg = e.message ?: "Location estimation failed"
@@ -1392,6 +1455,7 @@ object AiLocationEstimationManager {
     ) {
         if (estimates.isEmpty()) return
         val appCtx = context.applicationContext
+        val applyToken = applyRunSeq.incrementAndGet()
         applyJob?.cancel()
         applyJob = scope.launch {
             _batchState.update { it.copy(isApplying = true, error = null) }
@@ -1404,8 +1468,10 @@ object AiLocationEstimationManager {
             )
             try {
                 val now = System.currentTimeMillis()
-                val summaryText = if (writeToFileMode == null) {
-                    val cache = PhotoMapLocationCache.getInstance(appCtx)
+                val cache = PhotoMapLocationCache.getInstance(appCtx)
+                val appliedEstimates: List<AiLocationEstimate>
+                val summaryText: String
+                if (writeToFileMode == null) {
                     val entries = estimates.map { est ->
                         est.mediaUri to PhotoMapLocationCache.CachedLocation(
                             point = GeoPoint(est.latitude, est.longitude),
@@ -1414,8 +1480,8 @@ object AiLocationEstimationManager {
                         )
                     }
                     cache.saveBatch(entries)
-                    PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
-                    "Confirmed ${estimates.size} verified location${if (estimates.size == 1) "" else "s"} on map"
+                    appliedEstimates = estimates
+                    summaryText = "Confirmed ${estimates.size} verified location${if (estimates.size == 1) "" else "s"} on map"
                 } else {
                     val converted = estimates.map { it.toEstimatedPhotoLocation() }
                     val applySummary = TrajectoryLocationEstimator.applyEstimatesToMedia(
@@ -1426,29 +1492,51 @@ object AiLocationEstimationManager {
                         writeMode = writeToFileMode,
                         batchSummary = "Apply AI estimated locations"
                     )
-                    "Applied ${applySummary.appliedCount} of ${estimates.size} to metadata"
-                }
-
-                // Promote all user-confirmed items into Ground-Truth Visual Anchor store
-                UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
-                    estimates.map { est ->
-                        UserConfirmedAnchorStore.ConfirmedAnchorRecord(
-                            mediaUri = est.mediaUri,
-                            latitude = est.latitude,
-                            longitude = est.longitude,
-                            accuracyMeters = est.cep50Meters,
-                            placeName = est.placeName,
-                            sourceKey = est.primarySource.storageKey,
-                            confirmedAtMillis = now
+                    val succeededUriSet = applySummary.appliedUris.toSet()
+                    appliedEstimates = estimates.filter { it.mediaUri in succeededUriSet }
+                    if (appliedEstimates.isNotEmpty()) {
+                        cache.saveBatch(
+                            appliedEstimates.map { est ->
+                                est.mediaUri to PhotoMapLocationCache.CachedLocation(
+                                    point = GeoPoint(est.latitude, est.longitude),
+                                    source = "user_confirmed_ai_${est.primarySource.storageKey}",
+                                    accuracyMeters = est.cep50Meters
+                                )
+                            }
                         )
                     }
-                )
+                    summaryText = if (applySummary.appliedCount == 0 && applySummary.failedReasons.isNotEmpty()) {
+                        applySummary.failedReasons.values.first()
+                    } else {
+                        "Applied ${applySummary.appliedCount} of ${estimates.size} to metadata"
+                    }
+                }
 
-                val appliedUris = estimates.map { it.mediaUri }.toSet()
+                // Promote only actually-confirmed items into Ground-Truth Visual Anchor store
+                if (appliedEstimates.isNotEmpty()) {
+                    UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
+                        appliedEstimates.map { est ->
+                            UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                                mediaUri = est.mediaUri,
+                                latitude = est.latitude,
+                                longitude = est.longitude,
+                                accuracyMeters = est.cep50Meters,
+                                placeName = est.placeName,
+                                sourceKey = est.primarySource.storageKey,
+                                confirmedAtMillis = now
+                            )
+                        }
+                    )
+                }
+
+                // Await cache snapshot reload BEFORE removing in-memory estimates or calling onShowOnMap
+                PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
+
+                val appliedUris = appliedEstimates.map { it.mediaUri }.toSet()
                 _batchState.update {
                     it.copy(
                         isApplying = false,
-                        estimates = it.estimates.filterNot { e -> e.mediaUri in appliedUris },
+                        estimates = if (appliedUris.isEmpty()) it.estimates else it.estimates.filterNot { e -> e.mediaUri in appliedUris },
                         lastAppliedSummary = summaryText,
                         statusMessage = summaryText
                     )
@@ -1458,9 +1546,14 @@ object AiLocationEstimationManager {
                     title = "AI Locations Applied",
                     detail = summaryText
                 )
-                onCompleted?.invoke(summaryText)
+                if (onCompleted != null) {
+                    withContext(Dispatchers.Main.immediate) { onCompleted.invoke(summaryText) }
+                }
             } catch (e: CancellationException) {
-                AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+                if (applyRunSeq.get() == applyToken) {
+                    _batchState.update { it.copy(isApplying = false) }
+                    AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+                }
                 throw e
             } catch (e: Exception) {
                 val errMsg = e.message ?: "Failed to apply estimated locations"

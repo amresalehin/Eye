@@ -1090,9 +1090,12 @@ fun PhotoMapScreen(
             }
         }
     }
+    val visibleAiEstimatedMedia = remember(aiEstimatedLocatedMedia, aiExcludedIds) {
+        if (aiExcludedIds.isEmpty()) aiEstimatedLocatedMedia else aiEstimatedLocatedMedia.filterNot { it.first.uri in aiExcludedIds }
+    }
     LaunchedEffect(selectedTab, mapRef, aiBatchState.isRunning) {
         if (selectedTab == PhotoMapTab.AI_ESTIMATE && !aiBatchState.isRunning) {
-            val pts = aiEstimatedLocatedMedia.map { it.second }
+            val pts = visibleAiEstimatedMedia.map { it.second }
             if (pts.isNotEmpty()) {
                 mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
             }
@@ -1115,7 +1118,7 @@ fun PhotoMapScreen(
     }
     val mapLocatedMedia = when {
         selectedTab == PhotoMapTab.TIMELINE && placeEditor == null -> timelineEstimatedLocatedMedia
-        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> if (aiExcludedIds.isEmpty()) aiEstimatedLocatedMedia else aiEstimatedLocatedMedia.filterNot { it.first.uri in aiExcludedIds }
+        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> visibleAiEstimatedMedia
         else -> displayedLocatedMedia
     }
 
@@ -1299,7 +1302,7 @@ fun PhotoMapScreen(
                         }
                     },
                     onFitAiOverlay = {
-                        val pts = aiEstimatedLocatedMedia.map { it.second }
+                        val pts = visibleAiEstimatedMedia.map { it.second }
                         if (pts.isNotEmpty()) {
                             mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
                         }
@@ -1898,11 +1901,14 @@ fun PhotoMapScreen(
                             }
                         },
                         onOpenPhoto = onOpen,
-                        onRefreshMap = { viewModel.loadAndScanMedia(media, forceRescan = false) },
-                        onShowOnMap = {
+                        onRefreshMap = { viewModel.refreshFromCache() },
+                        onShowOnMap = { explicitPoints ->
                             isDrawerExpanded = false
-                            mapRef?.let { map ->
-                                fitPointsToMap(map, aiEstimatedLocatedMedia.map { it.second }, animated = true)
+                            val pts = explicitPoints?.takeIf { it.isNotEmpty() } ?: visibleAiEstimatedMedia.map { it.second }
+                            if (pts.isNotEmpty()) {
+                                mapRef?.let { map ->
+                                    fitPointsToMap(map, pts, animated = true)
+                                }
                             }
                         },
                         onShowMessage = { msg ->

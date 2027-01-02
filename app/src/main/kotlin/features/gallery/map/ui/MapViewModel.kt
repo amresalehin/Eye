@@ -125,6 +125,10 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
         stopObserving()
     }
 
+    fun refreshFromCache() {
+        PhotoMapBackgroundIndexer.refreshFromCache(appContext)
+    }
+
     fun rescanMedia(media: List<MediaItem>) {
         loadAndScanMedia(media, forceRescan = true)
     }

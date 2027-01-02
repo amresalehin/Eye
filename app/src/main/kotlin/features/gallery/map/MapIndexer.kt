@@ -44,9 +44,21 @@ object PhotoMapBackgroundIndexer {
     private var indexingJob: Job? = null
     private var lastSubmittedCount = -1
     private var lastSubmittedFirstUri: String? = null
+    private var lastCompletedCount = -1
+    private var lastCompletedFirstUri: String? = null
 
     private val _snapshot = MutableStateFlow(MapBackgroundIndexSnapshot())
     val snapshot: StateFlow<MapBackgroundIndexSnapshot> = _snapshot.asStateFlow()
+
+    fun cancelIndexing() {
+        synchronized(lock) {
+            indexingJob?.cancel()
+            indexingJob = null
+            _snapshot.update { prev ->
+                if (prev.isIndexing) prev.copy(isIndexing = false, version = prev.version + 1L) else prev
+            }
+        }
+    }
 
     fun resetForRestore() {
         synchronized(lock) {
@@ -54,25 +66,27 @@ object PhotoMapBackgroundIndexer {
             indexingJob = null
             lastSubmittedCount = -1
             lastSubmittedFirstUri = null
+            lastCompletedCount = -1
+            lastCompletedFirstUri = null
             _snapshot.update { prev ->
                 MapBackgroundIndexSnapshot(version = prev.version + 1L)
             }
         }
     }
 
-    fun refreshFromCache(context: Context) {
+    suspend fun refreshFromCacheNow(context: Context) {
         val appContext = context.applicationContext
-        scope.launch {
+        kotlinx.coroutines.withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
             val cached = runCatching {
                 PhotoMapLocationCache.getInstance(appContext).loadAll()
             }.getOrDefault(emptyMap())
             val locatedMap = HashMap<String, GeoPoint>(cached.size)
             val aiMap = HashMap<String, GeoPoint>()
-            var aiCount = 0
+            var unconfirmedAiCount = 0
             for ((uri, entry) in cached) {
                 entry.point?.let { pt ->
                     locatedMap[uri] = pt
-                    if (entry.isEstimated) aiCount++
+                    if (entry.isUnconfirmedAiEstimated) unconfirmedAiCount++
                     if (entry.isAiEstimated) aiMap[uri] = pt
                 }
             }
@@ -80,10 +94,17 @@ object PhotoMapBackgroundIndexer {
                 prev.copy(
                     cachedLocations = locatedMap,
                     aiEstimatedLocations = aiMap,
-                    aiEstimatedCount = aiCount,
+                    aiEstimatedCount = unconfirmedAiCount,
                     version = prev.version + 1L
                 )
             }
+        }
+    }
+
+    fun refreshFromCache(context: Context) {
+        val appContext = context.applicationContext
+        scope.launch {
+            refreshFromCacheNow(appContext)
         }
     }
 
@@ -94,17 +115,36 @@ object PhotoMapBackgroundIndexer {
     ) {
         if (media.isEmpty()) return
         val appContext = context.applicationContext
+        val firstUri = media.firstOrNull()?.uri
+        var shouldJustRefresh = false
         synchronized(lock) {
             if (!forceRescan &&
-                indexingJob?.isActive == true &&
                 media.size == lastSubmittedCount &&
-                media.firstOrNull()?.uri == lastSubmittedFirstUri
+                firstUri == lastSubmittedFirstUri &&
+                indexingJob?.isActive == true
             ) {
                 return
             }
-            lastSubmittedCount = media.size
-            lastSubmittedFirstUri = media.firstOrNull()?.uri
-            indexingJob?.cancel()
+            if (!forceRescan &&
+                media.size == lastCompletedCount &&
+                firstUri == lastCompletedFirstUri
+            ) {
+                shouldJustRefresh = true
+            } else {
+                if (forceRescan) {
+                    lastCompletedCount = -1
+                    lastCompletedFirstUri = null
+                }
+                lastSubmittedCount = media.size
+                lastSubmittedFirstUri = firstUri
+                indexingJob?.cancel()
+            }
+        }
+        if (shouldJustRefresh) {
+            refreshFromCache(appContext)
+            return
+        }
+        synchronized(lock) {
             indexingJob = scope.launch {
                 runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                 val locationCache = PhotoMapLocationCache.getInstance(appContext)
@@ -120,7 +160,7 @@ object PhotoMapBackgroundIndexer {
                 for ((uri, entry) in cached) {
                     entry.point?.let {
                         locatedMap[uri] = it
-                        if (entry.isEstimated) existingAiCount++
+                        if (entry.isUnconfirmedAiEstimated) existingAiCount++
                         if (entry.isAiEstimated) aiEstimatedMap[uri] = it
                     }
                 }
@@ -226,6 +266,10 @@ object PhotoMapBackgroundIndexer {
                 }
 
                 ensureActive()
+                synchronized(lock) {
+                    lastCompletedCount = media.size
+                    lastCompletedFirstUri = firstUri
+                }
                 _snapshot.update { prev ->
                     prev.copy(
                         cachedLocations = HashMap(locatedMap),

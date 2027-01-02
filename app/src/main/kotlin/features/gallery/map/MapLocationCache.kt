@@ -47,6 +47,9 @@ class PhotoMapLocationCache(context: Context) :
                 source == "rts_interpolated" ||
                 source == "rts_boundary"
 
+        val isUnconfirmedAiEstimated: Boolean
+            get() = source.startsWith("estimated_ai_")
+
         val isAiEstimated: Boolean
             get() = source.startsWith("estimated_ai_") ||
                 source.startsWith("user_confirmed_ai_")

@@ -194,6 +194,12 @@ fun LocationEstimationIndexingCard(
     val isActivelyRunning = isTaskActive || isClearing
     val visibleError = batchState.error?.takeIf { it.isNotBlank() && it != dismissedError }
 
+    LaunchedEffect(context) {
+        withContext(Dispatchers.IO) {
+            AiLocationEstimationManager.ensureOptionsLoaded(context)
+        }
+    }
+
     LaunchedEffect(
         media.size,
         refreshTrigger,
@@ -220,7 +226,7 @@ fun LocationEstimationIndexingCard(
                 val pt = loc?.point
                 if (pt == null || (pt.latitude == 0.0 && pt.longitude == 0.0)) {
                     unlocated++
-                } else if (loc.isEstimated) {
+                } else if (loc.isUnconfirmedAiEstimated) {
                     estimated++
                 } else if (loc.source.startsWith("user_confirmed_ai") || item.uri in confirmedUris) {
                     confirmed++
@@ -388,7 +394,7 @@ fun LocationEstimationIndexingCard(
 
                 if (batchState.isRunning) {
                     IconButton(
-                        onClick = { AiLocationEstimationManager.cancelBatch() },
+                        onClick = { AiLocationEstimationManager.cancelBatch(context) },
                         modifier = Modifier
                             .size(34.dp)
                             .testTag("location_stop_button")
@@ -407,11 +413,11 @@ fun LocationEstimationIndexingCard(
                 Surface(
                     onClick = {
                         when {
-                            batchState.isRunning -> AiLocationEstimationManager.cancelBatch()
+                            batchState.isRunning -> AiLocationEstimationManager.cancelBatch(context)
                             else -> startEstimation()
                         }
                     },
-                    enabled = !batchState.isApplying && !isClearing && stats.totalPhotos > 0,
+                    enabled = !batchState.isApplying && !isClearing && !isBgIndexing && stats.totalPhotos > 0,
                     shape = RoundedCornerShape(14.dp),
                     color = if (isActivelyRunning) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -725,7 +731,7 @@ fun LocationEstimationIndexingCard(
                                         label = "Stop",
                                         leadingIcon = Icons.Default.Stop,
                                         isDestructive = true,
-                                        onClick = { AiLocationEstimationManager.cancelBatch() },
+                                        onClick = { AiLocationEstimationManager.cancelBatch(context) },
                                         testTag = "location_action_stop"
                                     )
                                 )
@@ -804,14 +810,17 @@ fun LocationEstimationIndexingCard(
                         if (isClearing) return@TextButton
                         scope.launch {
                             isClearing = true
-                            val removed = AiLocationEstimationManager.clearUnconfirmedEstimates(context)
-                            statusNotice = if (removed > 0) {
-                                "Cleared $removed unconfirmed AI estimates"
-                            } else {
-                                "No unconfirmed AI estimates to clear"
+                            try {
+                                val removed = AiLocationEstimationManager.clearUnconfirmedEstimates(context)
+                                statusNotice = if (removed > 0) {
+                                    "Cleared $removed unconfirmed AI estimate${if (removed == 1) "" else "s"}"
+                                } else {
+                                    "No unconfirmed AI estimates to clear"
+                                }
+                            } finally {
+                                isClearing = false
+                                localRefreshNonce++
                             }
-                            isClearing = false
-                            localRefreshNonce++
                         }
                     }
                 ) {

@@ -322,7 +322,7 @@ fun PhotoMapAiEstimationTabContent(
     onToggleSelect: (String) -> Unit = {},
     onOpenPhoto: (MediaItem) -> Unit,
     onRefreshMap: () -> Unit,
-    onShowOnMap: () -> Unit = {},
+    onShowOnMap: (List<GeoPoint>?) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
@@ -682,6 +682,7 @@ fun PhotoMapAiEstimationTabContent(
                                         }
                                         Button(
                                             onClick = {
+                                                val targetPoints = applicableEstimates.map { GeoPoint(it.latitude, it.longitude) }
                                                 AiLocationEstimationManager.applyEstimates(
                                                     context = context,
                                                     mediaByUri = mediaByUri,
@@ -690,7 +691,7 @@ fun PhotoMapAiEstimationTabContent(
                                                     onCompleted = { msg ->
                                                         onRefreshMap()
                                                         if (effectiveApplyTarget == AiApplyTarget.MAP_ONLY) {
-                                                            onShowOnMap()
+                                                            onShowOnMap(targetPoints)
                                                         }
                                                         onShowMessage(msg)
                                                     }
@@ -1167,6 +1168,7 @@ fun PhotoMapAiEstimationTabContent(
                                 Button(
                                     onClick = {
                                         if (batchState.estimates.isNotEmpty()) {
+                                            val targetPoints = applicableEstimates.map { GeoPoint(it.latitude, it.longitude) }
                                             AiLocationEstimationManager.applyEstimates(
                                                 context = context,
                                                 mediaByUri = mediaByUri,
@@ -1175,13 +1177,13 @@ fun PhotoMapAiEstimationTabContent(
                                                 onCompleted = { msg ->
                                                     onRefreshMap()
                                                     if (effectiveApplyTarget == AiApplyTarget.MAP_ONLY) {
-                                                        onShowOnMap()
+                                                        onShowOnMap(targetPoints)
                                                     }
                                                     onShowMessage(msg)
                                                 }
                                             )
                                         } else if (totalEstimatedCount > 0) {
-                                            onShowOnMap()
+                                            onShowOnMap(null)
                                         }
                                     },
                                     enabled = !batchState.isApplying && !batchState.isRunning &&
@@ -1343,6 +1345,7 @@ private fun AiBatchStatusCard(
                 if (hasClearableEstimates) {
                     OutlinedButton(
                         onClick = onClear,
+                        enabled = !batchState.isApplying,
                         shape = CircleShape,
                         modifier = Modifier.height(44.dp)
                     ) {

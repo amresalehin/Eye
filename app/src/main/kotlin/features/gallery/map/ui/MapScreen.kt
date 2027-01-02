@@ -2267,7 +2267,7 @@ fun PhotoMapScreen(
                             selectedTimelineSegmentStartMs = null
                             selectedTimelineVisitStartMs = null
                             timelineScrubTimestampMs = null
-                            excludedTimelineIds = emptySet()
+                            timelineExcludedIds = emptySet()
                             viewModel.refreshFromCache()
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(

@@ -893,7 +893,7 @@ fun PhotoMapAiEstimationTabContent(
                                                 }
                                             }
                                         }
-                                    } else if (batchEst != null) {
+                                    } else {
                                         Surface(
                                             onClick = { onToggleReviewItem(photo.uri) },
                                             shape = CircleShape,
@@ -919,20 +919,22 @@ fun PhotoMapAiEstimationTabContent(
                                                 }
                                             }
                                         }
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = Color.Black.copy(alpha = 0.62f),
-                                            modifier = Modifier
-                                                .align(Alignment.BottomStart)
-                                                .padding(5.dp)
-                                        ) {
-                                            Text(
-                                                text = batchEst.verificationGrade.badge,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
+                                        if (batchEst != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color.Black.copy(alpha = 0.62f),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = batchEst.verificationGrade.badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1186,37 +1188,6 @@ fun PhotoMapAiEstimationTabContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (hasClearableEstimates && !batchState.isRunning && !batchState.isApplying) {
-                                Surface(
-                                    onClick = clearAllEstimates,
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                                    modifier = Modifier
-                                        .height(40.dp)
-                                        .testTag("photo_map_ai_clear_button")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
-                                        modifier = Modifier.padding(horizontal = 14.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteSweep,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Clear",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            }
                             if (activeCount > 0 || batchState.isApplying) {
                                 val canApplyAi = !batchState.isApplying && !batchState.isRunning &&
                                     !(batchState.estimates.isNotEmpty() && isBlockedForTarget) && activeCount > 0
@@ -1460,7 +1431,9 @@ private fun AiBatchStatusCard(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.height(40.dp)
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("photo_map_ai_clear_button")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

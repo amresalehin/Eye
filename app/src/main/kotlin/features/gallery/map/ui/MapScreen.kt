@@ -2263,6 +2263,18 @@ fun PhotoMapScreen(
                         statusMessage = timelineSession.statusMessage,
                         onCancelWork = {
                             TimelineImportManager.cancelAndClear(context)
+                            selectedTimelineDayKey = null
+                            selectedTimelineSegmentStartMs = null
+                            selectedTimelineVisitStartMs = null
+                            timelineScrubTimestampMs = null
+                            excludedTimelineIds = emptySet()
+                            viewModel.refreshFromCache()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = "Deleted imported timeline",
+                                    duration = SnackbarDuration.Short
+                                )
+                            }
                         },
                         onPickFile = { launchTimelinePicker() },
                         onPickGpxFile = { launchGpxPicker() },

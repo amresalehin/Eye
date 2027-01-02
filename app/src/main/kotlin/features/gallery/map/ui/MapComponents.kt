@@ -3720,13 +3720,85 @@ fun PhotoMapTimelineTabContent(
                                         onClick = onToggleTrajectoryPath,
                                         leadingIcon = if (hasActiveTrajectoryOverlay) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility
                                     )
-                                    if (activeMapOnlyPinCount > 0) {
-                                        PhotoMapFilterChip(
-                                            label = "Clear $activeMapOnlyPinCount",
-                                            selected = false,
-                                            onClick = onClearMapOnlyPins,
-                                            leadingIcon = Icons.Outlined.DeleteSweep
-                                        )
+                                }
+                                if (onCancelWork != null || activeMapOnlyPinCount > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (activeMapOnlyPinCount > 0) {
+                                            Surface(
+                                                onClick = onClearMapOnlyPins,
+                                                enabled = !isApplying,
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                                    .testTag("photo_map_timeline_clear_pins_button")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.DeleteSweep,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Clear pins ($activeMapOnlyPinCount)",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (onCancelWork != null) {
+                                            Surface(
+                                                onClick = onCancelWork,
+                                                enabled = !isApplying,
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(40.dp)
+                                                    .testTag("photo_map_timeline_delete_button")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center,
+                                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.DeleteOutline,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "Delete Timeline",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.error,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3951,35 +4023,6 @@ fun PhotoMapTimelineTabContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (onCancelWork != null && !isApplying) {
-                                        Surface(
-                                            onClick = onCancelWork,
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                                            modifier = Modifier.height(40.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.Center,
-                                                modifier = Modifier.padding(horizontal = 14.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.DeleteSweep,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = "Clear",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            }
-                                        }
-                                    }
                                     val canApply = !isApplying && !isBlockedForTarget && applicableCount > 0
                                     Surface(
                                         onClick = onApplyEstimates,

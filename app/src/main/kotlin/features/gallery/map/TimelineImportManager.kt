@@ -1139,6 +1139,18 @@ object TimelineImportManager {
                     }
                 }
                 runCatching { TrajectoryLocationEstimator.clearPythonParseCache(appCtx) }
+                runCatching {
+                    val cache = PhotoMapLocationCache.getInstance(appCtx)
+                    val timelineUris = cache.loadAll()
+                        .filterValues { entry ->
+                            entry.isEstimated && !entry.isAiEstimated
+                        }
+                        .keys
+                    if (timelineUris.isNotEmpty()) {
+                        cache.deleteBatch(timelineUris)
+                    }
+                    PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
+                }
             }
         }
     }

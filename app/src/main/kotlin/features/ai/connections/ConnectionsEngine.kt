@@ -200,7 +200,7 @@ object VisualKnowledgeGraphEngine {
     fun buildSnapshot(
         entities: List<GraphEntity>,
         relations: List<GraphRelation>,
-        layout: VisualGraphLayout,
+        layout: VisualGraphLayout = VisualGraphLayout.FREE,
         enabledKinds: Set<GraphNodeKind>,
         folderScope: String? = null,
         focusNodeId: String? = null,
@@ -428,8 +428,7 @@ object VisualKnowledgeGraphEngine {
             (base + degFactor * 4.2f).coerceIn(11f, 30f)
         }
 
-        // Deterministic multi-level Leiden community detection BEFORE layout so CLUSTER mode
-        // separates communities while preserving exact emergent metric distances internally.
+        // Deterministic multi-level Leiden community detection for natural community hulls & bridges.
         val communities = ConnectionsCommunityEngine.detectCommunitiesLeiden(n, adjIdx, adjWeights)
         val isBridgeArr = BooleanArray(n)
         for (i in 0 until n) {
@@ -452,36 +451,18 @@ object VisualKnowledgeGraphEngine {
         val xs = FloatArray(n)
         val ys = FloatArray(n)
 
-        when (layout) {
-            VisualGraphLayout.CENTERED -> ConnectionsLayoutAlgorithms.computeForceCentered(
-                n = n,
-                adj = adjIdx,
-                adjWeights = adjWeights,
-                degrees = degrees,
-                levels = levels,
-                radii = radii,
-                xs = xs,
-                ys = ys,
-                communities = communities,
-                separateCommunities = false
-            )
-            VisualGraphLayout.CLUSTER -> ConnectionsLayoutAlgorithms.computeForceCentered(
-                n = n,
-                adj = adjIdx,
-                adjWeights = adjWeights,
-                degrees = degrees,
-                levels = levels,
-                radii = radii,
-                xs = xs,
-                ys = ys,
-                communities = communities,
-                separateCommunities = true
-            )
-            VisualGraphLayout.HIERARCHICAL -> ConnectionsLayoutAlgorithms.computeHierarchical(n, outAdjIdx, adjIdx, inDegree, degrees, xs, ys)
-            VisualGraphLayout.BREADTH_FIRST -> ConnectionsLayoutAlgorithms.computeBreadthFirst(n, levels, degrees, xs, ys)
-            VisualGraphLayout.CONCENTRIC -> ConnectionsLayoutAlgorithms.computeConcentric(n, degrees, levels, rootIdx, xs, ys)
-            VisualGraphLayout.CIRCULAR -> ConnectionsLayoutAlgorithms.computeCircular(n, keptEntities, degrees, xs, ys)
-        }
+        ConnectionsLayoutAlgorithms.computeForceCentered(
+            n = n,
+            adj = adjIdx,
+            adjWeights = adjWeights,
+            degrees = degrees,
+            levels = levels,
+            radii = radii,
+            xs = xs,
+            ys = ys,
+            communities = communities,
+            separateCommunities = false
+        )
 
         var minX = Float.POSITIVE_INFINITY
         var maxX = Float.NEGATIVE_INFINITY
@@ -522,11 +503,7 @@ object VisualKnowledgeGraphEngine {
             )
         }
 
-        val clusters = if (layout == VisualGraphLayout.CENTERED || layout == VisualGraphLayout.CLUSTER) {
-            ConnectionsCommunityEngine.buildCommunityClusters(nodes)
-        } else {
-            emptyList()
-        }
+        val clusters = ConnectionsCommunityEngine.buildCommunityClusters(nodes)
 
         val pad = 48f
         val bounds = if (minX.isFinite() && maxX.isFinite()) {

@@ -858,10 +858,8 @@ fun ConnectionsScreen(
 
     if (showTuneSheet) {
         VisualGraphTuneSheet(
-            layout = uiState.layout,
             linkFilter = uiState.linkFilter,
             displayOptions = displayOptions,
-            onSelectLayout = { viewModel.setLayout(it) },
             onSelectLinkFilter = { viewModel.setLinkFilter(it) },
             onUpdateDisplayOptions = { viewModel.updateDisplayOptions(it) },
             onSetDisplayOptions = { viewModel.setDisplayOptions(it) },

@@ -189,12 +189,6 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun setLayout(layout: VisualGraphLayout) {
-        if (_uiState.value.layout == layout) return
-        _uiState.update { it.copy(layout = layout) }
-        recomputeLayoutAsync(fitAfter = true)
-    }
-
     fun setScope(scope: VisualGraphScope) {
         if (_uiState.value.scope == scope) return
         _uiState.update { it.copy(scope = scope) }

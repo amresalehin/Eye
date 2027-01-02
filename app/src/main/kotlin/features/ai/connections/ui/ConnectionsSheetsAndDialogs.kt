@@ -281,10 +281,8 @@ internal fun VisualTypedManualLinkDialog(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun VisualGraphTuneSheet(
-    layout: VisualGraphLayout,
     linkFilter: VisualLinkFilter,
     displayOptions: VisualGraphDisplayOptions,
-    onSelectLayout: (VisualGraphLayout) -> Unit,
     onSelectLinkFilter: (VisualLinkFilter) -> Unit,
     onUpdateDisplayOptions: ((VisualGraphDisplayOptions) -> VisualGraphDisplayOptions) -> Unit,
     onSetDisplayOptions: (VisualGraphDisplayOptions) -> Unit,
@@ -403,32 +401,6 @@ internal fun VisualGraphTuneSheet(
                             onClick = { onUpdateDisplayOptions { it.copy(showFilters = !it.showFilters) } }
                         )
                     }
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Layout",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FileToolScrollableChoicePillRow(
-                        options = VisualGraphLayout.entries,
-                        selectedOption = layout,
-                        labelFor = { it.label },
-                        onSelect = onSelectLayout
-                    )
                 }
             }
 

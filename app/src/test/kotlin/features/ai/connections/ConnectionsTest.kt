@@ -29,7 +29,7 @@ class VisualKnowledgeGraphEngineTest {
     )
 
     @Test
-    fun allFiveLayoutsProduceFiniteCoordinates() {
+    fun freeLayoutProducesFiniteCoordinates() {
         val entities = sampleEntities()
         val relations = sampleRelations()
         for (layout in VisualGraphLayout.entries) {
@@ -52,7 +52,7 @@ class VisualKnowledgeGraphEngineTest {
         val snap = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = sampleEntities(),
             relations = sampleRelations(),
-            layout = VisualGraphLayout.CENTERED,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = emptySet(),
             folderScope = "Polity"
         )
@@ -71,7 +71,7 @@ class VisualKnowledgeGraphEngineTest {
         val snap = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = sampleEntities(),
             relations = sampleRelations(),
-            layout = VisualGraphLayout.CENTERED,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = setOf(GraphNodeKind.NOTE, GraphNodeKind.CONCEPT, GraphNodeKind.TAG),
             focusNodeId = noteId,
             scope = VisualGraphScope.ONE_HOP
@@ -86,7 +86,7 @@ class VisualKnowledgeGraphEngineTest {
         val snap = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = sampleEntities(),
             relations = sampleRelations(),
-            layout = VisualGraphLayout.CONCENTRIC,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = emptySet(),
             linkFilter = VisualLinkFilter.ALL
         )
@@ -131,7 +131,7 @@ class VisualKnowledgeGraphEngineTest {
         val snap = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = entities,
             relations = relations,
-            layout = VisualGraphLayout.CENTERED,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = emptySet(),
             linkFilter = VisualLinkFilter.ALL
         )
@@ -163,7 +163,7 @@ class VisualKnowledgeGraphEngineTest {
         val snap = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = entities,
             relations = relations,
-            layout = VisualGraphLayout.CENTERED,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = emptySet(),
             linkFilter = VisualLinkFilter.ALL
         )
@@ -218,7 +218,7 @@ class VisualKnowledgeGraphEngineTest {
     }
 
     @Test
-    fun clusterLayoutSeparatesLeidenCommunities() {
+    fun freeLayoutNaturallySeparatesWeaklyBridgedCommunities() {
         val entities = (0 until 10).map { i ->
             GraphEntity("n$i", GraphNodeKind.CONCEPT, "Node $i", "node $i")
         }
@@ -238,7 +238,7 @@ class VisualKnowledgeGraphEngineTest {
         val snap = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = entities,
             relations = relations,
-            layout = VisualGraphLayout.CLUSTER,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = emptySet(),
             linkFilter = VisualLinkFilter.ALL
         )
@@ -291,14 +291,14 @@ class VisualKnowledgeGraphEngineTest {
         val snap1 = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = entities,
             relations = relations,
-            layout = VisualGraphLayout.CENTERED,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = emptySet(),
             linkFilter = VisualLinkFilter.ALL
         )
         val snap2 = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = entities,
             relations = relations,
-            layout = VisualGraphLayout.CENTERED,
+            layout = VisualGraphLayout.FREE,
             enabledKinds = emptySet(),
             linkFilter = VisualLinkFilter.ALL
         )

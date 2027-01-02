@@ -1,16 +1,11 @@
 package com.amresalehin.emre.ai.connections
 
 /**
- * 2D layout algorithms ported from RobRoyce/knowledge's Cytoscape GraphLayouts
- * (`graph.layouts.ts`) into pure native Kotlin for smooth 60/120fps Android Compose Canvas rendering.
+ * Free emergent 2D metric layout driven purely by S_GD2 Metric Stress Minimization
+ * over graph-derived semantic/structural distances (no rigid geometric templates).
  */
 enum class VisualGraphLayout(val label: String) {
-    CENTERED("Centered"),
-    HIERARCHICAL("Hierarchical"),
-    BREADTH_FIRST("Tree"),
-    CONCENTRIC("Concentric"),
-    CIRCULAR("Circular"),
-    CLUSTER("Cluster")
+    FREE("Free")
 }
 
 /**

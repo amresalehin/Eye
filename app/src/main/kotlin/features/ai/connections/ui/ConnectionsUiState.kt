@@ -58,7 +58,7 @@ data class VisualGraphUiState(
     val isLoading: Boolean = true,
     val isComputingLayout: Boolean = false,
     val viewMode: VisualViewMode = VisualViewMode.GRAPH,
-    val layout: VisualGraphLayout = VisualGraphLayout.CENTERED,
+    val layout: VisualGraphLayout = VisualGraphLayout.FREE,
     val scope: VisualGraphScope = VisualGraphScope.ALL,
     val linkFilter: VisualLinkFilter = VisualLinkFilter.SIGNAL,
     /** Empty set means all kinds are visible. */

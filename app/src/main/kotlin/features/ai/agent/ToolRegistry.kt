@@ -123,7 +123,9 @@ object VaultToolRegistry {
             DeepResearchTool(),
             GenerateMermaidDiagramTool(),
             GenerateExcalidrawDiagramTool(),
-            GenerateImageTool()
+            GenerateImageTool(),
+            QueryTimelineJourneyTool(),
+            SyncTimelineVaultJournalsTool()
         ) + EmreAgentTools.allTools() + listOf(EmreWebViewBrowserTool)
     }
 
@@ -970,6 +972,132 @@ object VaultToolRegistry {
                 result.remoteUrl?.let { append(" URL: $it") }
             }
             return ToolExecutionResult(true, detail)
+        }
+    }
+
+    // 19. query_timeline_journey (Offline personal search & Q&A over imported Timeline trips, stops, and visited places)
+    class QueryTimelineJourneyTool : VaultAgentTool {
+        override val name = "query_timeline_journey"
+        override val description = "Search and answer personal questions about where the user was using their imported Google Maps Timeline or GPX journey (trips, stops, visited places, flights, date itineraries, and most-visited places)."
+        override val statusLabel = "Searching Timeline journey…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put(
+                "properties",
+                JSONObject()
+                    .put(
+                        "mode",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "Query mode: 'auto', 'date', 'search', 'top_places', 'trips', or 'summary'.")
+                    )
+                    .put(
+                        "query",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "Optional place name, city, saved place, semantic type (e.g. Home/Work), or travel mode (e.g. flight, driving, train).")
+                    )
+                    .put(
+                        "date",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "Optional exact local date in YYYY-MM-DD format (e.g. '2025-07-14').")
+                    )
+                    .put(
+                        "start_date",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "Optional range start date in YYYY-MM-DD format.")
+                    )
+                    .put(
+                        "end_date",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "Optional range end date in YYYY-MM-DD format.")
+                    )
+                    .put(
+                        "limit",
+                        JSONObject()
+                            .put("type", "integer")
+                            .put("description", "Maximum number of stops/trips to return (default 15, max 50).")
+                    )
+            )
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val mode = args.optString("mode", "auto")
+            val query = args.optString("query", "").takeIf { it.isNotBlank() }
+            val date = args.optString("date", "").takeIf { it.isNotBlank() }
+            val startDate = args.optString("start_date", "").takeIf { it.isNotBlank() }
+            val endDate = args.optString("end_date", "").takeIf { it.isNotBlank() }
+            val limit = args.optInt("limit", 15)
+            val result = com.amresalehin.emre.gallery.map.TimelineJourneyQueryEngine.query(
+                context = context,
+                query = query,
+                date = date,
+                startDate = startDate,
+                endDate = endDate,
+                mode = mode,
+                limit = limit
+            )
+            return ToolExecutionResult(
+                success = true,
+                content = result.summaryMarkdown
+            )
+        }
+    }
+
+    // 20. sync_timeline_journals_to_vault (Generate daily Markdown Journey journals in Emre Vault + chunking + Graph)
+    class SyncTimelineVaultJournalsTool : VaultAgentTool {
+        override val name = "sync_timeline_journals_to_vault"
+        override val description = "Create or update one Markdown Journal file per day from the user's imported Timeline journey inside Emre Vault (journal/timeline/YYYY-MM-DD.md) and feed them into Knowledge Chunking and the Knowledge Graph."
+        override val statusLabel = "Syncing Timeline journals to Vault…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put(
+                "properties",
+                JSONObject()
+                    .put(
+                        "start_date",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "Optional inclusive start date filter (YYYY-MM-DD).")
+                    )
+                    .put(
+                        "end_date",
+                        JSONObject()
+                            .put("type", "string")
+                            .put("description", "Optional inclusive end date filter (YYYY-MM-DD).")
+                    )
+            )
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val startDate = args.optString("start_date", "").takeIf { it.isNotBlank() }
+            val endDate = args.optString("end_date", "").takeIf { it.isNotBlank() }
+            val summary = com.amresalehin.emre.gallery.map.TimelineVaultJournalSync.syncActiveTimelineToVault(
+                context = context,
+                startDate = startDate,
+                endDate = endDate
+            )
+            if (summary.totalDays == 0) {
+                return ToolExecutionResult(
+                    success = false,
+                    content = "No imported Timeline days matched. Import a Google Timeline backup or GPX track in Map -> Timeline first."
+                )
+            }
+            return ToolExecutionResult(
+                success = true,
+                content = "${summary.toCompactStatus()}. Written: ${summary.writtenFiles}, unchanged skipped: ${summary.skippedUnchanged}."
+            )
         }
     }
 }

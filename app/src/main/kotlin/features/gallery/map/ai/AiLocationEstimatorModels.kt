@@ -30,6 +30,12 @@ enum class LocationEvidenceSource(
         baseReliability = 0.86,
         provenanceTier = SignalProvenanceTier.TIER_1_SENSOR
     ),
+    TIMELINE_JOURNEY(
+        shortLabel = "Timeline journey",
+        storageKey = "timeline",
+        baseReliability = 0.85,
+        provenanceTier = SignalProvenanceTier.TIER_1_SENSOR
+    ),
     VISUAL_SIMILARITY(
         shortLabel = "Visual match",
         storageKey = "vpr",
@@ -250,6 +256,7 @@ data class AiLocationEstimationOptions(
     val skipScreenshotsAndDownloads: Boolean = false,
     val maxTemporalGapMinutes: Int = 360,
     val enableTemporalAnchors: Boolean = true,
+    val enableTimelineSignal: Boolean = true,
     val enableCameraAwarePairing: Boolean = true,
     val enableVisualVpr: Boolean = true,
     val enableOfflineZeroShot: Boolean = true,
@@ -263,7 +270,8 @@ data class AiLocationEstimationOptions(
     val strictPrecisionMode: Boolean = false,
     val minConfidenceToKeep: Float = 0.35f,
     val allowFileTimeFallback: Boolean = true,
-    val enableAutoBackgroundEstimation: Boolean = true
+    val enableAutoBackgroundEstimation: Boolean = true,
+    val autoSyncTimelineJournalsToVault: Boolean = true
 )
 
 /**
@@ -280,6 +288,7 @@ object AiLocationSettingsStore {
             skipScreenshotsAndDownloads = prefs.getBoolean("skip_screenshots_downloads", d.skipScreenshotsAndDownloads),
             maxTemporalGapMinutes = prefs.getInt("max_temporal_gap_min", d.maxTemporalGapMinutes).coerceIn(30, 720),
             enableTemporalAnchors = prefs.getBoolean("enable_temporal_anchors", d.enableTemporalAnchors),
+            enableTimelineSignal = prefs.getBoolean("enable_timeline_signal", d.enableTimelineSignal),
             enableCameraAwarePairing = prefs.getBoolean("enable_camera_aware_pairing", d.enableCameraAwarePairing),
             enableVisualVpr = prefs.getBoolean("enable_visual_vpr", d.enableVisualVpr),
             enableOfflineZeroShot = prefs.getBoolean("enable_offline_zero_shot", d.enableOfflineZeroShot),
@@ -293,7 +302,8 @@ object AiLocationSettingsStore {
             strictPrecisionMode = prefs.getBoolean("strict_precision_mode", d.strictPrecisionMode),
             minConfidenceToKeep = prefs.getFloat("min_confidence_to_keep", d.minConfidenceToKeep).coerceIn(0.15f, 0.90f),
             allowFileTimeFallback = prefs.getBoolean("allow_file_time_fallback", d.allowFileTimeFallback),
-            enableAutoBackgroundEstimation = prefs.getBoolean("enable_auto_background_estimation", d.enableAutoBackgroundEstimation)
+            enableAutoBackgroundEstimation = prefs.getBoolean("enable_auto_background_estimation", d.enableAutoBackgroundEstimation),
+            autoSyncTimelineJournalsToVault = prefs.getBoolean("auto_sync_timeline_journals_vault", d.autoSyncTimelineJournalsToVault)
         )
     }
 
@@ -303,6 +313,7 @@ object AiLocationSettingsStore {
             .putBoolean("skip_screenshots_downloads", options.skipScreenshotsAndDownloads)
             .putInt("max_temporal_gap_min", options.maxTemporalGapMinutes.coerceIn(30, 720))
             .putBoolean("enable_temporal_anchors", options.enableTemporalAnchors)
+            .putBoolean("enable_timeline_signal", options.enableTimelineSignal)
             .putBoolean("enable_camera_aware_pairing", options.enableCameraAwarePairing)
             .putBoolean("enable_visual_vpr", options.enableVisualVpr)
             .putBoolean("enable_offline_zero_shot", options.enableOfflineZeroShot)
@@ -317,6 +328,7 @@ object AiLocationSettingsStore {
             .putFloat("min_confidence_to_keep", options.minConfidenceToKeep.coerceIn(0.15f, 0.90f))
             .putBoolean("allow_file_time_fallback", options.allowFileTimeFallback)
             .putBoolean("enable_auto_background_estimation", options.enableAutoBackgroundEstimation)
+            .putBoolean("auto_sync_timeline_journals_vault", options.autoSyncTimelineJournalsToVault)
             .apply()
     }
 

@@ -797,20 +797,24 @@ object AiLocationEstimationManager {
 
     /**
      * Queries the active imported Google Timeline / GPX backup via the IMM-IRLS-RTS smoother
-     * to obtain anisotropic 2D error-ellipse TIER_1_SENSOR signals for direct fusion in [AiLocationFusionEngine].
+     * to obtain provenance-calibrated [LocationEvidenceSource.TIMELINE_JOURNEY] signals for
+     * fusion in [AiLocationFusionEngine] alongside visual, scene, face, OCR, and EXIF signals.
      */
     private suspend fun loadLiveTimelineSignals(
         context: Context,
         candidates: Collection<MediaItem>,
         realAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>,
         customPlaces: List<CustomMapPlace>,
-        allowFileTimeFallback: Boolean
+        allowFileTimeFallback: Boolean,
+        cameraSignatures: Map<String, String> = emptyMap()
     ): Map<String, LocationSignalCandidate> {
         if (candidates.isEmpty()) return emptyMap()
         return runCatching {
             TimelineImportManager.ensureRestoredBlocking(context)
             val state = TimelineImportManager.state.value
-            val cachePath = state.cachePath?.takeIf { it.isNotBlank() } ?: return@runCatching emptyMap()
+            val hasInMemoryJourney = state.trajectoryVisits.isNotEmpty() || state.trajectorySegments.isNotEmpty()
+            val cachePath = state.cachePath?.takeIf { it.isNotBlank() }.orEmpty()
+            if (!hasInMemoryJourney && cachePath.isBlank()) return@runCatching emptyMap()
             val effectiveClockOffset = state.clockOffsetMinutes?.let { it * 60L }
                 ?: state.report?.appliedClockOffsetSeconds?.takeIf { it != 0L }
             TrajectoryLocationEstimator.queryActiveTimelineSignalsForMedia(
@@ -821,7 +825,10 @@ object AiLocationEstimationManager {
                 customPlaces = customPlaces,
                 allowFileTimeFallback = allowFileTimeFallback,
                 deviceTag = state.selectedDeviceTag,
-                clockOffsetSeconds = effectiveClockOffset
+                clockOffsetSeconds = effectiveClockOffset,
+                cameraSignatures = cameraSignatures,
+                inMemoryVisits = state.trajectoryVisits,
+                inMemorySegments = state.trajectorySegments
             )
         }.getOrDefault(emptyMap())
     }
@@ -1220,13 +1227,19 @@ object AiLocationEstimationManager {
         )
         val eligibleUnlocated = unlocated
         if (eligibleUnlocated.isEmpty()) return emptyMap()
-        val liveTimelineSignals = loadLiveTimelineSignals(
-            context = appCtx,
-            candidates = eligibleUnlocated,
-            realAnchors = realAnchors,
-            customPlaces = customPlaces,
-            allowFileTimeFallback = true
-        )
+        val persistedOpts = AiLocationSettingsStore.load(appCtx)
+        val liveTimelineSignals = if (persistedOpts.enableTimelineSignal) {
+            loadLiveTimelineSignals(
+                context = appCtx,
+                candidates = eligibleUnlocated,
+                realAnchors = realAnchors,
+                customPlaces = customPlaces,
+                allowFileTimeFallback = persistedOpts.allowFileTimeFallback,
+                cameraSignatures = cameraSigs
+            )
+        } else {
+            emptyMap()
+        }
 
         val rawVectors = runCatching {
             SemanticEmbeddingStore.getInstance(appCtx)
@@ -1239,6 +1252,7 @@ object AiLocationEstimationManager {
             skipScreenshotsAndDownloads = false,
             maxTemporalGapMinutes = 360,
             enableTemporalAnchors = true,
+            enableTimelineSignal = persistedOpts.enableTimelineSignal,
             enableCameraAwarePairing = true,
             enableVisualVpr = true,
             enableOfflineZeroShot = true,
@@ -1248,7 +1262,7 @@ object AiLocationEstimationManager {
             enablePhysicsVerification = true,
             strictPrecisionMode = false,
             minConfidenceToKeep = 0.45f,
-            allowFileTimeFallback = true
+            allowFileTimeFallback = persistedOpts.allowFileTimeFallback
         )
 
         val newlySaved = Collections.synchronizedMap(HashMap<String, GeoPoint>())
@@ -1272,7 +1286,8 @@ object AiLocationEstimationManager {
                             context = appCtx,
                             item = item,
                             options = offlineStrictOptions,
-                            realAnchors = combinedAnchors,
+                            realAnchors = realAnchors,
+                            physicsAnchors = combinedAnchors,
                             realGeoByUri = realGeoByUri,
                             cameraSignatures = cameraSigs,
                             customPlaces = customPlaces,
@@ -1388,13 +1403,14 @@ object AiLocationEstimationManager {
             null
         }
 
-        val liveTimelineSignals = if (options.enableTemporalAnchors) {
+        val liveTimelineSignals = if (options.enableTimelineSignal) {
             loadLiveTimelineSignals(
                 context = appCtx,
                 candidates = listOf(item),
                 realAnchors = realAnchors,
                 customPlaces = customPlaces,
-                allowFileTimeFallback = options.allowFileTimeFallback
+                allowFileTimeFallback = options.allowFileTimeFallback,
+                cameraSignatures = cameraSigs
             )
         } else emptyMap()
 
@@ -1402,7 +1418,8 @@ object AiLocationEstimationManager {
             context = appCtx,
             item = item,
             options = options,
-            realAnchors = combinedAnchors,
+            realAnchors = realAnchors,
+            physicsAnchors = combinedAnchors,
             realGeoByUri = realGeoByUri,
             cameraSignatures = cameraSigs,
             customPlaces = customPlaces,
@@ -1580,13 +1597,14 @@ object AiLocationEstimationManager {
                 val lastUiEmitMs = AtomicLong(0L)
                 val workers = optimalWorkerCount()
 
-                val liveTimelineSignals = if (opts.enableTemporalAnchors) {
+                val liveTimelineSignals = if (opts.enableTimelineSignal) {
                     loadLiveTimelineSignals(
                         context = appCtx,
                         candidates = candidates,
                         realAnchors = realAnchors,
                         customPlaces = customPlaces,
-                        allowFileTimeFallback = opts.allowFileTimeFallback
+                        allowFileTimeFallback = opts.allowFileTimeFallback,
+                        cameraSignatures = cameraSigs
                     )
                 } else emptyMap()
 
@@ -1602,7 +1620,8 @@ object AiLocationEstimationManager {
                                     context = appCtx,
                                     item = item,
                                     options = opts,
-                                    realAnchors = combinedAnchors,
+                                    realAnchors = realAnchors,
+                                    physicsAnchors = combinedAnchors,
                                     realGeoByUri = realGeoByUri,
                                     cameraSignatures = cameraSigs,
                                     customPlaces = customPlaces,
@@ -1897,6 +1916,7 @@ object AiLocationEstimationManager {
         item: MediaItem,
         options: AiLocationEstimationOptions,
         realAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>,
+        physicsAnchors: List<AiLocationSignalExtractors.RealAnchorRecord> = realAnchors,
         realGeoByUri: Map<String, AiLocationSignalExtractors.RealAnchorRecord>,
         cameraSignatures: Map<String, String>,
         customPlaces: List<CustomMapPlace>,
@@ -1934,17 +1954,19 @@ object AiLocationEstimationManager {
         val appliedClockOffsetMs = targetCamSig?.let { cameraClockOffsetsMs[it] } ?: 0L
         val captureTs = rawCaptureTs?.let { it + appliedClockOffsetMs }
         val regionalPrior = if (allowTemporal) {
-            AiLocationSignalExtractors.findCoarseRegionalPrior(captureTs, realAnchors)
+            AiLocationSignalExtractors.findCoarseRegionalPrior(captureTs, physicsAnchors)
         } else {
             null
         }
 
-        // Signal 0: Live IMM-IRLS-RTS Google Timeline / GPX anisotropic trajectory signal (TIER_1_SENSOR)
-        if (options.enableTemporalAnchors && allowTemporal && timelineSignal != null) {
+        // Signal 0: Provenance-calibrated Timeline Journey signal (strictly camera-eligible items only;
+        // fused alongside visual, scene, face, OCR, and EXIF signals without double-counting)
+        if (options.enableTimelineSignal && eligibility.eligibleForTemporalAndSocial && timelineSignal != null) {
             addIfNotRejected(timelineSignal)
         }
 
-        // Signal 1: Camera-aware, velocity-constrained Temporal Anchors (including Building Entry-Exit Dwell)
+        // Signal 1: Camera-aware, velocity-constrained Temporal Anchors (strictly real EXIF + confirmed
+        // photo anchors — Timeline track points are NOT injected here to prevent double-counting)
         if (options.enableTemporalAnchors && allowTemporal && captureTs != null) {
             addIfNotRejected(
                 AiLocationSignalExtractors.estimateFromTemporalAnchors(
@@ -1966,7 +1988,7 @@ object AiLocationEstimationManager {
                     realGeoByUri = realGeoByUri,
                     customPlaces = customPlaces,
                     targetTimestampMs = if (allowTemporal) captureTs else null,
-                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
+                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) physicsAnchors else emptyList(),
                     prepackedVprIndex = prepackedVprIndex
                 )
             )
@@ -1979,7 +2001,7 @@ object AiLocationEstimationManager {
                     context = context,
                     queryVector = vectors[item.uri],
                     targetTimestampMs = if (allowTemporal) captureTs else null,
-                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList()
+                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) physicsAnchors else emptyList()
                 )
             )
         }
@@ -2044,7 +2066,7 @@ object AiLocationEstimationManager {
             rawSignals = signals,
             minConfidence = 0.05f,
             targetTimestampMs = if (allowTemporal) captureTs else null,
-            sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
+            sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) physicsAnchors else emptyList(),
             enablePhysicsVerification = options.enablePhysicsVerification,
             strictPrecisionMode = false
         )
@@ -2071,7 +2093,7 @@ object AiLocationEstimationManager {
                     config = visionConfig,
                     coarsePriorHint = coarseHint,
                     targetTimestampMs = if (allowTemporal) captureTs else null,
-                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
+                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) physicsAnchors else emptyList(),
                     priorLat = preliminary?.latitude ?: regionalPrior?.first,
                     priorLon = preliminary?.longitude ?: regionalPrior?.second
                 )
@@ -2083,7 +2105,7 @@ object AiLocationEstimationManager {
             rawSignals = signals,
             minConfidence = options.minConfidenceToKeep,
             targetTimestampMs = if (allowTemporal) captureTs else null,
-            sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
+            sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) physicsAnchors else emptyList(),
             enablePhysicsVerification = options.enablePhysicsVerification,
             strictPrecisionMode = options.strictPrecisionMode,
             appliedClockOffsetMs = appliedClockOffsetMs

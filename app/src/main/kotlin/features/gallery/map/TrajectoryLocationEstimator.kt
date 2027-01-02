@@ -77,6 +77,38 @@ data class TrajectoryEstimationOptions(
  * Estimated geographic coordinate for a single media item, enriched with military/GEOINT
  * 2D anisotropic error ellipse, CEP50/CEP95, MGRS grid, saved-place match, and verification grade.
  */
+/**
+ * Provenance classification for a media item's capture timestamp before consulting Timeline.
+ * Prevents file mtime, downloads, screenshots, or messaging forwards from being treated as
+ * authoritative EXIF DateTimeOriginal camera captures.
+ */
+enum class CaptureTimestampProvenance(
+    val confidenceMultiplier: Float,
+    val uncertaintyScale: Double,
+    val auditLabel: String
+) {
+    VERIFIED_CAMERA_EXIF(
+        confidenceMultiplier = 1.00f,
+        uncertaintyScale = 1.0,
+        auditLabel = "Verified camera EXIF time"
+    ),
+    CAMERA_CAPTURE_NO_EXIF_SIG(
+        confidenceMultiplier = 0.90f,
+        uncertaintyScale = 1.35,
+        auditLabel = "Camera capture time (no EXIF camera signature)"
+    ),
+    CAMERA_FILE_TIME_FALLBACK(
+        confidenceMultiplier = 0.65f,
+        uncertaintyScale = 3.0,
+        auditLabel = "File-time fallback (weak provenance)"
+    ),
+    NON_CAMERA_UNTRUSTED(
+        confidenceMultiplier = 0.0f,
+        uncertaintyScale = 10.0,
+        auditLabel = "Excluded non-camera media"
+    )
+}
+
 data class EstimatedPhotoLocation(
     val id: String,
     val latitude: Double,
@@ -99,44 +131,49 @@ data class EstimatedPhotoLocation(
     fun toGeoPoint(): GeoPoint = GeoPoint(latitude, longitude)
 
     /**
-     * Converts this IMM-IRLS-RTS Timeline estimate into a TIER_1_SENSOR [LocationSignalCandidate]
-     * preserving its true 2D anisotropic error ellipse for direct fusion in [AiLocationFusionEngine].
+     * Converts this IMM-IRLS-RTS Timeline estimate into a provenance-calibrated
+     * [LocationEvidenceSource.TIMELINE_JOURNEY] [LocationSignalCandidate] preserving its
+     * 2D anisotropic error ellipse for fusion alongside visual, scene, face, OCR, and EXIF signals.
      */
-    fun toLocationSignalCandidate(): LocationSignalCandidate {
-        val score = when (verificationGrade) {
-            VerificationGrade.A_PLUS -> 0.94f
-            VerificationGrade.A -> 0.88f
+    fun toLocationSignalCandidate(
+        provenance: CaptureTimestampProvenance = CaptureTimestampProvenance.VERIFIED_CAMERA_EXIF
+    ): LocationSignalCandidate {
+        val rawScore = when (verificationGrade) {
+            VerificationGrade.A_PLUS -> 0.92f
+            VerificationGrade.A -> 0.86f
             VerificationGrade.B -> 0.74f
             VerificationGrade.C -> 0.52f
-            VerificationGrade.REJECTED -> 0.25f
+            VerificationGrade.REJECTED -> 0.22f
         }
+        val calibratedScore = (rawScore * provenance.confidenceMultiplier).coerceIn(0.05f, 0.95f)
+        val scale = provenance.uncertaintyScale.coerceAtLeast(1.0)
         val ell = errorEllipse95
+        val scaledAcc = (cep50Meters * scale).coerceIn(10.0, 25_000.0)
         val clues = buildList {
-            add("IMM-RTS Timeline ($source)")
+            add("Timeline journey ($source)")
+            add(provenance.auditLabel)
             activityMode?.let { add(it) }
             placeName?.let { add(it) }
-            if (nearestGapSeconds <= 15.0) add("Direct knot lock")
+            if (nearestGapSeconds <= 15.0 && provenance == CaptureTimestampProvenance.VERIFIED_CAMERA_EXIF) {
+                add("Direct knot lock")
+            }
         }
         return LocationSignalCandidate(
             latitude = latitude,
             longitude = longitude,
-            accuracyMeters = cep50Meters.coerceIn(8.0, 25_000.0),
-            confidence = score,
-            source = if (placeName != null && source in setOf("visit_lock", "building_dwell", "exif_anchor_near")) {
-                LocationEvidenceSource.CUSTOM_PLACE_MATCH
-            } else {
-                LocationEvidenceSource.TEMPORAL_ANCHOR
-            },
+            accuracyMeters = scaledAcc,
+            confidence = calibratedScore,
+            source = LocationEvidenceSource.TIMELINE_JOURNEY,
             placeName = placeName,
             reasoning = reasoningSummary ?: buildString {
-                append("Google Timeline IMM-RTS ($source)")
+                append("Timeline journey prior ($source · ${provenance.auditLabel})")
                 if (placeName != null) append(" · $placeName")
                 if (activityMode != null) append(" · $activityMode")
-                append(" · ±${accuracyMeters.toInt()}m")
+                append(" · ±${scaledAcc.toInt()}m")
             },
             clues = clues,
-            anisotropicMajorMeters = ell?.let { it.semiMajorMeters / 2.08 },
-            anisotropicMinorMeters = ell?.let { it.semiMinorMeters / 2.08 },
+            anisotropicMajorMeters = ell?.let { (it.semiMajorMeters / 2.08) * scale },
+            anisotropicMinorMeters = ell?.let { (it.semiMinorMeters / 2.08) * scale },
             anisotropicOrientationDeg = ell?.orientationDeg
         )
     }
@@ -1034,9 +1071,290 @@ object TrajectoryLocationEstimator {
     }
 
     /**
-     * Direct bridge for [AiLocationEstimationManager]: queries the active imported Google Timeline / GPX
-     * backup via the IMM-IRLS-RTS engine for [targetMedia] and returns anisotropic [LocationSignalCandidate]s
-     * ready for 2D ENU Information-Filter IRLS + RAIM fusion alongside VPR, CLIP, OCR, and Calendar signals.
+     * Classifies a media item's capture timestamp provenance for Timeline signal eligibility.
+     * Non-camera media (screenshots, messaging forwards, downloads, memes) return `null` so
+     * Timeline never stamps received/saved files with the user's phone trajectory.
+     */
+    fun classifyCaptureTimestampProvenance(
+        item: MediaItem,
+        cameraSignature: String? = null,
+        allowFileTimeFallback: Boolean = false
+    ): Pair<Long, CaptureTimestampProvenance>? {
+        val eligibility = AiLocationSignalExtractors.classifyEligibility(item)
+        if (!eligibility.eligibleForTemporalAndSocial) return null
+
+        val explicitCaptureTs = listOfNotNull(
+            item.dateTakenMillis.takeIf { it >= MIN_VALID_EPOCH_MS },
+            item.mediaStoreDateTakenMillis?.takeIf { it >= MIN_VALID_EPOCH_MS }
+        ).firstOrNull()
+        if (explicitCaptureTs != null) {
+            val provenance = if (!cameraSignature.isNullOrBlank()) {
+                CaptureTimestampProvenance.VERIFIED_CAMERA_EXIF
+            } else {
+                CaptureTimestampProvenance.CAMERA_CAPTURE_NO_EXIF_SIG
+            }
+            return explicitCaptureTs to provenance
+        }
+
+        if (!allowFileTimeFallback) return null
+        val fileTs = listOfNotNull(
+            (item.dateModifiedSeconds * 1000L).takeIf { it >= MIN_VALID_EPOCH_MS },
+            (item.dateAddedSeconds * 1000L).takeIf { it >= MIN_VALID_EPOCH_MS }
+        ).firstOrNull() ?: return null
+        return fileTs to CaptureTimestampProvenance.CAMERA_FILE_TIME_FALLBACK
+    }
+
+    /**
+     * Zero-Python O(log N) native Kotlin Timeline signal resolver over already-reconstructed
+     * [visits] and [segments]. Eliminates Chaquopy boot/JSON overhead during batch, single-photo,
+     * and background AI Location estimation while preserving anisotropic along-track ellipses
+     * and provenance-scaled covariance.
+     */
+    fun resolveTimelineSignalsInMemory(
+        targetMedia: Collection<MediaItem>,
+        visits: List<ReconstructedTimelineVisit>,
+        segments: List<ReconstructedTrajectorySegment>,
+        customPlaces: List<CustomMapPlace> = emptyList(),
+        allowFileTimeFallback: Boolean = false,
+        clockOffsetSeconds: Long = 0L,
+        cameraSignatures: Map<String, String> = emptyMap(),
+        maxGapSeconds: Double = 7200.0
+    ): Map<String, LocationSignalCandidate> {
+        if (targetMedia.isEmpty() || (visits.isEmpty() && segments.isEmpty())) return emptyMap()
+        val sortedVisits = visits.sortedBy { it.startTimestampMs }
+        val sortedSegments = segments.filter { it.points.isNotEmpty() }.sortedBy { it.startTimestampMs }
+        val visitMarginMs = 120_000L
+        val maxGapMs = (maxGapSeconds * 1000.0).toLong()
+        val clockOffsetMs = clockOffsetSeconds * 1000L
+
+        val out = HashMap<String, LocationSignalCandidate>(targetMedia.size)
+        for (item in targetMedia) {
+            val classified = classifyCaptureTimestampProvenance(
+                item = item,
+                cameraSignature = cameraSignatures[item.uri],
+                allowFileTimeFallback = allowFileTimeFallback
+            ) ?: continue
+            val ts = classified.first + clockOffsetMs
+            val provenance = classified.second
+
+            val est = resolveSingleTimestampInMemory(
+                id = item.uri,
+                ts = ts,
+                sortedVisits = sortedVisits,
+                sortedSegments = sortedSegments,
+                visitMarginMs = visitMarginMs,
+                maxGapMs = maxGapMs
+            ) ?: continue
+
+            val matchedPlace = customPlaces
+                .filter { it.contains(est.latitude, est.longitude) }
+                .minByOrNull { it.estimatedAreaSquareMeters() }
+            val enrichedEst = if (matchedPlace != null) est.copy(placeName = matchedPlace.name) else est
+            out[item.uri] = enrichedEst.toLocationSignalCandidate(provenance = provenance)
+        }
+        return out
+    }
+
+    private fun resolveSingleTimestampInMemory(
+        id: String,
+        ts: Long,
+        sortedVisits: List<ReconstructedTimelineVisit>,
+        sortedSegments: List<ReconstructedTrajectorySegment>,
+        visitMarginMs: Long,
+        maxGapMs: Long
+    ): EstimatedPhotoLocation? {
+        // 1. O(log V) Stay-point / Visit lock
+        if (sortedVisits.isNotEmpty()) {
+            var lo = 0
+            var hi = sortedVisits.lastIndex
+            var idx = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (sortedVisits[mid].startTimestampMs - visitMarginMs <= ts) {
+                    idx = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            // Check idx and immediate predecessor for overlapping/adjacent visit intervals
+            for (k in idx downTo maxOf(0, idx - 2)) {
+                val v = sortedVisits[k]
+                if (ts in (v.startTimestampMs - visitMarginMs)..(v.endTimestampMs + visitMarginMs)) {
+                    val gapSec = when {
+                        ts < v.startTimestampMs -> (v.startTimestampMs - ts) / 1000.0
+                        ts > v.endTimestampMs -> (ts - v.endTimestampMs) / 1000.0
+                        else -> 0.0
+                    }
+                    val cep50 = (v.accuracyMeters + gapSec * 0.35).coerceIn(12.0, 500.0)
+                    val grade = if (gapSec <= 30.0 && cep50 <= 80.0) VerificationGrade.A_PLUS else VerificationGrade.A
+                    return EstimatedPhotoLocation(
+                        id = id,
+                        latitude = v.latitude,
+                        longitude = v.longitude,
+                        accuracyMeters = cep50,
+                        nearestGapSeconds = gapSec,
+                        confidence = if (grade == VerificationGrade.A_PLUS) "high" else "medium",
+                        source = "visit_lock",
+                        cep50Meters = cep50,
+                        cep95Meters = cep50 * 2.08,
+                        verificationGrade = grade,
+                        placeName = v.placeName,
+                        activityMode = v.semanticType
+                    )
+                }
+            }
+        }
+
+        // 2. O(log S + log P) Moving trajectory segment interpolation with anisotropic along-track ellipse
+        if (sortedSegments.isNotEmpty()) {
+            var lo = 0
+            var hi = sortedSegments.lastIndex
+            var sIdx = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (sortedSegments[mid].startTimestampMs <= ts) {
+                    sIdx = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            if (sIdx >= 0) {
+                val seg = sortedSegments[sIdx]
+                if (ts <= seg.endTimestampMs) {
+                    val pts = seg.points
+                    var pLo = 0
+                    var pHi = pts.lastIndex
+                    var pIdx = 0
+                    while (pLo <= pHi) {
+                        val mid = (pLo + pHi) ushr 1
+                        if (pts[mid].timestampMs <= ts) {
+                            pIdx = mid
+                            pLo = mid + 1
+                        } else {
+                            pHi = mid - 1
+                        }
+                    }
+                    val p0 = pts[pIdx]
+                    val p1 = pts.getOrNull(pIdx + 1) ?: p0
+                    val dtMs = (p1.timestampMs - p0.timestampMs).coerceAtLeast(0L)
+                    val alpha = if (dtMs > 0L) ((ts - p0.timestampMs).toDouble() / dtMs.toDouble()).coerceIn(0.0, 1.0) else 0.0
+                    val lat = p0.latitude + (p1.latitude - p0.latitude) * alpha
+                    val lon = p0.longitude + (p1.longitude - p0.longitude) * alpha
+                    val gapSec = minOf(kotlin.math.abs(ts - p0.timestampMs), kotlin.math.abs(p1.timestampMs - ts)) / 1000.0
+                    val speedMps = seg.avgSpeedMps?.coerceIn(0.5, 280.0) ?: 5.0
+                    val alongSigma = (18.0 + gapSec * speedMps * 0.18).coerceIn(18.0, 2500.0)
+                    val crossSigma = (14.0 + gapSec * 0.25).coerceIn(14.0, alongSigma)
+                    val dLat = p1.latitude - p0.latitude
+                    val dLon = (p1.longitude - p0.longitude) * kotlin.math.cos(Math.toRadians(lat))
+                    val orientDeg = if (kotlin.math.abs(dLat) > 1e-9 || kotlin.math.abs(dLon) > 1e-9) {
+                        ((Math.toDegrees(kotlin.math.atan2(dLon, dLat)) % 180.0) + 180.0) % 180.0
+                    } else 0.0
+                    val cep50 = (0.562 * crossSigma + 0.615 * alongSigma).coerceIn(15.0, 2500.0)
+                    val grade = when {
+                        gapSec <= 45.0 && cep50 <= 120.0 -> VerificationGrade.A
+                        cep50 <= 600.0 -> VerificationGrade.B
+                        else -> VerificationGrade.C
+                    }
+                    return EstimatedPhotoLocation(
+                        id = id,
+                        latitude = lat,
+                        longitude = lon,
+                        accuracyMeters = cep50,
+                        nearestGapSeconds = gapSec,
+                        confidence = if (grade == VerificationGrade.A) "high" else "medium",
+                        source = "segment_interp",
+                        cep50Meters = cep50,
+                        cep95Meters = alongSigma * 2.08,
+                        errorEllipse95 = ErrorEllipse95(
+                            semiMajorMeters = alongSigma * 2.08,
+                            semiMinorMeters = crossSigma * 2.08,
+                            orientationDeg = orientDeg
+                        ),
+                        verificationGrade = grade,
+                        activityMode = seg.activityMode
+                    )
+                }
+            }
+        }
+
+        // 3. Nearest knot within maxGapMs (interpolating between adjacent visits/segments)
+        var bestDistMs = Long.MAX_VALUE
+        var bestLat = 0.0
+        var bestLon = 0.0
+        var bestPlace: String? = null
+        var bestAcc = 60.0
+
+        fun consider(knotTs: Long, lat: Double, lon: Double, acc: Double, place: String?) {
+            val d = kotlin.math.abs(ts - knotTs)
+            if (d < bestDistMs && d <= maxGapMs) {
+                bestDistMs = d
+                bestLat = lat
+                bestLon = lon
+                bestAcc = acc
+                bestPlace = place
+            }
+        }
+
+        if (sortedVisits.isNotEmpty()) {
+            var lo = 0
+            var hi = sortedVisits.lastIndex
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (sortedVisits[mid].endTimestampMs < ts) lo = mid + 1 else hi = mid
+            }
+            for (k in maxOf(0, lo - 1)..minOf(sortedVisits.lastIndex, lo + 1)) {
+                val v = sortedVisits[k]
+                consider(v.startTimestampMs, v.latitude, v.longitude, v.accuracyMeters, v.placeName)
+                consider(v.endTimestampMs, v.latitude, v.longitude, v.accuracyMeters, v.placeName)
+            }
+        }
+        if (sortedSegments.isNotEmpty()) {
+            var lo = 0
+            var hi = sortedSegments.lastIndex
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (sortedSegments[mid].endTimestampMs < ts) lo = mid + 1 else hi = mid
+            }
+            for (k in maxOf(0, lo - 1)..minOf(sortedSegments.lastIndex, lo + 1)) {
+                val seg = sortedSegments[k]
+                val firstPt = seg.points.first()
+                val lastPt = seg.points.last()
+                consider(firstPt.timestampMs, firstPt.latitude, firstPt.longitude, 45.0, null)
+                consider(lastPt.timestampMs, lastPt.latitude, lastPt.longitude, 45.0, null)
+            }
+        }
+
+        if (bestDistMs == Long.MAX_VALUE) return null
+        val gapSec = bestDistMs / 1000.0
+        val cep50 = (bestAcc + gapSec * 0.55).coerceIn(25.0, 2500.0)
+        val grade = when {
+            gapSec <= 300.0 && cep50 <= 250.0 -> VerificationGrade.A
+            gapSec <= 1800.0 && cep50 <= 900.0 -> VerificationGrade.B
+            else -> VerificationGrade.C
+        }
+        return EstimatedPhotoLocation(
+            id = id,
+            latitude = bestLat,
+            longitude = bestLon,
+            accuracyMeters = cep50,
+            nearestGapSeconds = gapSec,
+            confidence = if (grade == VerificationGrade.A) "high" else "medium",
+            source = "nearest_knot",
+            cep50Meters = cep50,
+            cep95Meters = cep50 * 2.08,
+            verificationGrade = grade,
+            placeName = bestPlace
+        )
+    }
+
+    /**
+     * Direct bridge for [AiLocationEstimationManager]: resolves provenance-calibrated
+     * [LocationEvidenceSource.TIMELINE_JOURNEY] [LocationSignalCandidate]s for eligible camera items
+     * in [targetMedia]. Uses the zero-Python O(log N) native in-memory Journey index when
+     * [inMemoryVisits] or [inMemorySegments] are available, falling back to Python IMM-IRLS-RTS
+     * only when needed.
      */
     suspend fun queryActiveTimelineSignalsForMedia(
         context: Context,
@@ -1046,13 +1364,37 @@ object TrajectoryLocationEstimator {
         customPlaces: List<CustomMapPlace> = emptyList(),
         allowFileTimeFallback: Boolean = false,
         deviceTag: String? = null,
-        clockOffsetSeconds: Long? = null
+        clockOffsetSeconds: Long? = null,
+        cameraSignatures: Map<String, String> = emptyMap(),
+        inMemoryVisits: List<ReconstructedTimelineVisit> = emptyList(),
+        inMemorySegments: List<ReconstructedTrajectorySegment> = emptyList()
     ): Map<String, LocationSignalCandidate> = withContext(Dispatchers.IO) {
-        if (targetMedia.isEmpty() || timelineFilePath.isBlank()) return@withContext emptyMap()
+        if (targetMedia.isEmpty()) return@withContext emptyMap()
+
+        // Fast path: native O(log N) resolution against already-reconstructed Journey in memory
+        if (inMemoryVisits.isNotEmpty() || inMemorySegments.isNotEmpty()) {
+            return@withContext resolveTimelineSignalsInMemory(
+                targetMedia = targetMedia,
+                visits = inMemoryVisits,
+                segments = inMemorySegments,
+                customPlaces = customPlaces,
+                allowFileTimeFallback = allowFileTimeFallback,
+                clockOffsetSeconds = clockOffsetSeconds ?: 0L,
+                cameraSignatures = cameraSignatures
+            )
+        }
+
+        if (timelineFilePath.isBlank()) return@withContext emptyMap()
         val queries = ArrayList<TrajectoryQuery>(targetMedia.size)
+        val provenanceByUri = HashMap<String, CaptureTimestampProvenance>(targetMedia.size)
         for (item in targetMedia) {
-            val ts = resolveCaptureTimestampMs(item, allowFileTimeFallback = allowFileTimeFallback) ?: continue
-            queries.add(TrajectoryQuery(id = item.uri, timestampMs = ts))
+            val classified = classifyCaptureTimestampProvenance(
+                item = item,
+                cameraSignature = cameraSignatures[item.uri],
+                allowFileTimeFallback = allowFileTimeFallback
+            ) ?: continue
+            queries.add(TrajectoryQuery(id = item.uri, timestampMs = classified.first))
+            provenanceByUri[item.uri] = classified.second
         }
         if (queries.isEmpty()) return@withContext emptyMap()
 
@@ -1090,7 +1432,8 @@ object TrajectoryLocationEstimator {
                 .filter { it.contains(est.latitude, est.longitude) }
                 .minByOrNull { it.estimatedAreaSquareMeters() }
             val enrichedEst = if (matchedPlace != null) est.copy(placeName = matchedPlace.name) else est
-            out[est.id] = enrichedEst.toLocationSignalCandidate()
+            val provenance = provenanceByUri[est.id] ?: CaptureTimestampProvenance.CAMERA_CAPTURE_NO_EXIF_SIG
+            out[est.id] = enrichedEst.toLocationSignalCandidate(provenance = provenance)
         }
         out
     }

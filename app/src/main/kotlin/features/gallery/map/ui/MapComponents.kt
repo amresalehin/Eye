@@ -2890,7 +2890,6 @@ fun TimelineImportDialog(
 
 private enum class TimelineSheetSubTab {
     JOURNEY,
-    PHOTOS,
     SETTINGS
 }
 
@@ -2955,6 +2954,9 @@ fun PhotoMapTimelineTabContent(
     onPickFile: () -> Unit,
     onPickGpxFile: (() -> Unit)? = null,
     onOpenAiEstimator: (() -> Unit)? = null,
+    isSyncingVaultJournals: Boolean = false,
+    vaultJournalStatus: String? = null,
+    onSyncVaultJournals: (() -> Unit)? = null,
     onApplyEstimates: () -> Unit,
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
@@ -2986,13 +2988,13 @@ fun PhotoMapTimelineTabContent(
         TimelineApplyTarget.EMBEDDED_ONLY -> "Apply to $applicableCount"
     }
 
-    val hasSessionContent = (summary != null && report != null) || journeyDays.isNotEmpty()
+    val hasSessionContent = summary != null || journeyDays.isNotEmpty()
     var activeSubTab by remember(hasSessionContent) {
         mutableStateOf(
-            when {
-                journeyDays.isNotEmpty() -> TimelineSheetSubTab.JOURNEY
-                reviewItems.isNotEmpty() -> TimelineSheetSubTab.PHOTOS
-                else -> TimelineSheetSubTab.SETTINGS
+            if (journeyDays.isNotEmpty() || summary != null) {
+                TimelineSheetSubTab.JOURNEY
+            } else {
+                TimelineSheetSubTab.SETTINGS
             }
         )
     }
@@ -3002,46 +3004,24 @@ fun PhotoMapTimelineTabContent(
         }
     }
 
-    val photosGridState = rememberLazyGridState()
     val settingsScrollState = rememberScrollState()
     var showSubTabToggle by remember { mutableStateOf(true) }
 
-    // Hide the small Photos | Settings toggle pill when scrolling down; show at top or when scrolling up.
-    LaunchedEffect(activeSubTab, photosGridState, settingsScrollState, hasSessionContent) {
-        if (!hasSessionContent) {
+    // Hide the compact Journey | Settings toggle pill when scrolling down; show at top or when scrolling up.
+    LaunchedEffect(activeSubTab, settingsScrollState, hasSessionContent) {
+        if (!hasSessionContent || activeSubTab == TimelineSheetSubTab.JOURNEY) {
             showSubTabToggle = true
             return@LaunchedEffect
         }
-        if (activeSubTab == TimelineSheetSubTab.JOURNEY) {
-            showSubTabToggle = true
-            return@LaunchedEffect
-        }
-        if (activeSubTab == TimelineSheetSubTab.PHOTOS) {
-            var prevIndex = photosGridState.firstVisibleItemIndex
-            var prevOffset = photosGridState.firstVisibleItemScrollOffset
-            androidx.compose.runtime.snapshotFlow {
-                photosGridState.firstVisibleItemIndex to photosGridState.firstVisibleItemScrollOffset
-            }.collect { (idx, off) ->
-                showSubTabToggle = when {
-                    idx == 0 && off < 24 -> true
-                    idx > prevIndex || (idx == prevIndex && off > prevOffset + 12) -> false
-                    idx < prevIndex || (idx == prevIndex && off < prevOffset - 12) -> true
-                    else -> showSubTabToggle
-                }
-                prevIndex = idx
-                prevOffset = off
+        var prevScroll = settingsScrollState.value
+        androidx.compose.runtime.snapshotFlow { settingsScrollState.value }.collect { pos ->
+            showSubTabToggle = when {
+                pos < 24 -> true
+                pos > prevScroll + 12 -> false
+                pos < prevScroll - 12 -> true
+                else -> showSubTabToggle
             }
-        } else {
-            var prevScroll = settingsScrollState.value
-            androidx.compose.runtime.snapshotFlow { settingsScrollState.value }.collect { pos ->
-                showSubTabToggle = when {
-                    pos < 24 -> true
-                    pos > prevScroll + 12 -> false
-                    pos < prevScroll - 12 -> true
-                    else -> showSubTabToggle
-                }
-                prevScroll = pos
-            }
+            prevScroll = pos
         }
     }
 
@@ -3270,7 +3250,7 @@ fun PhotoMapTimelineTabContent(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Import a Google Timeline backup or .gpx track to match photos by time.",
+                            text = "Import a Google Timeline backup or .gpx track to explore your trips, stops, and visited places—and feed it as one weighted signal into AI Location.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -3408,7 +3388,6 @@ fun PhotoMapTimelineTabContent(
                                 ) {
                                     listOf(
                                         TimelineSheetSubTab.JOURNEY to if (journeyDays.isNotEmpty()) "Journey (${journeyDays.size}d)" else "Journey",
-                                        TimelineSheetSubTab.PHOTOS to if (reviewItems.isNotEmpty()) "Photos (${reviewItems.size})" else "Photos",
                                         TimelineSheetSubTab.SETTINGS to "Settings"
                                     ).forEach { (tab, label) ->
                                         val isSelected = activeSubTab == tab
@@ -3464,234 +3443,6 @@ fun PhotoMapTimelineTabContent(
                             },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
-                    } else if (activeSubTab == TimelineSheetSubTab.PHOTOS) {
-                        if (reviewItems.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (applicableCount > 0 || excludedItemIds.isNotEmpty()) {
-                                        "No media in this area"
-                                    } else {
-                                        "No matched photos"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else {
-                            val timelineGridScope = rememberCoroutineScope()
-                            val showTimelineBackToTop by remember(photosGridState) {
-                                derivedStateOf {
-                                    photosGridState.firstVisibleItemIndex > 0 ||
-                                        photosGridState.firstVisibleItemScrollOffset > 0
-                                }
-                            }
-                            val timelineDayGroups = remember(reviewItems) {
-                                val grouped = LinkedHashMap<String, MutableList<TimelineReviewItem>>()
-                                reviewItems.sortedByDescending { it.captureTimeMs }.forEach { row ->
-                                    val dayLabel = if (row.captureTimeMs > 0L) {
-                                        formatTimelineLocalDate(row.captureTimeMs)
-                                    } else {
-                                        "Unknown date"
-                                    }
-                                    grouped.getOrPut(dayLabel) { mutableListOf() }.add(row)
-                                }
-                                grouped.entries.map { it.key to it.value.toList() }
-                            }
-                            val timelineSections = remember(timelineDayGroups) {
-                                var cursor = 0
-                                buildList {
-                                    timelineDayGroups.forEach { (day, entries) ->
-                                        add(FastScrollSection(itemIndex = cursor, label = day))
-                                        cursor += 1 + entries.size
-                                    }
-                                }
-                            }
-                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                LazyVerticalGrid(
-                                    flingBehavior = rememberGalleryFlingBehavior(),
-                                    state = photosGridState,
-                                    columns = GridCells.Adaptive(minSize = 104.dp),
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(
-                                        start = 12.dp,
-                                        end = 12.dp,
-                                        top = 10.dp,
-                                        bottom = if (selectionMode) 88.dp else 10.dp
-                                    ),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    timelineDayGroups.forEach { (day, entries) ->
-                                        item(key = "timeline_heading_$day", span = { GridItemSpan(maxLineSpan) }) {
-                                            Row(
-                                                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    day,
-                                                    modifier = Modifier.weight(1f),
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                                Text(
-                                                    "${entries.size}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        items(entries, key = { it.item.uri }) { row ->
-                                            val photo = row.item
-                                            val isIncluded = photo.uri !in excludedItemIds
-                                            val isSelected = photo.uri in selectedUris
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .aspectRatio(1f)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .then(
-                                                        if (isSelected) {
-                                                            Modifier.border(
-                                                                width = 2.dp,
-                                                                color = MaterialTheme.colorScheme.inverseSurface,
-                                                                shape = RoundedCornerShape(12.dp)
-                                                            )
-                                                        } else {
-                                                            Modifier
-                                                        }
-                                                    )
-                                                    .combinedClickable(
-                                                        onClick = {
-                                                            if (selectionMode) {
-                                                                onToggleSelect(photo.uri)
-                                                            } else {
-                                                                onOpenPhoto(photo)
-                                                            }
-                                                        },
-                                                        onLongClick = {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            onToggleSelect(photo.uri)
-                                                        }
-                                                    )
-                                            ) {
-                                                AsyncImage(
-                                                    model = remember(
-                                                        photo.uri,
-                                                        photo.dateModifiedSeconds,
-                                                        photo.sizeBytes,
-                                                        photo.durationMillis,
-                                                        photo.isVideo,
-                                                        context
-                                                    ) {
-                                                        ThumbnailUtils.buildThumbnailRequest(
-                                                            context = context,
-                                                            uri = photo.uri,
-                                                            cacheVersion = ThumbnailUtils.thumbnailVersionToken(photo)
-                                                        )
-                                                    },
-                                                    contentDescription = photo.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    alpha = if (isIncluded) 1f else 0.42f,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                                if (isSelected) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxSize()
-                                                            .background(Color.Black.copy(alpha = 0.22f))
-                                                    )
-                                                }
-                                                if (photo.isVideo) {
-                                                    Surface(
-                                                        modifier = Modifier.align(Alignment.Center).size(32.dp),
-                                                        shape = CircleShape,
-                                                        color = Color.Black.copy(alpha = 0.58f)
-                                                    ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(
-                                                                Icons.Outlined.PlayArrow,
-                                                                contentDescription = "Video",
-                                                                tint = Color.White,
-                                                                modifier = Modifier.size(22.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                if (selectionMode) {
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = if (isSelected) {
-                                                            MaterialTheme.colorScheme.inverseSurface
-                                                        } else {
-                                                            Color.Black.copy(alpha = 0.35f)
-                                                        },
-                                                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
-                                                        modifier = Modifier
-                                                            .align(Alignment.TopStart)
-                                                            .padding(6.dp)
-                                                            .size(22.dp)
-                                                    ) {
-                                                        if (isSelected) {
-                                                            Box(contentAlignment = Alignment.Center) {
-                                                                Icon(
-                                                                    imageVector = Icons.Outlined.Check,
-                                                                    contentDescription = "Selected",
-                                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                                                    modifier = Modifier.size(14.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                } else {
-                                                    Surface(
-                                                        onClick = { onToggleReviewItem(photo.uri) },
-                                                        shape = CircleShape,
-                                                        color = if (isIncluded) {
-                                                            MaterialTheme.colorScheme.inverseSurface
-                                                        } else {
-                                                            Color.Black.copy(alpha = 0.45f)
-                                                        },
-                                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
-                                                        modifier = Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .padding(6.dp)
-                                                            .size(22.dp)
-                                                    ) {
-                                                        if (isIncluded) {
-                                                            Box(contentAlignment = Alignment.Center) {
-                                                                Icon(
-                                                                    imageVector = Icons.Outlined.Check,
-                                                                    contentDescription = null,
-                                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                                                    modifier = Modifier.size(14.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                HomeFastGridScrollbar(
-                                    gridState = photosGridState,
-                                    thumbColor = MaterialTheme.colorScheme.primary,
-                                    sections = timelineSections,
-                                    previewSections = timelineSections
-                                )
-                                CollectionBackToTopButton(
-                                    visible = showTimelineBackToTop && !selectionMode,
-                                    onClick = { timelineGridScope.launch { photosGridState.scrollToItem(0) } },
-                                    bottomPadding = 12.dp
-                                )
-                            }
-                        }
                     } else {
                         // Settings & controls sub-tab: separated minimal cards, text-only headers, centered pills
                         Column(
@@ -3821,120 +3572,104 @@ fun PhotoMapTimelineTabContent(
                                 }
                             }
 
-                            if ((report?.matchedCount ?: 0) > 0) {
-                                TimelineSettingsCard(title = "Target") {
-                                    FileToolScrollableChoicePillRow(
-                                        options = TimelineApplyTarget.entries,
-                                        selectedOption = applyTarget,
-                                        labelFor = { it.chipLabel },
-                                        onSelect = onSelectApplyTarget
-                                    )
-                                    if (isBlockedForTarget && !embeddedBlockedReason.isNullOrBlank()) {
-                                        Text(
-                                            text = embeddedBlockedReason,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                }
-
-                                TimelineSettingsCard(title = "Confidence") {
-                                    val accuracyOptions = listOf(50.0, 250.0, 500.0, 1000.0)
-                                    FileToolScrollableChoicePillRow(
-                                        options = accuracyOptions,
-                                        selectedOption = accuracyOptions.firstOrNull { abs(maxAccuracyMeters - it) < 1.0 },
-                                        labelFor = { meters ->
-                                            when {
-                                                meters >= 1000.0 -> "±${(meters / 1000.0).toInt()} km"
-                                                else -> "±${meters.toInt()}m"
-                                            }
-                                        },
-                                        onSelect = onSelectMaxAccuracy
-                                    )
-                                    val gapOptions = listOf(15, 30, 60, 120)
-                                    FileToolScrollableChoicePillRow(
-                                        options = gapOptions,
-                                        selectedOption = maxGapMinutes,
-                                        labelFor = { mins ->
-                                            if (mins >= 60 && mins % 60 == 0) "≤${mins / 60}h gap" else "≤${mins}m gap"
-                                        },
-                                        onSelect = onSelectMaxGapMinutes
-                                    )
-                                }
-
-                                if (folderOptions.isNotEmpty()) {
-                                    val allSelected = selectedFolders.size == folderOptions.size
-                                    TimelineSettingsCard(
-                                        title = "Folders (${selectedFolders.size}/${folderOptions.size})",
-                                        trailing = {
+                            TimelineSettingsCard(title = "AI Location Signal") {
+                                Text(
+                                    text = "Timeline never blindly stamps unlocated files. It feeds your Journey into AI Location as one provenance-verified signal fused with visual, scene, face, OCR, and EXIF evidence.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (onOpenAiEstimator != null) {
+                                    Surface(
+                                        onClick = onOpenAiEstimator,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.inverseSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp)
+                                            .testTag("photo_map_timeline_open_ai_estimator_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AutoAwesome,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
                                             Text(
-                                                text = if (allSelected) "Clear" else "All",
+                                                text = "Open AI Location Estimator",
                                                 style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable {
-                                                        if (allSelected) onClearFolders() else onSelectAllFolders()
-                                                    }
-                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                             )
                                         }
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.surfaceContainer,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(40.dp)
-                                        ) {
-                                            CenteredScrollablePillRow(
-                                                modifier = Modifier.fillMaxSize(),
-                                                rowModifier = Modifier.fillMaxHeight(),
-                                                spacing = 4.dp,
-                                                contentPadding = PaddingValues(3.dp),
-                                                outlinedRow = false
-                                            ) {
-                                                folderOptions.forEach { folder ->
-                                                    val isSelected = folder.folderPath in selectedFolders
-                                                    Surface(
-                                                        onClick = { onToggleFolder(folder.folderPath) },
-                                                        shape = CircleShape,
-                                                        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                                                        modifier = Modifier.fillMaxHeight()
-                                                    ) {
-                                                        Box(
-                                                            contentAlignment = Alignment.Center,
-                                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = "${folder.displayName} (${folder.matchedCount})",
-                                                                style = MaterialTheme.typography.labelMedium,
-                                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                                color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
+                            }
 
-                                if (hasMatchedVideos) {
-                                    TimelineSettingsCard(title = "Scope") {
-                                        FileToolScrollableChoicePillRow(
-                                            options = TimelineMediaScope.entries,
-                                            selectedOption = mediaScope,
-                                            labelFor = { it.chipLabel },
-                                            onSelect = onSelectMediaScope
-                                        )
+                            TimelineSettingsCard(title = "Emre Vault & Graph") {
+                                Text(
+                                    text = vaultJournalStatus?.takeIf { it.isNotBlank() }
+                                        ?: "Creates one Markdown journal per day under journal/timeline/ and feeds Knowledge Search & Graph.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (onSyncVaultJournals != null) {
+                                    Surface(
+                                        onClick = onSyncVaultJournals,
+                                        enabled = !isSyncingVaultJournals && !isLoading,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp)
+                                            .testTag("photo_map_timeline_sync_vault_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            if (isSyncingVaultJournals) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(15.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = "Syncing to Vault…",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.History,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Sync Daily Journals to Vault",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3957,49 +3692,6 @@ fun PhotoMapTimelineTabContent(
                                     },
                                     onSelect = onSelectManualClockOffsetMinutes
                                 )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(40.dp)
-                                ) {
-                                    CenteredScrollablePillRow(
-                                        modifier = Modifier.fillMaxSize(),
-                                        rowModifier = Modifier.fillMaxHeight(),
-                                        spacing = 4.dp,
-                                        contentPadding = PaddingValues(3.dp),
-                                        outlinedRow = false
-                                    ) {
-                                        listOf(
-                                            Triple("File time", useFileTimeFallback) { onToggleUseFileTimeFallback(!useFileTimeFallback) },
-                                            Triple("Boundary", allowBoundaryExtrapolation) { onToggleAllowBoundaryExtrapolation(!allowBoundaryExtrapolation) }
-                                        ).forEach { (label, isSelected, onClick) ->
-                                            Surface(
-                                                onClick = onClick,
-                                                shape = CircleShape,
-                                                color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
-                                                modifier = Modifier.fillMaxHeight()
-                                            ) {
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                                ) {
-                                                    Text(
-                                                        text = label,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
                             }
 
                             val deviceTags = summary?.deviceTags.orEmpty()
@@ -4015,76 +3707,7 @@ fun PhotoMapTimelineTabContent(
                                 }
                             }
 
-                            if (applicableCount > 0 || isApplying) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp, bottom = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    val canApply = !isApplying && !isBlockedForTarget && applicableCount > 0
-                                    Surface(
-                                        onClick = onApplyEstimates,
-                                        enabled = canApply,
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (canApply || isApplying) {
-                                            MaterialTheme.colorScheme.inverseSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp)
-                                            .testTag("photo_map_timeline_apply_button")
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                            modifier = Modifier.padding(horizontal = 14.dp)
-                                        ) {
-                                            val contentTint = if (canApply || isApplying) {
-                                                MaterialTheme.colorScheme.inverseOnSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
-                                            if (isApplying) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(15.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = contentTint
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(
-                                                    text = "Applying…",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = contentTint
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Check,
-                                                    contentDescription = null,
-                                                    tint = contentTint,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    text = confirmLabel,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = contentTint,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Spacer(Modifier.height(10.dp))
-                            }
+                            Spacer(Modifier.height(10.dp))
                         }
                     }
                 }

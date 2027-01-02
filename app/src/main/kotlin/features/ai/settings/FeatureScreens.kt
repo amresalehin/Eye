@@ -2993,6 +2993,12 @@ internal fun AiLocationScreen(
                 )
                 AiCardDivider()
                 AiSwitchRow(
+                    title = "Timeline Journey Signal",
+                    checked = options.enableTimelineSignal,
+                    onCheckedChange = { enabled -> update { it.copy(enableTimelineSignal = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
                     title = "Visual Place Recognition",
                     checked = options.enableVisualVpr,
                     onCheckedChange = { enabled -> update { it.copy(enableVisualVpr = enabled) } }
@@ -3061,6 +3067,17 @@ internal fun AiLocationScreen(
                     title = "Calendar Cross-Check",
                     checked = options.enableCalendarCrossCheck,
                     onCheckedChange = { enabled -> update { it.copy(enableCalendarCrossCheck = enabled) } }
+                )
+            }
+        }
+
+        AiSectionLabel("Timeline Vault")
+        AiGroupedCard {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AiSwitchRow(
+                    title = "Auto-Save Daily Journey Journals",
+                    checked = options.autoSyncTimelineJournalsToVault,
+                    onCheckedChange = { enabled -> update { it.copy(autoSyncTimelineJournalsToVault = enabled) } }
                 )
             }
         }

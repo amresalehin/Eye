@@ -729,4 +729,352 @@ class AiLocationEstimatorTest {
         assertNull(PlaceLocationResolver.getCachedPlace(confirmedPhoto.uri))
         assertFalse(AiLocationSettingsStore.isAutoBackgroundEstimationEnabled(context))
     }
+
+    @Test
+    fun timelineSignalExcludesScreenshotsAndCalibratesTimestampProvenance() {
+        val t0 = 1_760_000_000_000L
+        val screenshot = fakeMedia(
+            uri = "content://media/timeline/screenshot",
+            name = "Screenshot_20251010-120000.png",
+            relativePath = "Pictures/Screenshots/",
+            dateTakenMillis = t0
+        )
+        val whatsapp = fakeMedia(
+            uri = "content://media/timeline/whatsapp",
+            name = "IMG-20251010-WA0001.jpg",
+            relativePath = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/",
+            dateTakenMillis = t0
+        )
+        val cameraWithExif = fakeMedia(
+            uri = "content://media/timeline/camera_exif",
+            name = "PXL_20251010_120000.jpg",
+            relativePath = "DCIM/Camera/",
+            dateTakenMillis = t0
+        )
+        val cameraFileTimeOnly = fakeMedia(
+            uri = "content://media/timeline/camera_mtime",
+            name = "DSC_0042.jpg",
+            relativePath = "DCIM/Camera/",
+            dateTakenMillis = 0L
+        ).copy(dateModifiedSeconds = t0 / 1000L)
+
+        // Screenshots and messaging forwards must NEVER receive a Timeline timestamp signal
+        assertNull(
+            TrajectoryLocationEstimator.classifyCaptureTimestampProvenance(
+                item = screenshot,
+                cameraSignature = "google|pixel 9",
+                allowFileTimeFallback = true
+            )
+        )
+        assertNull(
+            TrajectoryLocationEstimator.classifyCaptureTimestampProvenance(
+                item = whatsapp,
+                cameraSignature = null,
+                allowFileTimeFallback = true
+            )
+        )
+
+        // Camera photo with verified EXIF signature gets VERIFIED_CAMERA_EXIF
+        val verified = TrajectoryLocationEstimator.classifyCaptureTimestampProvenance(
+            item = cameraWithExif,
+            cameraSignature = "google|pixel 9",
+            allowFileTimeFallback = false
+        )
+        assertNotNull(verified)
+        assertEquals(CaptureTimestampProvenance.VERIFIED_CAMERA_EXIF, verified!!.second)
+
+        // Camera photo without EXIF signature gets CAMERA_CAPTURE_NO_EXIF_SIG
+        val noSig = TrajectoryLocationEstimator.classifyCaptureTimestampProvenance(
+            item = cameraWithExif,
+            cameraSignature = null,
+            allowFileTimeFallback = false
+        )
+        assertNotNull(noSig)
+        assertEquals(CaptureTimestampProvenance.CAMERA_CAPTURE_NO_EXIF_SIG, noSig!!.second)
+
+        // Camera photo with file-time fallback gets CAMERA_FILE_TIME_FALLBACK (weak confidence & 3x uncertainty)
+        val fileTime = TrajectoryLocationEstimator.classifyCaptureTimestampProvenance(
+            item = cameraFileTimeOnly,
+            cameraSignature = null,
+            allowFileTimeFallback = true
+        )
+        assertNotNull(fileTime)
+        assertEquals(CaptureTimestampProvenance.CAMERA_FILE_TIME_FALLBACK, fileTime!!.second)
+
+        val est = EstimatedPhotoLocation(
+            id = cameraFileTimeOnly.uri,
+            latitude = 22.5448,
+            longitude = 88.3426,
+            accuracyMeters = 30.0,
+            nearestGapSeconds = 10.0,
+            confidence = "high",
+            source = "visit_lock",
+            verificationGrade = VerificationGrade.A_PLUS,
+            placeName = "Victoria Memorial"
+        )
+        val verifiedCandidate = est.toLocationSignalCandidate(CaptureTimestampProvenance.VERIFIED_CAMERA_EXIF)
+        val weakCandidate = est.toLocationSignalCandidate(CaptureTimestampProvenance.CAMERA_FILE_TIME_FALLBACK)
+        assertEquals(LocationEvidenceSource.TIMELINE_JOURNEY, verifiedCandidate.source)
+        assertEquals(LocationEvidenceSource.TIMELINE_JOURNEY, weakCandidate.source)
+        // Verified EXIF camera capture has no artificial confidence cap; file-time fallback naturally widens covariance 3x
+        assertTrue(verifiedCandidate.confidence >= 0.90f)
+        assertTrue(weakCandidate.confidence < verifiedCandidate.confidence)
+        assertTrue(weakCandidate.accuracyMeters >= verifiedCandidate.accuracyMeters * 2.5)
+    }
+
+    @Test
+    fun timelineJourneyFusionGradesNaturallyWithoutArtificialCapsAndResolvesInMemory() {
+        val t0 = 1_760_000_000_000L
+        val cameraPhoto = fakeMedia(
+            uri = "content://media/timeline/inmem_1",
+            name = "PXL_20251010_120000.jpg",
+            relativePath = "DCIM/Camera/",
+            dateTakenMillis = t0 + 60_000L
+        )
+        val screenshot = fakeMedia(
+            uri = "content://media/timeline/inmem_screen",
+            name = "Screenshot_20251010.png",
+            relativePath = "Pictures/Screenshots/",
+            dateTakenMillis = t0 + 60_000L
+        )
+        val visits = listOf(
+            ReconstructedTimelineVisit(
+                startTimestampMs = t0,
+                endTimestampMs = t0 + 1_800_000L,
+                latitude = 22.5448,
+                longitude = 88.3426,
+                accuracyMeters = 22.0,
+                placeName = "Victoria Memorial"
+            )
+        )
+
+        // 1. O(log N) native in-memory resolution matches camera photo & excludes screenshot
+        val resolved = TrajectoryLocationEstimator.resolveTimelineSignalsInMemory(
+            targetMedia = listOf(cameraPhoto, screenshot),
+            visits = visits,
+            segments = emptyList(),
+            cameraSignatures = mapOf(cameraPhoto.uri to "google|pixel 9")
+        )
+        assertEquals(1, resolved.size)
+        val timelineCandidate = resolved[cameraPhoto.uri]
+        assertNotNull(timelineCandidate)
+        assertNull(resolved[screenshot.uri])
+
+        // 2. High-precision verified-EXIF Timeline lock naturally achieves Grade A (no artificial Grade B cap)
+        val loneFused = AiLocationFusionEngine.fuse(
+            mediaUri = cameraPhoto.uri,
+            rawSignals = listOf(timelineCandidate!!),
+            minConfidence = 0.35f,
+            enablePhysicsVerification = false,
+            strictPrecisionMode = true
+        )
+        assertNotNull(loneFused)
+        assertEquals(VerificationGrade.A, loneFused!!.verificationGrade)
+        assertEquals(LocationEvidenceSource.TIMELINE_JOURNEY, loneFused.primarySource)
+
+        // 3. Corroborated with Visual Similarity (VPR) promotes cleanly to Grade A+ Verified
+        val visualCandidate = LocationSignalCandidate(
+            latitude = 22.54485,
+            longitude = 88.34265,
+            accuracyMeters = 35.0,
+            confidence = 0.88f,
+            source = LocationEvidenceSource.VISUAL_SIMILARITY,
+            placeName = "Victoria Memorial",
+            reasoning = "Matched 2 geotagged photos of Victoria Memorial"
+        )
+        val corroborated = AiLocationFusionEngine.fuse(
+            mediaUri = cameraPhoto.uri,
+            rawSignals = listOf(timelineCandidate, visualCandidate),
+            minConfidence = 0.35f,
+            enablePhysicsVerification = false,
+            strictPrecisionMode = true
+        )
+        assertNotNull(corroborated)
+        assertEquals(VerificationGrade.A_PLUS, corroborated!!.verificationGrade)
+        assertTrue(corroborated.distinctSources.contains(LocationEvidenceSource.TIMELINE_JOURNEY))
+        assertTrue(corroborated.distinctSources.contains(LocationEvidenceSource.VISUAL_SIMILARITY))
+    }
+
+    @Test
+    fun timelineJourneyQueryEngineAnswersDateSearchTopPlacesAndTrips() {
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        // 2025-07-14T09:00:00Z to 11:30:00Z
+        val day1Start = 1_752_483_600_000L
+        val visits = listOf(
+            ReconstructedTimelineVisit(
+                startTimestampMs = day1Start,
+                endTimestampMs = day1Start + 9_000_000L,
+                latitude = 35.6812,
+                longitude = 139.7671,
+                placeName = "Tokyo Station",
+                semanticType = "TRANSIT_STATION"
+            ),
+            ReconstructedTimelineVisit(
+                startTimestampMs = day1Start + 14_400_000L,
+                endTimestampMs = day1Start + 21_600_000L,
+                latitude = 35.7148,
+                longitude = 139.7967,
+                placeName = "Senso-ji Temple"
+            ),
+            ReconstructedTimelineVisit(
+                startTimestampMs = day1Start + 86_400_000L,
+                endTimestampMs = day1Start + 93_600_000L,
+                latitude = 35.6812,
+                longitude = 139.7671,
+                placeName = "Tokyo Station"
+            )
+        )
+        val segments = listOf(
+            ReconstructedTrajectorySegment(
+                startTimestampMs = day1Start + 9_000_000L,
+                endTimestampMs = day1Start + 14_400_000L,
+                pointCount = 12,
+                points = emptyList(),
+                distanceMeters = 5_200.0,
+                activityMode = "IN_TRAIN",
+                avgSpeedMps = 12.0
+            ),
+            ReconstructedTrajectorySegment(
+                startTimestampMs = day1Start - 28_800_000L,
+                endTimestampMs = day1Start - 3_600_000L,
+                pointCount = 24,
+                points = emptyList(),
+                distanceMeters = 5_100_000.0,
+                activityMode = "FLYING",
+                avgSpeedMps = 210.0
+            )
+        )
+
+        val dateRes = TimelineJourneyQueryEngine.queryFromData(
+            visits = visits,
+            segments = segments,
+            date = "2025-07-14",
+            timeZone = utc
+        )
+        assertTrue(dateRes.hasTimelineData)
+        assertTrue(dateRes.summaryMarkdown.contains("Tokyo Station"))
+        assertTrue(dateRes.summaryMarkdown.contains("Senso-ji Temple"))
+
+        val searchRes = TimelineJourneyQueryEngine.queryFromData(
+            visits = visits,
+            segments = segments,
+            query = "Senso-ji",
+            timeZone = utc
+        )
+        assertEquals(1, searchRes.matchedCount)
+        assertTrue(searchRes.summaryMarkdown.contains("Senso-ji Temple"))
+
+        val topRes = TimelineJourneyQueryEngine.queryFromData(
+            visits = visits,
+            segments = segments,
+            mode = "top_places",
+            timeZone = utc
+        )
+        assertTrue(topRes.summaryMarkdown.contains("1. **Tokyo Station** — 2 visits"))
+
+        val tripsRes = TimelineJourneyQueryEngine.queryFromData(
+            visits = visits,
+            segments = segments,
+            mode = "trips",
+            query = "flight",
+            timeZone = utc
+        )
+        assertEquals(1, tripsRes.matchedCount)
+        assertTrue(tripsRes.summaryMarkdown.contains("Flight"))
+        assertTrue(tripsRes.summaryMarkdown.contains("5100 km"))
+    }
+
+    @Test
+    fun timelineVaultJournalSyncWritesDailyMarkdownAndPopulatesGraph() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val tempVault = java.io.File(context.cacheDir, "test_timeline_vault_${System.nanoTime()}").apply { mkdirs() }
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        // 2025-07-14T09:00:00Z
+        val day1Start = 1_752_483_600_000L
+        val visits = listOf(
+            ReconstructedTimelineVisit(
+                startTimestampMs = day1Start,
+                endTimestampMs = day1Start + 7_200_000L,
+                latitude = 35.6812,
+                longitude = 139.7671,
+                placeName = "Tokyo Station"
+            ),
+            ReconstructedTimelineVisit(
+                startTimestampMs = day1Start + 10_800_000L,
+                endTimestampMs = day1Start + 18_000_000L,
+                latitude = 35.7148,
+                longitude = 139.7967,
+                placeName = "Senso-ji Temple"
+            )
+        )
+        val segments = listOf(
+            ReconstructedTrajectorySegment(
+                startTimestampMs = day1Start + 7_200_000L,
+                endTimestampMs = day1Start + 10_800_000L,
+                pointCount = 10,
+                points = emptyList(),
+                distanceMeters = 5_200.0,
+                activityMode = "IN_TRAIN",
+                avgSpeedMps = 12.0
+            )
+        )
+
+        try {
+            val firstSync = TimelineVaultJournalSync.syncJourneyToVault(
+                context = context,
+                visits = visits,
+                segments = segments,
+                vaultRootOverride = tempVault,
+                reverseGeocodeStops = false,
+                timeZone = utc
+            )
+            assertEquals(1, firstSync.totalDays)
+            assertEquals(1, firstSync.writtenFiles)
+            assertEquals(0, firstSync.skippedUnchanged)
+
+            val journalFile = java.io.File(tempVault, "${TimelineVaultJournalSync.JOURNAL_SUBFOLDER}/2025-07-14.md")
+            assertTrue(journalFile.exists())
+            val md = journalFile.readText()
+            assertTrue(md.contains("[[Tokyo Station]]"))
+            assertTrue(md.contains("[[Senso-ji Temple]]"))
+            assertTrue(md.contains("Transit"))
+            // Clean readable journal: zero raw coordinates, zero MGRS, zero Photos Captured section
+            assertFalse(md.contains("35.6812"))
+            assertFalse(md.contains("MGRS"))
+            assertFalse(md.contains("Photos Captured"))
+
+            // Idempotent second sync skips unchanged day with zero rewrites
+            val secondSync = TimelineVaultJournalSync.syncJourneyToVault(
+                context = context,
+                visits = visits,
+                segments = segments,
+                vaultRootOverride = tempVault,
+                reverseGeocodeStops = false,
+                timeZone = utc
+            )
+            assertEquals(0, secondSync.writtenFiles)
+            assertEquals(1, secondSync.skippedUnchanged)
+
+            // Deleting Timeline clears generated journals while preserving custom user notes in the folder
+            val customNote = java.io.File(tempVault, "${TimelineVaultJournalSync.JOURNAL_SUBFOLDER}/my-trip-memories.md")
+            customNote.writeText("# Personal Trip Note
+Kept safe on Timeline delete.")
+            val deletedCount = TimelineVaultJournalSync.clearSyncedJournals(context, vaultRootOverride = tempVault)
+            assertEquals(1, deletedCount)
+            assertFalse(journalFile.exists())
+            assertTrue(customNote.exists())
+
+            // Settings round-trip for AI Location -> Timeline Vault control
+            val savedOpts = AiLocationEstimationOptions(
+                enableTimelineSignal = true,
+                autoSyncTimelineJournalsToVault = false
+            )
+            AiLocationSettingsStore.save(context, savedOpts)
+            val loadedOpts = AiLocationSettingsStore.load(context)
+            assertFalse(loadedOpts.autoSyncTimelineJournalsToVault)
+        } finally {
+            TimelineVaultJournalSync.clearSyncedJournals(context, vaultRootOverride = tempVault)
+            tempVault.deleteRecursively()
+        }
+    }
 }

@@ -2278,7 +2278,12 @@ fun PhotoMapScreen(
                         },
                         onPickFile = { launchTimelinePicker() },
                         onPickGpxFile = { launchGpxPicker() },
-                        onOpenAiEstimator = null,
+                        onOpenAiEstimator = { selectedTab = PhotoMapTab.AI_ESTIMATE },
+                        isSyncingVaultJournals = timelineSession.isSyncingVaultJournals,
+                        vaultJournalStatus = timelineSession.vaultJournalStatus,
+                        onSyncVaultJournals = {
+                            TimelineImportManager.syncJourneyToVault(context = context)
+                        },
                         onApplyEstimates = {
                             if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@PhotoMapTimelineTabContent
                             val writeMode = timelineApplyTarget.writeMode

@@ -1115,6 +1115,9 @@ fun PhotoMapAiEstimationTabContent(
                                 Triple("Temporal", opts.enableTemporalAnchors) {
                                     AiLocationEstimationManager.updateOptions { it.copy(enableTemporalAnchors = !it.enableTemporalAnchors) }
                                 },
+                                Triple("Timeline", opts.enableTimelineSignal) {
+                                    AiLocationEstimationManager.updateOptions { it.copy(enableTimelineSignal = !it.enableTimelineSignal) }
+                                },
                                 Triple("Visual", opts.enableVisualVpr) {
                                     AiLocationEstimationManager.updateOptions { it.copy(enableVisualVpr = !it.enableVisualVpr) }
                                 },

@@ -37,6 +37,8 @@ data class TimelineImportSessionState(
     val isLoading: Boolean = false,
     val isApplying: Boolean = false,
     val isReconstructingPolylines: Boolean = false,
+    val isSyncingVaultJournals: Boolean = false,
+    val vaultJournalStatus: String? = null,
     val statusMessage: String? = null,
     val error: String? = null,
     val sizeWarning: String? = null,
@@ -80,6 +82,7 @@ object TimelineImportManager {
     private var activeJob: Job? = null
     private var applyJob: Job? = null
     private var polylineJob: Job? = null
+    private var vaultSyncJob: Job? = null
     private val restoredOnce = AtomicBoolean(false)
     private val restoreLock = Any()
     private val persistLock = Any()
@@ -997,64 +1000,113 @@ object TimelineImportManager {
             return
         }
 
-        _state.update { it.copy(statusMessage = "Matching unlocated photos…") }
-        val options = TrajectoryEstimationOptions(
-            allowBoundaryExtrapolation = allowBoundary,
-            clockOffsetSeconds = manualOffsetMinutes?.let { it * 60L },
-            autoSolveClockOffset = manualOffsetMinutes == null,
-            deviceTag = deviceTag,
-            includedFolders = includedFolders,
-            allowFileTimeFallback = useFileTime
-        )
-        val report = TrajectoryLocationEstimator.estimateMissingMediaLocations(
-            context = appCtx,
-            timelineFilePath = path,
-            mediaItems = media,
-            options = options
-        )
-        // Also reconstruct interactive day-by-day trajectory polylines & visits right away
-        // (reuses Python's cached parse, so it completes rapidly without an extra user tap).
-        var autoSegments = _state.value.trajectorySegments
-        var autoVisits = _state.value.trajectoryVisits
-        if (report.success) {
-            _state.update { it.copy(statusMessage = "Building interactive journey…") }
-            val polyReport = runCatching {
-                val cached = PhotoMapLocationCache.getInstance(appCtx).loadAll()
-                val confirmedAnchors = runCatching {
-                    UserConfirmedAnchorStore.getInstance(appCtx).loadAllConfirmed()
-                }.getOrDefault(emptyList())
-                val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(
-                    mediaItems = media,
-                    cachedLocations = cached,
-                    confirmedAnchors = confirmedAnchors
-                )
-                val effectiveClockOffset = manualOffsetMinutes?.let { it * 60L }
-                    ?: report.appliedClockOffsetSeconds.takeIf { it != 0L }
-                TrajectoryLocationEstimator.reconstructPolylines(
-                    context = appCtx,
-                    timelineFilePath = path,
-                    anchors = anchors,
-                    deviceTag = deviceTag,
-                    clockOffsetSeconds = effectiveClockOffset,
-                    autoSolveClockOffset = manualOffsetMinutes == null
-                )
-            }.getOrNull()
-            if (polyReport != null && polyReport.success && (polyReport.segments.isNotEmpty() || polyReport.visits.isNotEmpty())) {
-                autoSegments = polyReport.segments
-                autoVisits = polyReport.visits
-            }
+        // Journey-first Timeline architecture: reconstruct interactive trips, stops, and visited
+        // places immediately without blindly stamping every unlocated photo by timestamp.
+        // Photo location inference is handled by AiLocationEstimationManager, which fuses Timeline
+        // as one provenance-weighted signal alongside visual, scene, face, OCR, and EXIF evidence.
+        _state.update { it.copy(statusMessage = "Building your Journey…") }
+        val polyReport = runCatching {
+            val cached = PhotoMapLocationCache.getInstance(appCtx).loadAll()
+            val confirmedAnchors = runCatching {
+                UserConfirmedAnchorStore.getInstance(appCtx).loadAllConfirmed()
+            }.getOrDefault(emptyList())
+            val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(
+                mediaItems = media,
+                cachedLocations = cached,
+                confirmedAnchors = confirmedAnchors
+            )
+            val effectiveClockOffset = manualOffsetMinutes?.let { it * 60L }
+            TrajectoryLocationEstimator.reconstructPolylines(
+                context = appCtx,
+                timelineFilePath = path,
+                anchors = anchors,
+                deviceTag = deviceTag,
+                clockOffsetSeconds = effectiveClockOffset,
+                autoSolveClockOffset = manualOffsetMinutes == null
+            )
+        }.getOrNull()
+
+        val autoSegments = if (polyReport != null && polyReport.success) {
+            polyReport.segments
+        } else {
+            emptyList()
         }
+        val autoVisits = if (polyReport != null && polyReport.success) {
+            polyReport.visits
+        } else {
+            emptyList()
+        }
+        val polyError = when {
+            polyReport == null -> "Failed to reconstruct Timeline journey."
+            !polyReport.success -> polyReport.error ?: "Failed to reconstruct Timeline journey."
+            else -> null
+        }
+
         _state.update {
             it.copy(
                 isLoading = false,
                 statusMessage = null,
-                report = report,
+                report = null,
+                mapOnlyPins = emptyList(),
                 trajectorySegments = autoSegments,
                 trajectoryVisits = autoVisits,
-                error = if (report.success) null else (report.error ?: "Failed to match photos against Timeline history.")
+                error = polyError
             )
         }
         persistSession(appCtx)
+        val aiOpts = AiLocationSettingsStore.load(appCtx)
+        if (aiOpts.autoSyncTimelineJournalsToVault && (autoSegments.isNotEmpty() || autoVisits.isNotEmpty())) {
+            syncJourneyToVault(appCtx)
+        }
+    }
+
+    /**
+     * Materializes each day of the reconstructed Journey into a Markdown journal file in
+     * Emre Vault (`journal/timeline/YYYY-MM-DD.md`) and feeds Knowledge Chunking + Graph.
+     */
+    fun syncJourneyToVault(
+        context: Context
+    ) {
+        val appCtx = context.applicationContext
+        val snap = _state.value
+        if (snap.trajectoryVisits.isEmpty() && snap.trajectorySegments.isEmpty()) return
+        vaultSyncJob?.cancel()
+        vaultSyncJob = scope.launch {
+            _state.update {
+                it.copy(
+                    isSyncingVaultJournals = true,
+                    vaultJournalStatus = "Syncing daily Journey journals to Vault…"
+                )
+            }
+            try {
+                val summary = TimelineVaultJournalSync.syncActiveTimelineToVault(
+                    context = appCtx,
+                    onProgress = { done, total, dayKey ->
+                        if (done == total || done % 10 == 0) {
+                            _state.update {
+                                it.copy(vaultJournalStatus = "Syncing Vault journals ($done/$total · $dayKey)…")
+                            }
+                        }
+                    }
+                )
+                _state.update {
+                    it.copy(
+                        isSyncingVaultJournals = false,
+                        vaultJournalStatus = summary.toCompactStatus()
+                    )
+                }
+            } catch (ce: CancellationException) {
+                _state.update { it.copy(isSyncingVaultJournals = false) }
+                throw ce
+            } catch (t: Throwable) {
+                _state.update {
+                    it.copy(
+                        isSyncingVaultJournals = false,
+                        vaultJournalStatus = "Vault sync failed: ${t.message ?: "unknown error"}"
+                    )
+                }
+            }
+        }
     }
 
     fun applyEstimates(
@@ -1122,6 +1174,8 @@ object TimelineImportManager {
         activeJob = null
         polylineJob?.cancel()
         polylineJob = null
+        vaultSyncJob?.cancel()
+        vaultSyncJob = null
         if (!_state.value.isApplying) {
             _state.value = TimelineImportSessionState()
             scope.launch {
@@ -1139,6 +1193,7 @@ object TimelineImportManager {
                     }
                 }
                 runCatching { TrajectoryLocationEstimator.clearPythonParseCache(appCtx) }
+                runCatching { TimelineVaultJournalSync.clearSyncedJournals(appCtx) }
                 runCatching {
                     val cache = PhotoMapLocationCache.getInstance(appCtx)
                     val timelineUris = cache.loadAll()

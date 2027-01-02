@@ -168,6 +168,67 @@ object PlaceLocationResolver {
         }
     }
 
+    /**
+     * Reverse-geocodes raw coordinates into a human-readable `(placeName, subtitle)` pair using
+     * persisted geocode buckets first and Android [Geocoder] (including sub-locality/neighborhood
+     * detail when available) as a fallback, without requiring a media URI.
+     */
+    suspend fun resolveCoordinatePlace(
+        context: Context,
+        lat: Double,
+        lon: Double
+    ): Pair<String, String?>? {
+        hydrateFromDisk(context)
+        val bucket = coordinateBucket(lat, lon)
+        coordBucketToPlaceCache[bucket]?.let { cached ->
+            if (cached == NEGATIVE_CACHE_SENTINEL || cached.isBlank()) return null
+            return cached to getCachedSubtitle(lat, lon)
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                if (Geocoder.isPresent()) {
+                    val geocoder = Geocoder(context, Locale.getDefault())
+                    @Suppress("DEPRECATION")
+                    val addresses = geocoder.getFromLocation(lat, lon, 1)
+                    val addr = addresses?.firstOrNull()
+                    if (addr != null) {
+                        val subLocality = addr.subLocality?.trim()?.takeIf { it.isNotBlank() }
+                        val locality = (addr.locality ?: addr.subAdminArea)?.trim()?.takeIf { it.isNotBlank() }
+                        val primary = when {
+                            subLocality != null && locality != null && !subLocality.equals(locality, ignoreCase = true) ->
+                                "$subLocality, $locality"
+                            locality != null -> locality
+                            subLocality != null -> subLocality
+                            else -> (addr.adminArea ?: addr.featureName ?: addr.countryName)?.trim()?.takeIf { it.isNotBlank() }
+                        }
+                        if (!primary.isNullOrBlank()) {
+                            val subtitle = listOfNotNull(
+                                addr.adminArea?.trim()?.takeIf { it.isNotBlank() && !primary.contains(it, ignoreCase = true) },
+                                addr.countryName?.trim()?.takeIf { it.isNotBlank() && !primary.contains(it, ignoreCase = true) }
+                            ).distinct().joinToString(", ")
+                            coordBucketToPlaceCache[bucket] = primary
+                            if (subtitle.isNotBlank()) {
+                                coordBucketToSubtitleCache[bucket] = subtitle
+                            }
+                            PhotoMapLocationCache.getInstance(context.applicationContext)
+                                .saveGeocodeBucket(bucket, primary, subtitle)
+                            return@withContext primary to subtitle.takeIf { it.isNotBlank() }
+                        }
+                    }
+                }
+                coordBucketToPlaceCache.putIfAbsent(bucket, NEGATIVE_CACHE_SENTINEL)
+                PhotoMapLocationCache.getInstance(context.applicationContext)
+                    .saveGeocodeBucket(bucket, NEGATIVE_CACHE_SENTINEL, "")
+                null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                coordBucketToPlaceCache.putIfAbsent(bucket, NEGATIVE_CACHE_SENTINEL)
+                null
+            }
+        }
+    }
+
     fun getCachedPlace(uri: String): String? = uriToPlaceCache[uri]
 
     /**

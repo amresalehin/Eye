@@ -300,28 +300,17 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
         values["capture_date_source"] = unified.captureDateSource.displayName
     }
 
-    val timelineEstimate = if (unified.latitude == null || unified.longitude == null) {
-        com.amresalehin.emre.gallery.map.TimelineImportManager.ensureRestoredBlocking(context)
-        com.amresalehin.emre.gallery.map.TimelineImportManager.state.value.report?.estimates
-            ?.firstOrNull { it.id == item.uri }
-    } else {
-        null
-    }
     val cachedFallback = if (unified.latitude == null || unified.longitude == null) {
-        if (timelineEstimate == null) {
-            runCatching {
-                com.amresalehin.emre.gallery.map.PhotoMapLocationCache.getInstance(context.applicationContext)
-                    .get(item.uri)
-            }.getOrNull()
-        } else {
-            null
-        }
+        runCatching {
+            com.amresalehin.emre.gallery.map.PhotoMapLocationCache.getInstance(context.applicationContext)
+                .get(item.uri)
+        }.getOrNull()
     } else {
         null
     }
 
     val aiInMemoryEstimate = if (unified.latitude == null || unified.longitude == null) {
-        if (timelineEstimate == null && cachedFallback?.point == null) {
+        if (cachedFallback?.point == null) {
             com.amresalehin.emre.gallery.map.AiLocationEstimationManager.singleStates.value[item.uri]?.estimate
                 ?: com.amresalehin.emre.gallery.map.AiLocationEstimationManager.batchState.value.estimates
                     .firstOrNull { it.mediaUri == item.uri }
@@ -332,15 +321,13 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
         null
     }
 
-    val resolvedLat = unified.latitude ?: timelineEstimate?.latitude ?: cachedFallback?.point?.latitude ?: aiInMemoryEstimate?.latitude
-    val resolvedLon = unified.longitude ?: timelineEstimate?.longitude ?: cachedFallback?.point?.longitude ?: aiInMemoryEstimate?.longitude
+    val resolvedLat = unified.latitude ?: cachedFallback?.point?.latitude ?: aiInMemoryEstimate?.latitude
+    val resolvedLon = unified.longitude ?: cachedFallback?.point?.longitude ?: aiInMemoryEstimate?.longitude
     val isEstimatedLocation = (unified.latitude == null || unified.longitude == null) && (
-        timelineEstimate != null ||
-            cachedFallback?.isEstimated == true ||
+        cachedFallback?.isEstimated == true ||
             aiInMemoryEstimate != null
         )
-    val estimatedAccuracyMeters = timelineEstimate?.accuracyMeters
-        ?: cachedFallback?.accuracyMeters
+    val estimatedAccuracyMeters = cachedFallback?.accuracyMeters
         ?: aiInMemoryEstimate?.cep50Meters
 
     if (resolvedLat != null && resolvedLon != null) {

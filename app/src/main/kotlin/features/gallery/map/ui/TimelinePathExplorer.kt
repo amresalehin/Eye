@@ -64,6 +64,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -664,6 +670,7 @@ fun TimelineJourneyExplorer(
     onFocusTrip: (TimelineJourneyEntry.Trip) -> Unit,
     onSaveVisitAsPlace: (TimelineJourneyEntry.Visit) -> Unit,
     onOpenPhoto: (MediaItem) -> Unit,
+    onTopSectionVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -742,6 +749,32 @@ fun TimelineJourneyExplorer(
     var showReplayBar by remember(selectedDayKey) { mutableStateOf(false) }
     var playbackSpeedMult by remember { mutableIntStateOf(1) } // 1x, 2x, 4x
     val listState = rememberLazyListState()
+    val allDaysListState = rememberLazyListState()
+    var showTopSection by remember(selectedDayKey) { mutableStateOf(true) }
+    val latestOnTopVisibilityChange = androidx.compose.runtime.rememberUpdatedState(onTopSectionVisibilityChange)
+    val replayBarActive = showReplayBar || isPlaying || scrubTimestampMs != null
+
+    LaunchedEffect(showTopSection, replayBarActive) {
+        latestOnTopVisibilityChange.value(showTopSection || replayBarActive)
+    }
+
+    LaunchedEffect(selectedDayKey, activeDay == null, listState, allDaysListState) {
+        val activeState = if (activeDay != null) listState else allDaysListState
+        var prevIndex = activeState.firstVisibleItemIndex
+        var prevOffset = activeState.firstVisibleItemScrollOffset
+        snapshotFlow {
+            activeState.firstVisibleItemIndex to activeState.firstVisibleItemScrollOffset
+        }.collect { (idx, off) ->
+            showTopSection = when {
+                idx == 0 && off < 16 -> true
+                idx > prevIndex || (idx == prevIndex && off > prevOffset + 12) -> false
+                idx < prevIndex || (idx == prevIndex && off < prevOffset - 12) -> true
+                else -> showTopSection
+            }
+            prevIndex = idx
+            prevOffset = off
+        }
+    }
 
     // Live route replay loop when Play is active on a single day
     LaunchedEffect(isPlaying, playbackSpeedMult, activeDay?.dayKey) {
@@ -783,7 +816,13 @@ fun TimelineJourneyExplorer(
             .padding(horizontal = 14.dp)
             .testTag("timeline_journey_explorer")
     ) {
-        // 1. Compact Day Navigator: [< Date >] [Replay] [GPX] [All]
+        // 1. Compact Day Navigator + summary (auto-hides on scroll-down, reappears on scroll-up)
+        AnimatedVisibility(
+            visible = showTopSection || replayBarActive,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -934,23 +973,28 @@ fun TimelineJourneyExplorer(
             }
         }
 
-        if (activeDay != null) {
-            // 2. Single whisper-quiet inline stats line (zero boxed stat clutter)
-            val summaryLine = buildString {
-                append(formatTimelineDistance(activeDay.totalDistanceMeters))
-                if (activeDay.movingDurationMs > 0L) {
+            val headerSummaryLine = if (activeDay != null) {
+                buildString {
+                    append(formatTimelineDistance(activeDay.totalDistanceMeters))
+                    if (activeDay.movingDurationMs > 0L) {
+                        append(" · ")
+                        append(formatTimelineDuration(activeDay.movingDurationMs))
+                    }
                     append(" · ")
-                    append(formatTimelineDuration(activeDay.movingDurationMs))
+                    append("${activeDay.stopCount} ${if (activeDay.stopCount == 1) "stop" else "stops"}")
+                    if (activeDay.photoCount > 0) {
+                        append(" · ")
+                        append("${activeDay.photoCount} ${if (activeDay.photoCount == 1) "photo" else "photos"}")
+                    }
                 }
-                append(" · ")
-                append("${activeDay.stopCount} ${if (activeDay.stopCount == 1) "stop" else "stops"}")
-                if (activeDay.photoCount > 0) {
-                    append(" · ")
-                    append("${activeDay.photoCount} ${if (activeDay.photoCount == 1) "photo" else "photos"}")
-                }
+            } else {
+                val totalDist = days.sumOf { it.totalDistanceMeters }
+                val totalStops = days.sumOf { it.stopCount }
+                val totalPhotos = days.sumOf { it.photoCount }
+                "${days.size} days · ${formatTimelineDistance(totalDist)} · $totalStops stops · $totalPhotos photos"
             }
             Text(
-                text = summaryLine,
+                text = headerSummaryLine,
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -961,6 +1005,10 @@ fun TimelineJourneyExplorer(
                     .padding(bottom = 8.dp)
                     .basicMarquee(iterations = Int.MAX_VALUE)
             )
+        }
+        }
+
+        if (activeDay != null) {
 
             // 3. On-demand Replay Scrubber (only visible while playing or scrubbing)
             if (showReplayBar || isPlaying || scrubTimestampMs != null) {
@@ -1134,23 +1182,8 @@ fun TimelineJourneyExplorer(
             }
         } else {
             // All Days Overview Mode
-            val totalDist = remember(days) { days.sumOf { it.totalDistanceMeters } }
-            val totalStops = remember(days) { days.sumOf { it.stopCount } }
-            val totalPhotos = remember(days) { days.sumOf { it.photoCount } }
-            Text(
-                text = "${days.size} days · ${formatTimelineDistance(totalDist)} · $totalStops stops · $totalPhotos photos",
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-                    .basicMarquee(iterations = Int.MAX_VALUE)
-            )
-
             LazyColumn(
+                state = allDaysListState,
                 contentPadding = PaddingValues(bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth()

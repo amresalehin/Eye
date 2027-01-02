@@ -3457,6 +3457,11 @@ fun PhotoMapTimelineTabContent(
                             onFocusTrip = onFocusJourneyTrip,
                             onSaveVisitAsPlace = onSaveJourneyVisitAsPlace,
                             onOpenPhoto = onOpenPhoto,
+                            onTopSectionVisibilityChange = { visible ->
+                                if (activeSubTab == TimelineSheetSubTab.JOURNEY) {
+                                    showSubTabToggle = visible
+                                }
+                            },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                     } else if (activeSubTab == TimelineSheetSubTab.PHOTOS) {

@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -708,15 +709,23 @@ fun TimelineJourneyExplorer(
                 )
                 if (hasBackupLoaded) {
                     Spacer(Modifier.height(12.dp))
-                    Button(
+                    Surface(
                         onClick = onBuildJourney,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.inverseSurface,
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                        )
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        modifier = Modifier.height(42.dp)
                     ) {
-                        Text("Build Journey", style = MaterialTheme.typography.labelLarge)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        ) {
+                            Text(
+                                text = "Build Journey",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface
+                            )
+                        }
                     }
                 }
             }
@@ -730,6 +739,7 @@ fun TimelineJourneyExplorer(
     val activeDay = if (selectedIndex in days.indices) days[selectedIndex] else null
     var showDayPickerDialog by remember { mutableStateOf(false) }
     var isPlaying by remember(selectedDayKey) { mutableStateOf(false) }
+    var showReplayBar by remember(selectedDayKey) { mutableStateOf(false) }
     var playbackSpeedMult by remember { mutableIntStateOf(1) } // 1x, 2x, 4x
     val listState = rememberLazyListState()
 
@@ -773,19 +783,18 @@ fun TimelineJourneyExplorer(
             .padding(horizontal = 14.dp)
             .testTag("timeline_journey_explorer")
     ) {
-        // 1. Day Navigator Bar: [<] [Date Picker Pill] [>] [GPX] [All]
+        // 1. Compact Day Navigator: [< Date >] [Replay] [GPX] [All]
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.weight(1f).height(38.dp)
+                modifier = Modifier.weight(1f).height(36.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -797,12 +806,13 @@ fun TimelineJourneyExplorer(
                         onClick = {
                             if (canPrev) {
                                 isPlaying = false
+                                showReplayBar = false
                                 onScrubTimestampChange(null)
                                 onSelectDayKey(days[selectedIndex - 1].dayKey)
                             }
                         },
                         enabled = canPrev,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
@@ -817,17 +827,10 @@ fun TimelineJourneyExplorer(
                             .fillMaxHeight()
                             .clip(CircleShape)
                             .clickable { showDayPickerDialog = true }
-                            .padding(horizontal = 6.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DateRange,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
                         Text(
                             text = activeDay?.displayDate ?: "All ${days.size} Days",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -844,12 +847,13 @@ fun TimelineJourneyExplorer(
                         onClick = {
                             if (canNext) {
                                 isPlaying = false
+                                showReplayBar = false
                                 onScrubTimestampChange(null)
                                 onSelectDayKey(days[selectedIndex + 1].dayKey)
                             }
                         },
                         enabled = canNext,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
@@ -861,19 +865,44 @@ fun TimelineJourneyExplorer(
             }
 
             if (activeDay != null) {
+                val replayActive = showReplayBar || isPlaying || scrubTimestampMs != null
+                Surface(
+                    onClick = {
+                        if (replayActive) {
+                            isPlaying = false
+                            showReplayBar = false
+                            onScrubTimestampChange(null)
+                        } else {
+                            showReplayBar = true
+                            isPlaying = true
+                        }
+                    },
+                    shape = CircleShape,
+                    color = if (replayActive) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (replayActive) "Close replay" else "Replay day",
+                            tint = if (replayActive) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+
                 Surface(
                     onClick = { shareDayAsGpx(context, activeDay) },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.Share,
-                            contentDescription = "Export day as GPX",
+                            contentDescription = "Export GPX",
                             tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -883,17 +912,17 @@ fun TimelineJourneyExplorer(
             Surface(
                 onClick = {
                     isPlaying = false
+                    showReplayBar = false
                     onScrubTimestampChange(null)
                     onSelectDayKey(if (isAllMode) days.last().dayKey else null)
                 },
                 shape = CircleShape,
                 color = if (isAllMode) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (isAllMode) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.height(38.dp)
+                modifier = Modifier.height(36.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 13.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
                     Text(
                         text = "All",
@@ -906,98 +935,95 @@ fun TimelineJourneyExplorer(
         }
 
         if (activeDay != null) {
-            // 2. Daily Stats Strip
-            Row(
+            // 2. Single whisper-quiet inline stats line (zero boxed stat clutter)
+            val summaryLine = buildString {
+                append(formatTimelineDistance(activeDay.totalDistanceMeters))
+                if (activeDay.movingDurationMs > 0L) {
+                    append(" · ")
+                    append(formatTimelineDuration(activeDay.movingDurationMs))
+                }
+                append(" · ")
+                append("${activeDay.stopCount} ${if (activeDay.stopCount == 1) "stop" else "stops"}")
+                if (activeDay.photoCount > 0) {
+                    append(" · ")
+                    append("${activeDay.photoCount} ${if (activeDay.photoCount == 1) "photo" else "photos"}")
+                }
+            }
+            Text(
+                text = summaryLine,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TimelineStatChip(
-                    label = formatTimelineDistance(activeDay.totalDistanceMeters),
-                    sublabel = "Distance",
-                    modifier = Modifier.weight(1f)
-                )
-                TimelineStatChip(
-                    label = formatTimelineDuration(activeDay.movingDurationMs),
-                    sublabel = "Moving",
-                    modifier = Modifier.weight(1f)
-                )
-                TimelineStatChip(
-                    label = "${activeDay.stopCount}",
-                    sublabel = if (activeDay.stopCount == 1) "Stop" else "Stops",
-                    modifier = Modifier.weight(1f)
-                )
-                TimelineStatChip(
-                    label = "${activeDay.photoCount}",
-                    sublabel = if (activeDay.photoCount == 1) "Photo" else "Photos",
-                    modifier = Modifier.weight(1f)
-                )
-            }
+                    .padding(bottom = 8.dp)
+                    .basicMarquee(iterations = Int.MAX_VALUE)
+            )
 
-            // 3. Live Time Scrubber & Variable-Speed Replay Control
-            val playbackPoint = remember(activeDay, scrubTimestampMs) {
-                scrubTimestampMs?.let { interpolateTimelineAtTimestamp(activeDay, it) }
-            }
-            val spanMs = (activeDay.dayEndMs - activeDay.dayStartMs).coerceAtLeast(1_000L)
-            val sliderValue = remember(activeDay, scrubTimestampMs) {
-                val ts = scrubTimestampMs ?: activeDay.dayStartMs
-                ((ts - activeDay.dayStartMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)
-            }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp)
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Surface(
-                            onClick = { isPlaying = !isPlaying },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.inverseSurface,
-                            modifier = Modifier.size(30.dp)
+            // 3. On-demand Replay Scrubber (only visible while playing or scrubbing)
+            if (showReplayBar || isPlaying || scrubTimestampMs != null) {
+                val playbackPoint = remember(activeDay, scrubTimestampMs) {
+                    scrubTimestampMs?.let { interpolateTimelineAtTimestamp(activeDay, it) }
+                }
+                val spanMs = (activeDay.dayEndMs - activeDay.dayStartMs).coerceAtLeast(1_000L)
+                val sliderValue = remember(activeDay, scrubTimestampMs) {
+                    val ts = scrubTimestampMs ?: activeDay.dayStartMs
+                    ((ts - activeDay.dayStartMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause replay" else "Replay day",
-                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                    modifier = Modifier.size(16.dp)
+                            Surface(
+                                onClick = { isPlaying = !isPlaying },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = if (isPlaying) "Pause" else "Play",
+                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    playbackSpeedMult = when (playbackSpeedMult) {
+                                        1 -> 2
+                                        2 -> 4
+                                        else -> 1
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = "${playbackSpeedMult}×",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
-                        }
 
-                        Surface(
-                            onClick = {
-                                playbackSpeedMult = when (playbackSpeedMult) {
-                                    1 -> 2
-                                    2 -> 4
-                                    else -> 1
-                                }
-                            },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        ) {
-                            Text(
-                                text = "${playbackSpeedMult}×",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                            )
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
                             val statusText = when {
-                                playbackPoint == null -> "Scrub or replay day"
+                                playbackPoint == null -> "Scrub timeline"
                                 playbackPoint.placeLabel != null ->
                                     "${formatTimelineClock(playbackPoint.timestampMs)} · ${playbackPoint.placeLabel}"
                                 else -> buildString {
@@ -1008,57 +1034,54 @@ fun TimelineJourneyExplorer(
                                         append(" · ")
                                         append(it)
                                     }
-                                    formatTimelineBearing(playbackPoint.bearingDegrees)?.let {
-                                        append(" · ")
-                                        append(it)
-                                    }
                                 }
                             }
                             Text(
                                 text = statusText,
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .basicMarquee(iterations = Int.MAX_VALUE)
                             )
-                        }
 
-                        if (scrubTimestampMs != null) {
                             IconButton(
                                 onClick = {
                                     isPlaying = false
+                                    showReplayBar = false
                                     onScrubTimestampChange(null)
                                 },
                                 modifier = Modifier.size(26.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Clear scrubber",
+                                    contentDescription = "Close replay",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
-                    }
 
-                    Slider(
-                        value = sliderValue,
-                        onValueChange = { frac ->
-                            isPlaying = false
-                            val targetTs = activeDay.dayStartMs + (spanMs * frac.toDouble()).toLong()
-                            onScrubTimestampChange(targetTs)
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.inverseSurface,
-                            activeTrackColor = MaterialTheme.colorScheme.inverseSurface,
-                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                    )
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = { frac ->
+                                isPlaying = false
+                                val targetTs = activeDay.dayStartMs + (spanMs * frac.toDouble()).toLong()
+                                onScrubTimestampChange(targetTs)
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.inverseSurface,
+                                activeTrackColor = MaterialTheme.colorScheme.inverseSurface,
+                                inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(24.dp)
+                        )
+                    }
                 }
             }
 
@@ -1114,17 +1137,18 @@ fun TimelineJourneyExplorer(
             val totalDist = remember(days) { days.sumOf { it.totalDistanceMeters } }
             val totalStops = remember(days) { days.sumOf { it.stopCount } }
             val totalPhotos = remember(days) { days.sumOf { it.photoCount } }
-            Row(
+            Text(
+                text = "${days.size} days · ${formatTimelineDistance(totalDist)} · $totalStops stops · $totalPhotos photos",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TimelineStatChip("${days.size}", "Days", Modifier.weight(1f))
-                TimelineStatChip(formatTimelineDistance(totalDist), "Total", Modifier.weight(1f))
-                TimelineStatChip("$totalStops", "Stops", Modifier.weight(1f))
-                TimelineStatChip("$totalPhotos", "Photos", Modifier.weight(1f))
-            }
+                    .padding(bottom = 8.dp)
+                    .basicMarquee(iterations = Int.MAX_VALUE)
+            )
 
             LazyColumn(
                 contentPadding = PaddingValues(bottom = 14.dp),
@@ -1192,6 +1216,7 @@ fun TimelineJourneyExplorer(
 
         AlertDialog(
             onDismissRequest = { showDayPickerDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = {
                 Text(
                     text = "Jump to Day (${filteredDays.size}/${days.size})",
@@ -1310,8 +1335,18 @@ fun TimelineJourneyExplorer(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showDayPickerDialog = false }) {
-                    Text("Close")
+                Surface(
+                    onClick = { showDayPickerDialog = false },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = "Close",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
             }
         )
@@ -1436,8 +1471,7 @@ private fun TimelineVisitCard(
                     Surface(
                         onClick = onSavePlace,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
@@ -1616,9 +1650,11 @@ private fun TimelineTripCard(
                         append(formatTimelineTimeRange(entry.startTimestampMs, entry.endTimestampMs))
                         append(" · ")
                         append(formatTimelineDuration(entry.segment.durationMs))
-                        maxSpeedLabel?.let { append(" · max $it") }
-                        if (elevGain != null) append(" · +${elevGain.roundToInt()}m")
-                        if (elevLoss != null) append("/-${elevLoss.roundToInt()}m")
+                        if (isSelected) {
+                            maxSpeedLabel?.let { append(" · max $it") }
+                            if (elevGain != null) append(" · +${elevGain.roundToInt()}m")
+                            if (elevLoss != null) append("/-${elevLoss.roundToInt()}m")
+                        }
                     }
                     Text(
                         text = subTelemetry,

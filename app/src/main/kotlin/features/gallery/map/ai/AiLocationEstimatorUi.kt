@@ -682,19 +682,33 @@ fun PhotoMapAiEstimationTabContent(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        OutlinedButton(
+                                        Surface(
                                             onClick = clearAllEstimates,
                                             enabled = !batchState.isRunning && !batchState.isApplying,
-                                            shape = CircleShape,
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                                             modifier = Modifier.height(40.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.DeleteSweep,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Clear", fontWeight = FontWeight.Medium)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center,
+                                                modifier = Modifier.padding(horizontal = 14.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.DeleteSweep,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Clear",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            }
                                         }
                                         Button(
                                             onClick = {
@@ -714,7 +728,7 @@ fun PhotoMapAiEstimationTabContent(
                                                 )
                                             },
                                             enabled = !batchState.isApplying && !isBlockedForTarget && applicableEstimates.isNotEmpty(),
-                                            shape = CircleShape,
+                                            shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MaterialTheme.colorScheme.inverseSurface,
                                                 contentColor = MaterialTheme.colorScheme.inverseOnSurface
@@ -1173,15 +1187,40 @@ fun PhotoMapAiEstimationTabContent(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (hasClearableEstimates && !batchState.isRunning && !batchState.isApplying) {
-                                TextButton(
+                                Surface(
                                     onClick = clearAllEstimates,
-                                    modifier = Modifier.testTag("photo_map_ai_clear_button")
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .testTag("photo_map_ai_clear_button")
                                 ) {
-                                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteSweep,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Clear",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             }
                             if (activeCount > 0 || batchState.isApplying) {
-                                Button(
+                                val canApplyAi = !batchState.isApplying && !batchState.isRunning &&
+                                    !(batchState.estimates.isNotEmpty() && isBlockedForTarget) && activeCount > 0
+                                Surface(
                                     onClick = {
                                         if (batchState.estimates.isNotEmpty()) {
                                             val targetPoints = applicableEstimates.map { GeoPoint(it.latitude, it.longitude) }
@@ -1202,34 +1241,59 @@ fun PhotoMapAiEstimationTabContent(
                                             onShowOnMap(null)
                                         }
                                     },
-                                    enabled = !batchState.isApplying && !batchState.isRunning &&
-                                        !(batchState.estimates.isNotEmpty() && isBlockedForTarget) && activeCount > 0,
-                                    shape = CircleShape,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                    ),
+                                    enabled = canApplyAi,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (canApplyAi || batchState.isApplying) {
+                                        MaterialTheme.colorScheme.inverseSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(40.dp)
                                         .testTag("photo_map_ai_apply_button")
                                 ) {
-                                    if (batchState.isApplying) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.inverseOnSurface
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Applying…")
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(confirmLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        val contentTint = if (canApplyAi || batchState.isApplying) {
+                                            MaterialTheme.colorScheme.inverseOnSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        if (batchState.isApplying) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(15.dp),
+                                                strokeWidth = 2.dp,
+                                                color = contentTint
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Applying…",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = contentTint
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = contentTint,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = confirmLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = contentTint,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1313,65 +1377,110 @@ private fun AiBatchStatusCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (batchState.isRunning) {
-                OutlinedButton(
+                Surface(
                     onClick = onStop,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(40.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Stop", fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Button(
-                    onClick = onStart,
-                    enabled = !batchState.isApplying,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .testTag("photo_map_ai_start_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (batchState.estimates.isNotEmpty()) "Re-scan" else "Estimate Locations",
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-                if (hasClearableEstimates) {
-                    OutlinedButton(
-                        onClick = onClear,
-                        enabled = !batchState.isApplying,
-                        shape = CircleShape,
-                        modifier = Modifier.height(44.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.DeleteSweep,
+                            imageVector = Icons.Outlined.Close,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Clear")
+                        Text(
+                            text = "Stop",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    onClick = onStart,
+                    enabled = !batchState.isApplying,
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (!batchState.isApplying) {
+                        MaterialTheme.colorScheme.inverseSurface
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .testTag("photo_map_ai_start_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        val tint = if (!batchState.isApplying) {
+                            MaterialTheme.colorScheme.inverseOnSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (batchState.estimates.isNotEmpty()) "Re-scan" else "Estimate",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tint,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                    }
+                }
+                if (hasClearableEstimates) {
+                    Surface(
+                        onClick = onClear,
+                        enabled = !batchState.isApplying,
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.height(40.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteSweep,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Clear",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }

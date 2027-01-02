@@ -769,14 +769,32 @@ fun PhotoMapScreen(
         val createdPolylines = ArrayList<Overlay>()
         trajectorySegments.forEach { segment ->
             if (segment.points.size >= 2) {
-                val polyline = Polyline(map).apply {
-                    setPoints(segment.points.map { it.toGeoPoint() })
-                    outlinePaint.color = android.graphics.Color.argb(210, 0, 150, 136)
-                    outlinePaint.strokeWidth = 6f
-                    infoWindow = null
-                    setOnClickListener { _, _, _ -> false }
+                // Split polyline at antimeridian (+/-180 deg) crossings so trans-Pacific
+                // segments never draw a wrap-around glitch line across the world map.
+                val subRuns = ArrayList<MutableList<GeoPoint>>()
+                var currentRun = mutableListOf(segment.points.first().toGeoPoint())
+                for (idx in 1 until segment.points.size) {
+                    val prev = segment.points[idx - 1]
+                    val cur = segment.points[idx]
+                    if (kotlin.math.abs(cur.longitude - prev.longitude) > 180.0) {
+                        if (currentRun.size >= 2) subRuns.add(currentRun)
+                        currentRun = mutableListOf(cur.toGeoPoint())
+                    } else {
+                        currentRun.add(cur.toGeoPoint())
+                    }
                 }
-                createdPolylines.add(polyline)
+                if (currentRun.size >= 2) subRuns.add(currentRun)
+
+                subRuns.forEach { runPts ->
+                    val polyline = Polyline(map).apply {
+                        setPoints(runPts)
+                        outlinePaint.color = android.graphics.Color.argb(210, 0, 150, 136)
+                        outlinePaint.strokeWidth = 6f
+                        infoWindow = null
+                        setOnClickListener { _, _, _ -> false }
+                    }
+                    createdPolylines.add(polyline)
+                }
             }
         }
         createdPolylines.forEach { map.overlays.add(0, it) }
@@ -784,19 +802,22 @@ fun PhotoMapScreen(
         map.invalidate()
     }
 
-    // Render map-only estimated pins as distinct amber markers so they are never confused with camera GPS
-    LaunchedEffect(mapRef, mapOnlyEstimatedMedia) {
+    // Render map-only estimated pins as distinct amber accuracy rings so they are never confused with camera GPS
+    LaunchedEffect(mapRef, mapOnlyEstimatedMedia, timelineSession.mapOnlyPins) {
         val map = mapRef ?: return@LaunchedEffect
         activeEstimatedOverlays.forEach { map.overlays.remove(it) }
         val createdMarkers = ArrayList<Overlay>()
-        val radiusMeters = 35.0
+        val pinById = timelineSession.mapOnlyPins.associateBy { it.id }
         mapOnlyEstimatedMedia.forEach { (item, pt) ->
+            val estAcc = pinById[item.uri]?.accuracyMeters?.takeIf { it.isFinite() && it > 0.0 }
+            val radiusMeters = (estAcc ?: 35.0).coerceIn(18.0, 400.0)
+            val accLabel = estAcc?.let { " ±${it.toInt()}m" }.orEmpty()
             val ring = Polygon(map).apply {
                 points = Polygon.pointsAsCircle(pt, radiusMeters)
                 fillPaint.color = android.graphics.Color.argb(95, 255, 160, 0)
                 outlinePaint.color = android.graphics.Color.argb(240, 230, 81, 0)
                 outlinePaint.strokeWidth = 3.5f
-                title = "${item.name} (Estimated)"
+                title = "${item.name} (Estimated$accLabel)"
                 setOnClickListener { _, _, _ -> false }
             }
             createdMarkers.add(ring)

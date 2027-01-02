@@ -200,6 +200,10 @@ object TimelineImportManager {
                             w.name("start").value(seg.startTimestampMs)
                             w.name("end").value(seg.endTimestampMs)
                             w.name("count").value(seg.pointCount.toLong())
+                            if (seg.distanceMeters > 0.0) {
+                                w.name("dist").value(seg.distanceMeters)
+                            }
+                            seg.activityMode?.let { w.name("mode").value(it) }
                             w.name("points").beginArray()
                             for (pt in seg.points) {
                                 w.beginArray()
@@ -536,6 +540,8 @@ object TimelineImportManager {
         var start = 0L
         var end = 0L
         var count = -1
+        var dist = 0.0
+        var mode: String? = null
         val pts = mutableListOf<ReconstructedTrajectoryPoint>()
         r.beginObject()
         while (r.hasNext()) {
@@ -543,6 +549,8 @@ object TimelineImportManager {
                 "start" -> start = r.nextLong()
                 "end" -> end = r.nextLong()
                 "count" -> count = r.nextInt()
+                "dist" -> dist = readNullableDouble(r)?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                "mode" -> mode = readNullableString(r)?.ifBlank { null }
                 "points" -> {
                     if (r.peek() == JsonToken.NULL) {
                         r.nextNull()
@@ -569,7 +577,9 @@ object TimelineImportManager {
             startTimestampMs = start,
             endTimestampMs = end,
             pointCount = if (count >= 0) count else pts.size,
-            points = pts
+            points = pts,
+            distanceMeters = dist,
+            activityMode = mode
         )
     }
 
@@ -639,11 +649,15 @@ object TimelineImportManager {
             try {
                 val cached = PhotoMapLocationCache.getInstance(appCtx).loadAll()
                 val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(media, cached)
+                val effectiveClockOffset = snapshot.clockOffsetMinutes?.let { it * 60L }
+                    ?: snapshot.report?.appliedClockOffsetSeconds?.takeIf { it != 0L }
                 val polyReport = TrajectoryLocationEstimator.reconstructPolylines(
                     context = appCtx,
                     timelineFilePath = path,
                     anchors = anchors,
-                    deviceTag = deviceTag
+                    deviceTag = deviceTag,
+                    clockOffsetSeconds = effectiveClockOffset,
+                    autoSolveClockOffset = snapshot.clockOffsetMinutes == null
                 )
                 if (polyReport.success && polyReport.segments.isNotEmpty()) {
                     _state.update {
@@ -702,9 +716,6 @@ object TimelineImportManager {
 
         activeJob = scope.launch {
             try {
-                if (!previousCachePath.isNullOrBlank()) {
-                    runCatching { File(previousCachePath).delete() }
-                }
                 runCatching { TrajectoryLocationEstimator.clearPythonParseCache(appCtx) }
 
                 var displayName = "Timeline.json"
@@ -777,6 +788,9 @@ object TimelineImportManager {
                 } ?: error("Unable to open the selected file.")
 
                 val path = outFile.absolutePath
+                if (!previousCachePath.isNullOrBlank() && previousCachePath != path) {
+                    runCatching { File(previousCachePath).delete() }
+                }
                 _state.update { it.copy(cachePath = path) }
                 persistSession(appCtx)
 

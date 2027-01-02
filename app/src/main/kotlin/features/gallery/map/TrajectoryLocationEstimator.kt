@@ -121,7 +121,9 @@ data class ReconstructedTrajectorySegment(
     val startTimestampMs: Long,
     val endTimestampMs: Long,
     val pointCount: Int,
-    val points: List<ReconstructedTrajectoryPoint>
+    val points: List<ReconstructedTrajectoryPoint>,
+    val distanceMeters: Double = 0.0,
+    val activityMode: String? = null
 )
 
 /**
@@ -131,6 +133,7 @@ data class TrajectoryPolylinesReport(
     val success: Boolean,
     val format: String = "unknown",
     val segmentCount: Int = 0,
+    val appliedClockOffsetSeconds: Long = 0L,
     val segments: List<ReconstructedTrajectorySegment> = emptyList(),
     val error: String? = null
 )
@@ -445,12 +448,16 @@ object TrajectoryLocationEstimator {
                             )
                         }
                     }
+                    val distM = segObj.optDouble("distanceMeters", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                    val actMode = segObj.optString("activityMode", "").takeIf { it.isNotBlank() }
                     segments.add(
                         ReconstructedTrajectorySegment(
                             startTimestampMs = segObj.optLong("startTimestampMs", 0L),
                             endTimestampMs = segObj.optLong("endTimestampMs", 0L),
                             pointCount = segObj.optInt("pointCount", points.size),
-                            points = points
+                            points = points,
+                            distanceMeters = distM,
+                            activityMode = actMode
                         )
                     )
                 }
@@ -459,6 +466,7 @@ object TrajectoryLocationEstimator {
                 success = obj.optBoolean("success", false),
                 format = obj.optString("format", "unknown"),
                 segmentCount = obj.optInt("segmentCount", segments.size),
+                appliedClockOffsetSeconds = obj.optLong("appliedClockOffsetSeconds", 0L),
                 segments = segments,
                 error = obj.optString("error", "").takeIf { it.isNotEmpty() }
             )
@@ -671,7 +679,9 @@ object TrajectoryLocationEstimator {
         anchors: List<TrajectoryAnchor> = emptyList(),
         simplifyEpsilonMeters: Double = 15.0,
         maxGapSeconds: Double = 7200.0,
-        deviceTag: String? = null
+        deviceTag: String? = null,
+        clockOffsetSeconds: Long? = null,
+        autoSolveClockOffset: Boolean = true
     ): TrajectoryPolylinesReport = withContext(Dispatchers.IO) {
         val file = File(timelineFilePath)
         if (!file.exists() || !file.canRead()) {
@@ -693,28 +703,41 @@ object TrajectoryLocationEstimator {
             return@withContext TrajectoryPolylinesReport(success = false, error = pyError)
         }
         runCatching {
-            val raw = if (deviceTag.isNullOrBlank()) {
-                PythonRuntimeBridge.callModule(
+            val anchorsJson = buildAnchorsJson(anchors)
+            val raw = when {
+                clockOffsetSeconds != null -> PythonRuntimeBridge.callModule(
                     PYTHON_MODULE,
                     "reconstruct_trajectory_polylines",
                     file.absolutePath,
                     startTimestampMs,
                     endTimestampMs,
-                    buildAnchorsJson(anchors),
+                    anchorsJson,
                     simplifyEpsilonMeters,
-                    maxGapSeconds
+                    maxGapSeconds,
+                    deviceTag.orEmpty(),
+                    clockOffsetSeconds,
+                    autoSolveClockOffset
                 )
-            } else {
-                PythonRuntimeBridge.callModule(
+                !deviceTag.isNullOrBlank() -> PythonRuntimeBridge.callModule(
                     PYTHON_MODULE,
                     "reconstruct_trajectory_polylines",
                     file.absolutePath,
                     startTimestampMs,
                     endTimestampMs,
-                    buildAnchorsJson(anchors),
+                    anchorsJson,
                     simplifyEpsilonMeters,
                     maxGapSeconds,
                     deviceTag
+                )
+                else -> PythonRuntimeBridge.callModule(
+                    PYTHON_MODULE,
+                    "reconstruct_trajectory_polylines",
+                    file.absolutePath,
+                    startTimestampMs,
+                    endTimestampMs,
+                    anchorsJson,
+                    simplifyEpsilonMeters,
+                    maxGapSeconds
                 )
             }
             parsePolylinesReport(raw)

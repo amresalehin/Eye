@@ -149,11 +149,14 @@ class TrajectoryLocationEstimatorTest {
               "success": true,
               "format": "takeout_records_json",
               "segmentCount": 1,
+              "appliedClockOffsetSeconds": -19800,
               "segments": [
                 {
                   "startTimestampMs": 1770000000000,
                   "endTimestampMs": 1770000600000,
                   "pointCount": 2,
+                  "distanceMeters": 556.2,
+                  "activityMode": "DRIVING",
                   "points": [
                     {"lat": 22.5280, "lon": 88.3650, "timestampMs": 1770000000000},
                     {"lat": 22.5330, "lon": 88.3650, "timestampMs": 1770000600000}
@@ -164,8 +167,11 @@ class TrajectoryLocationEstimatorTest {
             """.trimIndent()
         )
         assertTrue(polylines.success)
+        assertEquals(-19800L, polylines.appliedClockOffsetSeconds)
         assertEquals(1, polylines.segments.size)
         assertEquals(2, polylines.segments[0].points.size)
+        assertEquals(556.2, polylines.segments[0].distanceMeters, 1e-3)
+        assertEquals("DRIVING", polylines.segments[0].activityMode)
     }
 
     @Test

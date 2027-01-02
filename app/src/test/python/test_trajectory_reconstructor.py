@@ -639,3 +639,250 @@ class TrajectoryReconstructorRegressionTest(unittest.TestCase):
         self.assertLess(p90_err, 50.0)
         self.assertLessEqual(fp_rate, 0.05)
 
+
+class TrajectoryReconstructorMilitaryGradeTest(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = self._tmpdir.name
+
+    def tearDown(self):
+        tr.clear_parse_cache()
+        self._tmpdir.cleanup()
+
+    def test_wgs84_enu_roundtrip_and_ellipsoidal_scale(self):
+        ref_lat, ref_lon = 22.5726, 88.3639
+        target_lat, target_lon = 22.9326, 88.7239  # ~54 km NE
+        e, n = tr.latlon_to_enu(target_lat, target_lon, ref_lat, ref_lon)
+        rt_lat, rt_lon = tr.enu_to_latlon(e, n, ref_lat, ref_lon)
+        self.assertAlmostEqual(rt_lat, target_lat, places=7)
+        self.assertAlmostEqual(rt_lon, target_lon, places=7)
+        # WGS-84 meridional radius at 22.57 deg is ~6344.9 km (smaller than 6371 km sphere)
+        r_m, r_n, _ = tr._wgs84_radii(ref_lat)
+        self.assertLess(r_m, 6_350_000.0)
+        self.assertGreater(r_n, 6_380_000.0)
+
+    def test_compact_timezone_bom_parking_transit_and_unknown_source(self):
+        # Compact +0530 timezone (Python 3.10 compatibility) and comma decimals
+        ts1 = tr.parse_timestamp_ms("2026-05-01T13:30:00,250+0530")
+        ts2 = tr.parse_timestamp_ms("2026-05-01T08:00:00.250Z")
+        self.assertEqual(ts1, ts2)
+
+        # UTF-8 BOM file with UNKNOWN source in Records.json (must NOT get 15m GPS default)
+        bom_path = os.path.join(self.tmp, "bom_records.json")
+        with open(bom_path, "w", encoding="utf-8-sig") as fh:
+            json.dump({
+                "locations": [
+                    {
+                        "latitudeE7": 225280000,
+                        "longitudeE7": 883650000,
+                        "source": "UNKNOWN",
+                        "timestampMs": str(ts2),
+                    }
+                ]
+            }, fh)
+        fmt, obs, _ = tr.load_timeline_backup(bom_path)
+        self.assertEqual(fmt, "takeout_records_json")
+        self.assertEqual(len(obs), 1)
+        self.assertEqual(obs[0].source, "unknown")
+        self.assertGreaterEqual(obs[0].accuracy_m, 100.0)
+
+        # Legacy Semantic History with centerLatE7 + transitStops + Android parking
+        sem_path = _write_json(self.tmp, "sem_rich.json", {
+            "timelineObjects": [
+                {
+                    "placeVisit": {
+                        "centerLatE7": 225280000,
+                        "centerLngE7": 883650000,
+                        "duration": {
+                            "startTimestamp": "2026-05-01T08:00:00Z",
+                            "endTimestamp": "2026-05-01T08:30:00Z",
+                        },
+                    }
+                },
+                {
+                    "activitySegment": {
+                        "activityType": "IN_SUBWAY",
+                        "duration": {
+                            "startTimestamp": "2026-05-01T08:30:00Z",
+                            "endTimestamp": "2026-05-01T08:50:00Z",
+                        },
+                        "transitPath": {
+                            "transitStops": [
+                                {"latitudeE7": 225280000, "longitudeE7": 883650000},
+                                {"latitudeE7": 225480000, "longitudeE7": 883650000},
+                                {"latitudeE7": 225680000, "longitudeE7": 883650000},
+                            ]
+                        },
+                    }
+                },
+            ]
+        })
+        fmt_s, obs_s, vis_s, acts_s, _ = tr._load_timeline_backup_full(sem_path)
+        self.assertEqual(fmt_s, "takeout_semantic_json")
+        self.assertEqual(len(vis_s), 1)
+        self.assertEqual(len(acts_s), 1)
+        self.assertEqual(acts_s[0].mode, "TRANSIT")
+        self.assertTrue(any(o.source == "transit_stop" for o in obs_s))
+
+    def test_corrupt_first_exif_anchor_does_not_poison_segment(self):
+        base_ms = 1_770_000_000_000
+        # Corrupt EXIF anchor at k=0 (50 km away), followed by clean GPS track
+        obs = [
+            tr.Observation(base_ms, 23.0000, 88.3650, 8.0, "exif_anchor"),
+            tr.Observation(base_ms + 30_000, 22.5280, 88.3650, 12.0, "gps"),
+            tr.Observation(base_ms + 60_000, 22.5290, 88.3650, 12.0, "gps"),
+            tr.Observation(base_ms + 90_000, 22.5300, 88.3650, 12.0, "gps"),
+        ]
+        segs = tr.build_smoothed_segments(obs)
+        self.assertEqual(len(segs), 1)
+        res = tr._query_segment_at_time(segs[0], base_ms + 75_000, max_extrapolation_seconds=0.0)
+        self.assertIsNotNone(res)
+        err = tr.haversine_m(res[0], res[1], 22.5295, 88.3650)
+        self.assertLess(err, 30.0, f"Corrupt start anchor poisoned track: err={err:.1f}m")
+
+    def test_five_point_teleport_burst_and_flying_mode_preserved(self):
+        base_ms = 1_771_000_000_000
+        # 5-point teleport burst in middle of walking track -> must be dropped
+        obs = [tr.Observation(base_ms + i * 30_000, 22.5280 + i * 0.0002, 88.3650, 15.0, "gps") for i in range(10)]
+        for k in range(3, 8):
+            obs[k] = tr.Observation(base_ms + k * 30_000, 28.6139, 77.2090, 50.0, "cell")
+        cleaned = tr.deduplicate_and_filter_outliers(obs)
+        self.assertEqual(len(cleaned), 5)
+        for o in cleaned:
+            self.assertLess(o.lat, 23.0)
+
+        # Commercial flight at ~240 m/s with 60s sampling -> must NOT be dropped as teleport
+        flight_obs = [
+            tr.Observation(
+                base_ms + i * 60_000,
+                22.6500 + i * 0.13,  # ~14.4 km per min = 240 m/s
+                88.4500,
+                30.0,
+                "gps",
+                activity_mode="FLYING",
+            )
+            for i in range(6)
+        ]
+        cleaned_flight = tr.deduplicate_and_filter_outliers(flight_obs)
+        self.assertEqual(len(cleaned_flight), 6)
+
+    def test_auto_stay_point_detection_locks_indoor_drift_on_raw_records(self):
+        base_ms = 1_772_000_000_000
+        # 15 raw GPS fixes drifting +/-35m around home over 28 minutes (no semanticSegments)
+        locs = []
+        for i in range(15):
+            dlat = (0.00025 if i % 2 == 0 else -0.00025)
+            dlon = (0.00020 if i % 3 == 0 else -0.00015)
+            locs.append({
+                "latitudeE7": int((22.5280 + dlat) * 1e7),
+                "longitudeE7": int((88.3650 + dlon) * 1e7),
+                "accuracy": 18,
+                "timestampMs": str(base_ms + i * 120_000),
+            })
+        path = _write_json(self.tmp, "raw_stay.json", {"locations": locs})
+        rep = json.loads(
+            tr.estimate_locations_for_timestamps(
+                path,
+                json.dumps([{"id": "home_photo", "timestampMs": base_ms + 900_000}]),
+            )
+        )
+        self.assertTrue(rep["success"])
+        self.assertGreaterEqual(rep["visitCount"], 1)
+        est = rep["estimates"][0]
+        self.assertEqual(est["source"], "visit_lock")
+        err = tr.haversine_m(est["latitude"], est["longitude"], 22.5280, 88.3650)
+        self.assertLess(err, 30.0)
+
+    def test_clock_offset_solver_handles_multi_year_non_overlapping_anchors_and_polylines(self):
+        base_ms = 1_775_000_000_000  # 2026
+        locs = [
+            {
+                "latitudeE7": int((22.5000 + i * 0.001) * 1e7),
+                "longitudeE7": int(88.3650 * 1e7),
+                "accuracy": 10,
+                "timestampMs": str(base_ms + i * 60_000),
+            }
+            for i in range(25)
+        ]
+        path = _write_json(self.tmp, "multi_year_clock.json", {"locations": locs})
+        # Prepend 300 old anchors from 2020 (would previously push out the 2026 anchors due to [:200])
+        old_base = 1_580_000_000_000
+        anchors = [
+            {"timestampMs": old_base + i * 60_000, "lat": 12.9716, "lon": 77.5946, "accuracyMeters": 10.0}
+            for i in range(300)
+        ]
+        # Add 3 overlapping 2026 anchors shifted +5.5 hours ahead
+        shift_ms = 19_800_000
+        anchors.extend([
+            {"timestampMs": base_ms + 4 * 60_000 + shift_ms, "lat": 22.5040, "lon": 88.3650, "accuracyMeters": 8.0},
+            {"timestampMs": base_ms + 12 * 60_000 + shift_ms, "lat": 22.5120, "lon": 88.3650, "accuracyMeters": 8.0},
+            {"timestampMs": base_ms + 20 * 60_000 + shift_ms, "lat": 22.5200, "lon": 88.3650, "accuracyMeters": 8.0},
+        ])
+        anchors_json = json.dumps(anchors)
+
+        # 1. Photo estimation recovers -19800s despite 300 earlier 2020 anchors
+        rep = json.loads(
+            tr.estimate_locations_for_timestamps(
+                path,
+                json.dumps([{"id": "p1", "timestampMs": base_ms + 10 * 60_000 + shift_ms}]),
+                anchors_json,
+            )
+        )
+        self.assertEqual(rep["appliedClockOffsetSeconds"], -19800)
+        self.assertEqual(rep["matchedCount"], 1)
+
+        # 2. Polyline reconstruction also aligns anchors so no 100km spikes appear
+        poly = json.loads(tr.reconstruct_trajectory_polylines(path, anchors_json=anchors_json))
+        self.assertTrue(poly["success"])
+        self.assertEqual(poly["appliedClockOffsetSeconds"], -19800)
+        # Verify polyline stays strictly along 22.50..22.53
+        for seg in poly["segments"]:
+            if seg["startTimestampMs"] >= base_ms - 60_000:
+                for pt in seg["points"]:
+                    self.assertGreaterEqual(pt["lat"], 22.49)
+                    self.assertLessEqual(pt["lat"], 22.54)
+
+    def test_spatial_50km_split_stitches_into_single_continuous_polyline(self):
+        base_ms = 1_776_000_000_000
+        # 90 km continuous highway drive heading north (exceeds 50 km ENU tangent split)
+        locs = [
+            {
+                "latitudeE7": int((22.5000 + i * 0.02) * 1e7),  # ~2.22 km per step -> 40 steps = ~89 km
+                "longitudeE7": int(88.3650 * 1e7),
+                "accuracy": 15,
+                "timestampMs": str(base_ms + i * 120_000),
+            }
+            for i in range(41)
+        ]
+        path = _write_json(self.tmp, "highway_90km.json", {"locations": locs})
+        poly = json.loads(tr.reconstruct_trajectory_polylines(path, simplify_epsilon_m=20.0))
+        self.assertTrue(poly["success"])
+        self.assertEqual(poly["segmentCount"], 1, "Continuous 90 km drive must stitch into 1 segment")
+        self.assertGreater(poly["segments"][0]["distanceMeters"], 80_000.0)
+
+    def test_streaming_json_parser_matches_standard_parser(self):
+        base_ms = 1_777_000_000_000
+        payload = {
+            "locations": [
+                {
+                    "latitudeE7": int((22.5200 + i * 0.0005) * 1e7),
+                    "longitudeE7": int(88.3650 * 1e7),
+                    "accuracy": 12,
+                    "velocity": 10.5,
+                    "heading": 0.0,
+                    "timestampMs": str(base_ms + i * 30_000),
+                    "deviceTag": 999,
+                }
+                for i in range(20)
+            ]
+        }
+        path = _write_json(self.tmp, "stream_test.json", payload)
+        dev_tags = set()
+        streamed = tr._stream_parse_large_json_file(path, dev_tags)
+        self.assertIsNotNone(streamed)
+        fmt, obs, visits, acts = streamed
+        self.assertEqual(fmt, "takeout_records_json")
+        self.assertEqual(len(obs), 20)
+        self.assertEqual(obs[0].speed_mps, 10.5)
+        self.assertEqual(obs[0].bearing_deg, 0.0)
+        self.assertEqual(dev_tags, {"999"})

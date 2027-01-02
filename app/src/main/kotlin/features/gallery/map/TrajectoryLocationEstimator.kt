@@ -8,6 +8,8 @@ import com.amresalehin.emre.metadata.MetadataWriteEngine
 import com.amresalehin.emre.metadata.MetadataWriteMode
 import com.amresalehin.emre.metadata.MetadataWriteOutcome
 import com.amresalehin.emre.metadata.UnifiedMetadataExtractor
+import com.amresalehin.emre.metadata.UnifiedMetadataStore
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -49,11 +51,12 @@ data class TrajectoryAnchor(
  */
 data class TrajectoryQuery(
     val id: String,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val clockOffsetSeconds: Long? = null
 )
 
 /**
- * Tuning parameters for the 4-state Constant-Velocity heteroscedastic RTS Kalman smoother.
+ * Tuning parameters for the 3-mode IMM-IRLS-RTS heteroscedastic Kalman smoother & GEOINT verifier.
  */
 data class TrajectoryEstimationOptions(
     val maxGapSeconds: Double = 7200.0,
@@ -64,11 +67,14 @@ data class TrajectoryEstimationOptions(
     val clockOffsetSeconds: Long? = null,
     val autoSolveClockOffset: Boolean = true,
     val deviceTag: String? = null,
-    val allowFileTimeFallback: Boolean = false
+    val allowFileTimeFallback: Boolean = false,
+    val skipNonCameraMedia: Boolean = true,
+    val enablePhysicsVerification: Boolean = true
 )
 
 /**
- * Estimated geographic coordinate for a single media item.
+ * Estimated geographic coordinate for a single media item, enriched with military/GEOINT
+ * 2D anisotropic error ellipse, CEP50/CEP95, MGRS grid, saved-place match, and verification grade.
  */
 data class EstimatedPhotoLocation(
     val id: String,
@@ -78,9 +84,61 @@ data class EstimatedPhotoLocation(
     val nearestGapSeconds: Double,
     val confidence: String,
     val source: String,
-    val altitudeMeters: Double? = null
+    val altitudeMeters: Double? = null,
+    val cep50Meters: Double = accuracyMeters,
+    val cep95Meters: Double = accuracyMeters * 2.08,
+    val errorEllipse95: ErrorEllipse95? = null,
+    val verificationGrade: VerificationGrade = VerificationGrade.B,
+    val mgrsCoordinate: String? = null,
+    val placeName: String? = null,
+    val activityMode: String? = null,
+    val kinematicConsistent: Boolean? = null,
+    val reasoningSummary: String? = null
 ) {
     fun toGeoPoint(): GeoPoint = GeoPoint(latitude, longitude)
+
+    /**
+     * Converts this IMM-IRLS-RTS Timeline estimate into a TIER_1_SENSOR [LocationSignalCandidate]
+     * preserving its true 2D anisotropic error ellipse for direct fusion in [AiLocationFusionEngine].
+     */
+    fun toLocationSignalCandidate(): LocationSignalCandidate {
+        val score = when (verificationGrade) {
+            VerificationGrade.A_PLUS -> 0.94f
+            VerificationGrade.A -> 0.88f
+            VerificationGrade.B -> 0.74f
+            VerificationGrade.C -> 0.52f
+            VerificationGrade.REJECTED -> 0.25f
+        }
+        val ell = errorEllipse95
+        val clues = buildList {
+            add("IMM-RTS Timeline ($source)")
+            activityMode?.let { add(it) }
+            placeName?.let { add(it) }
+            if (nearestGapSeconds <= 15.0) add("Direct knot lock")
+        }
+        return LocationSignalCandidate(
+            latitude = latitude,
+            longitude = longitude,
+            accuracyMeters = cep50Meters.coerceIn(8.0, 25_000.0),
+            confidence = score,
+            source = if (placeName != null && source in setOf("visit_lock", "building_dwell", "exif_anchor_near")) {
+                LocationEvidenceSource.CUSTOM_PLACE_MATCH
+            } else {
+                LocationEvidenceSource.TEMPORAL_ANCHOR
+            },
+            placeName = placeName,
+            reasoning = reasoningSummary ?: buildString {
+                append("Google Timeline IMM-RTS ($source)")
+                if (placeName != null) append(" · $placeName")
+                if (activityMode != null) append(" · $activityMode")
+                append(" · ±${accuracyMeters.toInt()}m")
+            },
+            clues = clues,
+            anisotropicMajorMeters = ell?.let { it.semiMajorMeters / 2.08 },
+            anisotropicMinorMeters = ell?.let { it.semiMinorMeters / 2.08 },
+            anisotropicOrientationDeg = ell?.orientationDeg
+        )
+    }
 }
 
 /**
@@ -100,7 +158,9 @@ data class TrajectoryEstimationReport(
     val clockOffsetResidualMeters: Double? = null,
     val deviceTags: List<String> = emptyList(),
     val estimates: List<EstimatedPhotoLocation> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    val skippedNonCameraCount: Int = 0,
+    val rejectedByUserFeedbackCount: Int = 0
 )
 
 /**
@@ -123,18 +183,45 @@ data class ReconstructedTrajectorySegment(
     val pointCount: Int,
     val points: List<ReconstructedTrajectoryPoint>,
     val distanceMeters: Double = 0.0,
-    val activityMode: String? = null
-)
+    val activityMode: String? = null,
+    val avgSpeedMps: Double? = null,
+    val maxSpeedMps: Double? = null,
+    val elevationGainMeters: Double? = null,
+    val elevationLossMeters: Double? = null
+) {
+    val durationMs: Long get() = (endTimestampMs - startTimestampMs).coerceAtLeast(0L)
+}
 
 /**
- * Result of reconstructing simplified trajectory polylines from a Timeline backup.
+ * Stationary visit / stop interval (from Google Timeline semantic visits or Zheng stay-point
+ * detection) surfaced alongside reconstructed polylines for interactive Google Maps Timeline exploration.
+ */
+data class ReconstructedTimelineVisit(
+    val startTimestampMs: Long,
+    val endTimestampMs: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Double = 35.0,
+    val isInferred: Boolean = false,
+    val placeId: String? = null,
+    val placeName: String? = null,
+    val semanticType: String? = null
+) {
+    fun toGeoPoint(): GeoPoint = GeoPoint(latitude, longitude)
+    val durationMs: Long get() = (endTimestampMs - startTimestampMs).coerceAtLeast(0L)
+}
+
+/**
+ * Result of reconstructing simplified trajectory polylines and visits from a Timeline backup.
  */
 data class TrajectoryPolylinesReport(
     val success: Boolean,
     val format: String = "unknown",
     val segmentCount: Int = 0,
+    val visitCount: Int = 0,
     val appliedClockOffsetSeconds: Long = 0L,
     val segments: List<ReconstructedTrajectorySegment> = emptyList(),
+    val visits: List<ReconstructedTimelineVisit> = emptyList(),
     val error: String? = null
 )
 
@@ -219,9 +306,12 @@ object TrajectoryLocationEstimator {
     fun buildAnchorsFromMediaAndCache(
         mediaItems: Collection<MediaItem>,
         cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
-        defaultAccuracyMeters: Double = 15.0
+        defaultAccuracyMeters: Double = 15.0,
+        confirmedAnchors: List<UserConfirmedAnchorStore.ConfirmedAnchorRecord> = emptyList()
     ): List<TrajectoryAnchor> {
         val anchors = ArrayList<TrajectoryAnchor>()
+        val seenUris = HashSet<String>()
+        val mediaByUri = if (confirmedAnchors.isNotEmpty()) mediaItems.associateBy { it.uri } else emptyMap()
         for (item in mediaItems) {
             val cached = cachedLocations[item.uri] ?: continue
             if (cached.isEstimated) continue
@@ -233,12 +323,31 @@ object TrajectoryLocationEstimator {
             // Never use file mtime for an EXIF anchor
             val ts = resolveCaptureTimestampMs(item, allowFileTimeFallback = false) ?: continue
             val acc = cached.accuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: defaultAccuracyMeters
+            seenUris.add(item.uri)
             anchors.add(
                 TrajectoryAnchor(
                     timestampMs = ts,
                     latitude = lat,
                     longitude = lon,
                     accuracyMeters = acc,
+                    source = "exif_anchor"
+                )
+            )
+        }
+        // Promote human-confirmed ground-truth anchors (indoor & outdoor) into the verified anchor pool
+        for (conf in confirmedAnchors) {
+            if (conf.mediaUri in seenUris) continue
+            if (!CustomMapPlace.isValidCoordinate(conf.latitude, conf.longitude)) continue
+            if (conf.latitude == 0.0 && conf.longitude == 0.0) continue
+            val item = mediaByUri[conf.mediaUri] ?: continue
+            val ts = resolveCaptureTimestampMs(item, allowFileTimeFallback = false) ?: continue
+            seenUris.add(conf.mediaUri)
+            anchors.add(
+                TrajectoryAnchor(
+                    timestampMs = ts,
+                    latitude = conf.latitude,
+                    longitude = conf.longitude,
+                    accuracyMeters = conf.accuracyMeters.coerceIn(12.0, 500.0),
                     source = "exif_anchor"
                 )
             )
@@ -254,7 +363,9 @@ object TrajectoryLocationEstimator {
         mediaItems: Collection<MediaItem>,
         cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
         allowFileTimeFallback: Boolean = false,
-        context: Context? = null
+        context: Context? = null,
+        skipNonCameraMedia: Boolean = false,
+        cameraClockOffsetsSecByUri: Map<String, Long> = emptyMap()
     ): List<TrajectoryQuery> {
         val queries = ArrayList<TrajectoryQuery>()
         for (item in mediaItems) {
@@ -262,12 +373,21 @@ object TrajectoryLocationEstimator {
             if (existing != null && !(existing.latitude == 0.0 && existing.longitude == 0.0)) {
                 continue
             }
+            if (skipNonCameraMedia && !AiLocationSignalExtractors.classifyEligibility(item).eligibleForTemporalAndSocial) {
+                continue
+            }
             val ts = if (context != null) {
                 resolveCaptureTimestampMs(context, item, allowFileTimeFallback = allowFileTimeFallback)
             } else {
                 resolveCaptureTimestampMs(item, allowFileTimeFallback = allowFileTimeFallback)
             } ?: continue
-            queries.add(TrajectoryQuery(id = item.uri, timestampMs = ts))
+            queries.add(
+                TrajectoryQuery(
+                    id = item.uri,
+                    timestampMs = ts,
+                    clockOffsetSeconds = cameraClockOffsetsSecByUri[item.uri]
+                )
+            )
         }
         queries.sortBy { it.timestampMs }
         return queries
@@ -290,11 +410,13 @@ object TrajectoryLocationEstimator {
     fun buildQueriesJson(queries: List<TrajectoryQuery>): String {
         val array = JSONArray()
         for (q in queries) {
-            array.put(
-                JSONObject()
-                    .put("id", q.id)
-                    .put("timestampMs", q.timestampMs)
-            )
+            val obj = JSONObject()
+                .put("id", q.id)
+                .put("timestampMs", q.timestampMs)
+            if (q.clockOffsetSeconds != null) {
+                obj.put("clockOffsetSeconds", q.clockOffsetSeconds)
+            }
+            array.put(obj)
         }
         return array.toString()
     }
@@ -379,16 +501,43 @@ object TrajectoryLocationEstimator {
                     val alt = if (item.has("altitudeMeters") && !item.isNull("altitudeMeters")) {
                         item.optDouble("altitudeMeters", Double.NaN).takeIf { it.isFinite() }
                     } else null
+                    val accM = item.optDouble("accuracyMeters", 9999.0)
+                    val cep50 = item.optDouble("cep50Meters", accM).takeIf { it.isFinite() && it > 0.0 } ?: accM
+                    val cep95 = item.optDouble("cep95Meters", accM * 2.08).takeIf { it.isFinite() && it > 0.0 } ?: (accM * 2.08)
+                    val ellObj = item.optJSONObject("errorEllipse95")
+                    val ellipse95 = if (ellObj != null) {
+                        val maj = ellObj.optDouble("semiMajorMeters", Double.NaN)
+                        val min = ellObj.optDouble("semiMinorMeters", Double.NaN)
+                        val ori = ellObj.optDouble("orientationDeg", 0.0)
+                        if (maj.isFinite() && min.isFinite() && maj > 0.0 && min > 0.0) {
+                            ErrorEllipse95(maj, min, if (ori.isFinite()) ori else 0.0)
+                        } else null
+                    } else null
+                    val actMode = item.optString("activityMode", "").takeIf { it.isNotBlank() }
+                    val srcKey = item.optString("source", "rts_interpolated")
+                    val gapSec = item.optDouble("nearestGapSeconds", 0.0)
+                    val initGrade = classifyTimelineGrade(
+                        accuracyMeters = accM,
+                        source = srcKey,
+                        kinematicConsistent = null,
+                        matchedCustomPlace = false
+                    )
                     estimates.add(
                         EstimatedPhotoLocation(
                             id = id,
                             latitude = lat,
                             longitude = lon,
-                            accuracyMeters = item.optDouble("accuracyMeters", 9999.0),
-                            nearestGapSeconds = item.optDouble("nearestGapSeconds", 0.0),
+                            accuracyMeters = accM,
+                            nearestGapSeconds = gapSec,
                             confidence = item.optString("confidence", "low"),
-                            source = item.optString("source", "rts_interpolated"),
-                            altitudeMeters = alt
+                            source = srcKey,
+                            altitudeMeters = alt,
+                            cep50Meters = cep50,
+                            cep95Meters = cep95,
+                            errorEllipse95 = ellipse95,
+                            verificationGrade = initGrade,
+                            mgrsCoordinate = GeoPhysicsVerifier.formatMgrs(lat, lon),
+                            activityMode = actMode
                         )
                     )
                 }
@@ -450,6 +599,18 @@ object TrajectoryLocationEstimator {
                     }
                     val distM = segObj.optDouble("distanceMeters", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
                     val actMode = segObj.optString("activityMode", "").takeIf { it.isNotBlank() }
+                    val avgSpeed = if (segObj.has("avgSpeedMps") && !segObj.isNull("avgSpeedMps")) {
+                        segObj.optDouble("avgSpeedMps", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+                    } else null
+                    val maxSpeed = if (segObj.has("maxSpeedMps") && !segObj.isNull("maxSpeedMps")) {
+                        segObj.optDouble("maxSpeedMps", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+                    } else null
+                    val elevGain = if (segObj.has("elevationGainMeters") && !segObj.isNull("elevationGainMeters")) {
+                        segObj.optDouble("elevationGainMeters", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+                    } else null
+                    val elevLoss = if (segObj.has("elevationLossMeters") && !segObj.isNull("elevationLossMeters")) {
+                        segObj.optDouble("elevationLossMeters", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+                    } else null
                     segments.add(
                         ReconstructedTrajectorySegment(
                             startTimestampMs = segObj.optLong("startTimestampMs", 0L),
@@ -457,7 +618,38 @@ object TrajectoryLocationEstimator {
                             pointCount = segObj.optInt("pointCount", points.size),
                             points = points,
                             distanceMeters = distM,
-                            activityMode = actMode
+                            activityMode = actMode,
+                            avgSpeedMps = avgSpeed,
+                            maxSpeedMps = maxSpeed,
+                            elevationGainMeters = elevGain,
+                            elevationLossMeters = elevLoss
+                        )
+                    )
+                }
+            }
+            val visitsArr = obj.optJSONArray("visits")
+            val visits = ArrayList<ReconstructedTimelineVisit>(visitsArr?.length() ?: 0)
+            if (visitsArr != null) {
+                for (i in 0 until visitsArr.length()) {
+                    val vObj = visitsArr.optJSONObject(i) ?: continue
+                    val lat = vObj.optDouble("latitude", Double.NaN)
+                    val lon = vObj.optDouble("longitude", Double.NaN)
+                    if (!lat.isFinite() || !lon.isFinite()) continue
+                    val startMs = vObj.optLong("startTimestampMs", 0L)
+                    val endMs = vObj.optLong("endTimestampMs", 0L)
+                    if (endMs <= startMs) continue
+                    val accM = vObj.optDouble("accuracyMeters", 35.0).takeIf { it.isFinite() && it > 0.0 } ?: 35.0
+                    visits.add(
+                        ReconstructedTimelineVisit(
+                            startTimestampMs = startMs,
+                            endTimestampMs = endMs,
+                            latitude = lat,
+                            longitude = lon,
+                            accuracyMeters = accM,
+                            isInferred = vObj.optBoolean("isInferred", false),
+                            placeId = vObj.optString("placeId", "").takeIf { it.isNotBlank() },
+                            placeName = vObj.optString("placeName", "").takeIf { it.isNotBlank() },
+                            semanticType = vObj.optString("semanticType", "").takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -466,8 +658,10 @@ object TrajectoryLocationEstimator {
                 success = obj.optBoolean("success", false),
                 format = obj.optString("format", "unknown"),
                 segmentCount = obj.optInt("segmentCount", segments.size),
+                visitCount = obj.optInt("visitCount", visits.size),
                 appliedClockOffsetSeconds = obj.optLong("appliedClockOffsetSeconds", 0L),
                 segments = segments,
+                visits = visits,
                 error = obj.optString("error", "").takeIf { it.isNotEmpty() }
             )
         }.getOrElse { err ->
@@ -630,6 +824,28 @@ object TrajectoryLocationEstimator {
      * Automatically loads [PhotoMapLocationCache], treats existing real geotagged media in [mediaItems]
      * as high-precision EXIF anchors, and estimates locations for all unlocated items in [mediaItems].
      */
+    internal fun classifyTimelineGrade(
+        accuracyMeters: Double,
+        source: String,
+        kinematicConsistent: Boolean?,
+        matchedCustomPlace: Boolean
+    ): VerificationGrade {
+        if (kinematicConsistent == false) return VerificationGrade.REJECTED
+        return when {
+            accuracyMeters <= 35.0 && (source in setOf("visit_lock", "exif_anchor_near", "rts_knot") || matchedCustomPlace) ->
+                VerificationGrade.A_PLUS
+            accuracyMeters <= 80.0 -> VerificationGrade.A
+            accuracyMeters <= 250.0 -> VerificationGrade.B
+            else -> VerificationGrade.C
+        }
+    }
+
+    /**
+     * Automatically loads [PhotoMapLocationCache], [UserConfirmedAnchorStore], [CustomPlaceStore],
+     * and camera signatures; skips screenshots/downloads when enabled; promotes confirmed anchors;
+     * suppresses user-rejected coordinates; enriches with Saved Places, MGRS, and [GeoPhysicsVerifier]
+     * kinematic travel-cone verification.
+     */
     suspend fun estimateMissingMediaLocations(
         context: Context,
         timelineFilePath: String,
@@ -638,12 +854,69 @@ object TrajectoryLocationEstimator {
         extraAnchors: List<TrajectoryAnchor> = emptyList()
     ): TrajectoryEstimationReport = withContext(Dispatchers.IO) {
         val cached = PhotoMapLocationCache.getInstance(context).loadAll()
-        val exifAnchors = buildAnchorsFromMediaAndCache(mediaItems, cached)
+        val anchorStore = UserConfirmedAnchorStore.getInstance(context)
+        val confirmedAnchors = runCatching { anchorStore.loadAllConfirmed() }.getOrDefault(emptyList())
+        val rejectionsByUri = runCatching { anchorStore.loadAllRejectionsByUri() }.getOrDefault(emptyMap())
+        val customPlaces = runCatching { CustomPlaceStore.getInstance(context).getPlaces() }.getOrDefault(emptyList())
+
+        val exifAnchors = buildAnchorsFromMediaAndCache(
+            mediaItems = mediaItems,
+            cachedLocations = cached,
+            confirmedAnchors = confirmedAnchors
+        )
+
+        // Count non-camera items skipped by eligibility guard (screenshots, WhatsApp/Telegram forwards, downloads)
+        var skippedNonCamera = 0
+        if (options.skipNonCameraMedia) {
+            for (item in mediaItems) {
+                val existing = cached[item.uri]?.point
+                if (existing != null && !(existing.latitude == 0.0 && existing.longitude == 0.0)) continue
+                if (!AiLocationSignalExtractors.classifyEligibility(item).eligibleForTemporalAndSocial) {
+                    skippedNonCamera++
+                }
+            }
+        }
+
+        // Per-camera clock offset calibration when secondary cameras (DSLR/mirrorless) exist alongside phone GPS
+        val cameraOffsetsSecByUri: Map<String, Long> = if (options.clockOffsetSeconds == null && options.autoSolveClockOffset) {
+            runCatching {
+                val allMeta = UnifiedMetadataStore.getInstance(context).loadAll()
+                val camSigs = HashMap<String, String>(allMeta.size)
+                for ((uri, meta) in allMeta) {
+                    AiLocationSignalExtractors.normalizeCameraSignature(meta.make, meta.model)?.let { camSigs[uri] = it }
+                }
+                val distinctCams = camSigs.values.toSet()
+                if (distinctCams.size >= 2) {
+                    val timelineSegs = TimelineImportManager.state.value.trajectorySegments
+                    val refAnchors = AiLocationSignalExtractors.buildTimelineTrackAnchors(timelineSegs)
+                    if (refAnchors.size >= 3) {
+                        val realAnchors = AiLocationSignalExtractors.buildRealAnchors(
+                            mediaItems = mediaItems,
+                            cachedLocations = cached,
+                            filterMultipathSpikes = true,
+                            cameraSignatureByUri = camSigs,
+                            confirmedAnchors = confirmedAnchors
+                        )
+                        val offsetsByCam = HashMap<String, Long>()
+                        for ((cam, anchorsForCam) in realAnchors.filter { !it.cameraSignature.isNullOrBlank() }.groupBy { it.cameraSignature!! }) {
+                            val offMs = GeoPhysicsVerifier.detectCameraClockOffsetMs(anchorsForCam, refAnchors)
+                            if (offMs != 0L) offsetsByCam[cam] = offMs / 1000L
+                        }
+                        if (offsetsByCam.isNotEmpty()) {
+                            camSigs.mapNotNull { (uri, cam) -> offsetsByCam[cam]?.let { uri to it } }.toMap()
+                        } else emptyMap()
+                    } else emptyMap()
+                } else emptyMap()
+            }.getOrDefault(emptyMap())
+        } else emptyMap()
+
         val queries = buildQueriesForUnlocatedMedia(
             mediaItems = mediaItems,
             cachedLocations = cached,
             allowFileTimeFallback = options.allowFileTimeFallback,
-            context = context
+            context = context,
+            skipNonCameraMedia = options.skipNonCameraMedia,
+            cameraClockOffsetsSecByUri = cameraOffsetsSecByUri
         )
         if (queries.isEmpty()) {
             return@withContext TrajectoryEstimationReport(
@@ -651,7 +924,8 @@ object TrajectoryLocationEstimator {
                 queryCount = 0,
                 matchedCount = 0,
                 anchorCount = exifAnchors.size + extraAnchors.size,
-                estimates = emptyList()
+                estimates = emptyList(),
+                skippedNonCameraCount = skippedNonCamera
             )
         }
         val combinedAnchors = if (extraAnchors.isEmpty()) {
@@ -659,13 +933,159 @@ object TrajectoryLocationEstimator {
         } else {
             (exifAnchors + extraAnchors).sortedBy { it.timestampMs }
         }
-        estimateLocationsForQueries(
+        val rawReport = estimateLocationsForQueries(
             context = context,
             timelineFilePath = timelineFilePath,
             queries = queries,
             anchors = combinedAnchors,
             options = options
         )
+        if (!rawReport.success || rawReport.estimates.isEmpty()) {
+            return@withContext rawReport.copy(skippedNonCameraCount = skippedNonCamera)
+        }
+
+        // Enrich with Saved Places, User Rejection Suppression, and GeoPhysicsVerifier Kinematic Travel Cone
+        val queryTsById = queries.associate { it.id to (it.timestampMs + (it.clockOffsetSeconds ?: rawReport.appliedClockOffsetSeconds) * 1000L) }
+        val sortedRealAnchors = if (options.enablePhysicsVerification && combinedAnchors.isNotEmpty()) {
+            combinedAnchors.map { a ->
+                AiLocationSignalExtractors.RealAnchorRecord(
+                    mediaUri = "anchor:${a.timestampMs}",
+                    timestampMs = a.timestampMs,
+                    latitude = a.latitude,
+                    longitude = a.longitude,
+                    accuracyMeters = a.accuracyMeters
+                )
+            }.sortedBy { it.timestampMs }
+        } else emptyList()
+
+        val enriched = ArrayList<EstimatedPhotoLocation>(rawReport.estimates.size)
+        var rejectedCount = 0
+        for (est in rawReport.estimates) {
+            val rejections = rejectionsByUri[est.id].orEmpty()
+            if (rejections.isNotEmpty() && UserConfirmedAnchorStore.isLocationRejected(est.latitude, est.longitude, rejections)) {
+                rejectedCount++
+                continue
+            }
+            val matchedPlace = customPlaces
+                .filter { it.contains(est.latitude, est.longitude) }
+                .minByOrNull { it.estimatedAreaSquareMeters() }
+            val targetTs = queryTsById[est.id]
+            val physics = if (options.enablePhysicsVerification && targetTs != null && sortedRealAnchors.isNotEmpty()) {
+                GeoPhysicsVerifier.verifyCandidatePhysics(
+                    latitude = est.latitude,
+                    longitude = est.longitude,
+                    targetTimestampMs = targetTs,
+                    sceneLighting = SceneLighting.INDOOR_OR_UNKNOWN,
+                    sortedAnchors = sortedRealAnchors
+                )
+            } else null
+
+            val kinOk = physics?.kinematicConsistent
+            val grade = classifyTimelineGrade(
+                accuracyMeters = est.accuracyMeters,
+                source = est.source,
+                kinematicConsistent = kinOk,
+                matchedCustomPlace = matchedPlace != null
+            )
+            val confBucket = when (grade) {
+                VerificationGrade.A_PLUS, VerificationGrade.A -> "high"
+                VerificationGrade.B -> "medium"
+                VerificationGrade.C, VerificationGrade.REJECTED -> "low"
+            }
+            val summary = buildString {
+                append(
+                    when (est.source) {
+                        "visit_lock" -> "Google Timeline stay lock"
+                        "building_dwell" -> "Building entry–exit dwell"
+                        "exif_anchor_near" -> "Stay-interior EXIF anchor"
+                        "rts_knot" -> "IMM-RTS GPS lock"
+                        "rts_boundary" -> "Timeline boundary extrapolation"
+                        else -> "IMM-RTS smoothed trajectory"
+                    }
+                )
+                matchedPlace?.let { append(" · ${it.name}") }
+                est.activityMode?.let { append(" · $it") }
+                append(" · CEP95 ±${est.cep95Meters.toInt()}m")
+                if (kinOk == false) append(" · Kinematic conflict")
+            }
+            enriched.add(
+                est.copy(
+                    confidence = confBucket,
+                    verificationGrade = grade,
+                    placeName = matchedPlace?.name ?: est.placeName,
+                    kinematicConsistent = kinOk,
+                    reasoningSummary = summary
+                )
+            )
+        }
+        rawReport.copy(
+            matchedCount = enriched.size,
+            estimates = enriched,
+            skippedNonCameraCount = skippedNonCamera,
+            rejectedByUserFeedbackCount = rejectedCount
+        )
+    }
+
+    /**
+     * Direct bridge for [AiLocationEstimationManager]: queries the active imported Google Timeline / GPX
+     * backup via the IMM-IRLS-RTS engine for [targetMedia] and returns anisotropic [LocationSignalCandidate]s
+     * ready for 2D ENU Information-Filter IRLS + RAIM fusion alongside VPR, CLIP, OCR, and Calendar signals.
+     */
+    suspend fun queryActiveTimelineSignalsForMedia(
+        context: Context,
+        timelineFilePath: String,
+        targetMedia: Collection<MediaItem>,
+        realAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>,
+        customPlaces: List<CustomMapPlace> = emptyList(),
+        allowFileTimeFallback: Boolean = false,
+        deviceTag: String? = null,
+        clockOffsetSeconds: Long? = null
+    ): Map<String, LocationSignalCandidate> = withContext(Dispatchers.IO) {
+        if (targetMedia.isEmpty() || timelineFilePath.isBlank()) return@withContext emptyMap()
+        val queries = ArrayList<TrajectoryQuery>(targetMedia.size)
+        for (item in targetMedia) {
+            val ts = resolveCaptureTimestampMs(item, allowFileTimeFallback = allowFileTimeFallback) ?: continue
+            queries.add(TrajectoryQuery(id = item.uri, timestampMs = ts))
+        }
+        if (queries.isEmpty()) return@withContext emptyMap()
+
+        val anchors = realAnchors
+            .filter { !it.mediaUri.startsWith("timeline_track:") }
+            .map { a ->
+                TrajectoryAnchor(
+                    timestampMs = a.timestampMs,
+                    latitude = a.latitude,
+                    longitude = a.longitude,
+                    accuracyMeters = a.accuracyMeters,
+                    source = "exif_anchor"
+                )
+            }
+        val report = estimateLocationsForQueries(
+            context = context,
+            timelineFilePath = timelineFilePath,
+            queries = queries,
+            anchors = anchors,
+            options = TrajectoryEstimationOptions(
+                maxGapSeconds = 7200.0,
+                allowBoundaryExtrapolation = false,
+                maxAccuracyMeters = 2500.0,
+                clockOffsetSeconds = clockOffsetSeconds,
+                autoSolveClockOffset = clockOffsetSeconds == null,
+                deviceTag = deviceTag,
+                allowFileTimeFallback = allowFileTimeFallback
+            )
+        )
+        if (!report.success || report.estimates.isEmpty()) return@withContext emptyMap()
+
+        val out = HashMap<String, LocationSignalCandidate>(report.estimates.size)
+        for (est in report.estimates) {
+            val matchedPlace = customPlaces
+                .filter { it.contains(est.latitude, est.longitude) }
+                .minByOrNull { it.estimatedAreaSquareMeters() }
+            val enrichedEst = if (matchedPlace != null) est.copy(placeName = matchedPlace.name) else est
+            out[est.id] = enrichedEst.toLocationSignalCandidate()
+        }
+        out
     }
 
     /**

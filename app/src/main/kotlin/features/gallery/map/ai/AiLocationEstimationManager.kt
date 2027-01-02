@@ -546,6 +546,37 @@ object AiLocationEstimationManager {
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * Queries the active imported Google Timeline / GPX backup via the IMM-IRLS-RTS smoother
+     * to obtain anisotropic 2D error-ellipse TIER_1_SENSOR signals for direct fusion in [AiLocationFusionEngine].
+     */
+    private suspend fun loadLiveTimelineSignals(
+        context: Context,
+        candidates: Collection<MediaItem>,
+        realAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>,
+        customPlaces: List<CustomMapPlace>,
+        allowFileTimeFallback: Boolean
+    ): Map<String, LocationSignalCandidate> {
+        if (candidates.isEmpty()) return emptyMap()
+        return runCatching {
+            TimelineImportManager.ensureRestoredBlocking(context)
+            val state = TimelineImportManager.state.value
+            val cachePath = state.cachePath?.takeIf { it.isNotBlank() } ?: return@runCatching emptyMap()
+            val effectiveClockOffset = state.clockOffsetMinutes?.let { it * 60L }
+                ?: state.report?.appliedClockOffsetSeconds?.takeIf { it != 0L }
+            TrajectoryLocationEstimator.queryActiveTimelineSignalsForMedia(
+                context = context,
+                timelineFilePath = cachePath,
+                targetMedia = candidates,
+                realAnchors = realAnchors,
+                customPlaces = customPlaces,
+                allowFileTimeFallback = allowFileTimeFallback,
+                deviceTag = state.selectedDeviceTag,
+                clockOffsetSeconds = effectiveClockOffset
+            )
+        }.getOrDefault(emptyMap())
+    }
+
     private fun mergeSortedAnchors(
         photoAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>,
         timelineAnchors: List<AiLocationSignalExtractors.RealAnchorRecord>
@@ -939,6 +970,13 @@ object AiLocationEstimationManager {
         )
         val eligibleUnlocated = unlocated
         if (eligibleUnlocated.isEmpty()) return emptyMap()
+        val liveTimelineSignals = loadLiveTimelineSignals(
+            context = appCtx,
+            candidates = eligibleUnlocated,
+            realAnchors = realAnchors,
+            customPlaces = customPlaces,
+            allowFileTimeFallback = true
+        )
 
         val rawVectors = runCatching {
             SemanticEmbeddingStore.getInstance(appCtx)
@@ -998,7 +1036,8 @@ object AiLocationEstimationManager {
                             visionConfig = null,
                             rejections = rejectionsByUri[item.uri].orEmpty(),
                             allowOnlineGeocoder = false,
-                            forceVisualOnSingle = false
+                            forceVisualOnSingle = false,
+                            timelineSignal = liveTimelineSignals[item.uri]
                         ) ?: continue
 
                         val pt = GeoPoint(est.latitude, est.longitude)
@@ -1092,6 +1131,16 @@ object AiLocationEstimationManager {
             null
         }
 
+        val liveTimelineSignals = if (options.enableTemporalAnchors) {
+            loadLiveTimelineSignals(
+                context = appCtx,
+                candidates = listOf(item),
+                realAnchors = realAnchors,
+                customPlaces = customPlaces,
+                allowFileTimeFallback = options.allowFileTimeFallback
+            )
+        } else emptyMap()
+
         val estimate = estimateItemInternal(
             context = appCtx,
             item = item,
@@ -1102,12 +1151,13 @@ object AiLocationEstimationManager {
             customPlaces = customPlaces,
             vectors = vectors,
             routineModel = routineModel,
-                    personIdsByMediaUri = personIdsByMediaUri,
-                    cameraClockOffsetsMs = cameraClockOffsets,
+            personIdsByMediaUri = personIdsByMediaUri,
+            cameraClockOffsetsMs = cameraClockOffsets,
             visionConfig = visionConfig,
             rejections = rejections,
             allowOnlineGeocoder = true,
-            forceVisualOnSingle = true
+            forceVisualOnSingle = true,
+            timelineSignal = liveTimelineSignals[item.uri]
         ) ?: return@withContext null
 
         val resolvedPlace = estimate.placeName ?: runCatching {
@@ -1273,6 +1323,16 @@ object AiLocationEstimationManager {
                 val lastUiEmitMs = AtomicLong(0L)
                 val workers = optimalWorkerCount()
 
+                val liveTimelineSignals = if (opts.enableTemporalAnchors) {
+                    loadLiveTimelineSignals(
+                        context = appCtx,
+                        candidates = candidates,
+                        realAnchors = realAnchors,
+                        customPlaces = customPlaces,
+                        allowFileTimeFallback = opts.allowFileTimeFallback
+                    )
+                } else emptyMap()
+
                 coroutineScope {
                     (0 until workers).map {
                         async(Dispatchers.Default) {
@@ -1301,7 +1361,8 @@ object AiLocationEstimationManager {
                                     rejections = rejectionsByUri[item.uri].orEmpty(),
                                     allowOnlineGeocoder = true,
                                     forceVisualOnSingle = false,
-                                    onVlmUsed = { vlmCallsAtomic.incrementAndGet() }
+                                    onVlmUsed = { vlmCallsAtomic.incrementAndGet() },
+                                    timelineSignal = liveTimelineSignals[item.uri]
                                 )
                                 if (beforeSignals != null) {
                                     val place = beforeSignals.placeName
@@ -1592,7 +1653,8 @@ object AiLocationEstimationManager {
         rejections: List<UserConfirmedAnchorStore.RejectedLocationRecord>,
         allowOnlineGeocoder: Boolean,
         forceVisualOnSingle: Boolean,
-        onVlmUsed: (() -> Unit)? = null
+        onVlmUsed: (() -> Unit)? = null,
+        timelineSignal: LocationSignalCandidate? = null
     ): AiLocationEstimate? {
         val eligibility = AiLocationSignalExtractors.classifyEligibility(item)
         val allowTemporal = !options.skipScreenshotsAndDownloads || eligibility.eligibleForTemporalAndSocial
@@ -1616,6 +1678,11 @@ object AiLocationEstimationManager {
             AiLocationSignalExtractors.findCoarseRegionalPrior(captureTs, realAnchors)
         } else {
             null
+        }
+
+        // Signal 0: Live IMM-IRLS-RTS Google Timeline / GPX anisotropic trajectory signal (TIER_1_SENSOR)
+        if (options.enableTemporalAnchors && allowTemporal && timelineSignal != null) {
+            addIfNotRejected(timelineSignal)
         }
 
         // Signal 1: Camera-aware, velocity-constrained Temporal Anchors (including Building Entry-Exit Dwell)

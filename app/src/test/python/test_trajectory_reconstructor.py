@@ -288,6 +288,67 @@ class TrajectoryReconstructorTest(unittest.TestCase):
 
 
 
+
+
+    def test_reconstruct_polylines_exports_visits_and_avg_speed(self):
+        # Legacy Semantic History with a named placeVisit + a driving path segment
+        payload = {
+            "timelineObjects": [
+                {
+                    "placeVisit": {
+                        "location": {
+                            "latitudeE7": 225726000,
+                            "longitudeE7": 883639000,
+                            "placeId": "ChIJ_TEST_CAFE",
+                            "name": "Flurys Park Street",
+                            "semanticType": "TYPE_SEARCHED_ADDRESS",
+                        },
+                        "duration": {
+                            "startTimestamp": "2025-02-10T09:00:00Z",
+                            "endTimestamp": "2025-02-10T10:15:00Z",
+                        },
+                    }
+                },
+                {
+                    "activitySegment": {
+                        "duration": {
+                            "startTimestamp": "2025-02-10T10:16:00Z",
+                            "endTimestamp": "2025-02-10T10:36:00Z",
+                        },
+                        "startLocation": {"latitudeE7": 225726000, "longitudeE7": 883639000},
+                        "endLocation": {"latitudeE7": 226226000, "longitudeE7": 883639000},
+                        "waypointPath": {
+                            "waypoints": [
+                                {"latE7": 225726000, "lngE7": 883639000},
+                                {"latE7": 225976000, "lngE7": 883639000},
+                                {"latE7": 226226000, "lngE7": 883639000},
+                            ]
+                        },
+                    }
+                },
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "semantic_visit_trip.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh)
+            raw = tr.reconstruct_trajectory_polylines(path)
+        res = json.loads(raw)
+        self.assertTrue(res["success"])
+        self.assertGreaterEqual(res["visitCount"], 1)
+        named = [v for v in res["visits"] if v.get("placeName") == "Flurys Park Street"]
+        self.assertEqual(len(named), 1)
+        self.assertEqual(named[0]["placeId"], "ChIJ_TEST_CAFE")
+        self.assertFalse(named[0]["isInferred"])
+        self.assertGreaterEqual(res["segmentCount"], 1)
+        seg = res["segments"][0]
+        self.assertIn("avgSpeedMps", seg)
+        self.assertGreater(seg["avgSpeedMps"], 3.5)
+        self.assertIn("maxSpeedMps", seg)
+        self.assertGreaterEqual(seg["maxSpeedMps"], seg["avgSpeedMps"])
+        self.assertIn("activityMode", seg)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -886,3 +947,386 @@ class TrajectoryReconstructorMilitaryGradeTest(unittest.TestCase):
         self.assertEqual(obs[0].speed_mps, 10.5)
         self.assertEqual(obs[0].bearing_deg, 0.0)
         self.assertEqual(dev_tags, {"999"})
+
+    def test_imm_sharp_90_degree_turn_and_red_light_stop(self):
+        """IMM Mode 2 (High-Maneuver) tracks sharp 90° turn and stop without corner-cutting lag."""
+        base_ms = 1_781_000_000_000
+        ref_lat, ref_lon = 22.5200, 88.3600
+
+        def truth(t_s: float):
+            # 0..120s: drive east at 14 m/s -> (1680, 0)
+            # 120..150s: sharp 90-degree turn north (R = 14*30/(pi/2) = 267.38m)
+            # 150..210s: red light stop at (1680 + R, R)
+            # 210..330s: drive north at 14 m/s
+            R = 14.0 * 30.0 / (math.pi / 2.0)
+            if t_s <= 120.0:
+                return (14.0 * t_s, 0.0)
+            elif t_s <= 150.0:
+                th = (t_s - 120.0) / 30.0 * (math.pi / 2.0)
+                return (1680.0 + R * math.sin(th), R * (1.0 - math.cos(th)))
+            elif t_s <= 210.0:
+                return (1680.0 + R, R)
+            else:
+                return (1680.0 + R, R + 14.0 * (t_s - 210.0))
+
+        locs = []
+        for t in range(0, 331, 10):
+            e, n = truth(t)
+            lat, lon = tr.enu_to_latlon(e, n, ref_lat, ref_lon)
+            locs.append({
+                "latitudeE7": int(round(lat * 1e7)),
+                "longitudeE7": int(round(lon * 1e7)),
+                "accuracy": 8,
+                "timestampMs": str(base_ms + t * 1000),
+            })
+        path = _write_json(self.tmp, "sharp_turn.json", {"locations": locs})
+        # Query mid-turn apex (135s) and mid-stop (180s)
+        queries = json.dumps([
+            {"id": "apex", "timestampMs": base_ms + 135_000},
+            {"id": "stop", "timestampMs": base_ms + 180_000},
+        ])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, "[]"))
+        self.assertTrue(rep["success"])
+        by_id = {e["id"]: e for e in rep["estimates"]}
+        for qid, t_q in (("apex", 135.0), ("stop", 180.0)):
+            te, tn = truth(t_q)
+            tlat, tlon = tr.enu_to_latlon(te, tn, ref_lat, ref_lon)
+            err = tr.haversine_m(by_id[qid]["latitude"], by_id[qid]["longitude"], tlat, tlon)
+            self.assertLess(err, 15.0, f"{qid} error {err:.2f}m too large")
+
+    def test_irls_post_fit_suppresses_urban_canyon_multipath_spikes(self):
+        """Pass-2 Huber-Tukey IRLS rejects a 75 m lateral urban-canyon multipath reflection."""
+        base_ms = 1_782_000_000_000
+        ref_lat, ref_lon = 22.5250, 88.3650
+        locs = []
+        for i in range(21):
+            t = i * 15
+            e = 10.0 * t
+            n = 75.0 if i == 10 else 0.0  # 75m multipath reflection at i=10
+            lat, lon = tr.enu_to_latlon(e, n, ref_lat, ref_lon)
+            locs.append({
+                "latitudeE7": int(round(lat * 1e7)),
+                "longitudeE7": int(round(lon * 1e7)),
+                "accuracy": 12,
+                "timestampMs": str(base_ms + t * 1000),
+            })
+        path = _write_json(self.tmp, "multipath.json", {"locations": locs})
+        queries = json.dumps([{"id": "at_spike", "timestampMs": base_ms + 150_000}])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, "[]"))
+        self.assertTrue(rep["success"])
+        est = rep["estimates"][0]
+        tlat, tlon = tr.enu_to_latlon(1500.0, 0.0, ref_lat, ref_lon)
+        err = tr.haversine_m(est["latitude"], est["longitude"], tlat, tlon)
+        self.assertLess(err, 15.0, f"Multipath spike dragged estimate by {err:.2f}m")
+
+    def test_altitude_rts_rejects_elevation_glitch_while_tracking_climb(self):
+        """2-state 1D altitude RTS tracks steady climb with <2m error and gates +300m glitch."""
+        base_ms = 1_783_000_000_000
+        locs = []
+        for i in range(25):
+            alt = 100.0 + i * 2.0 + (300.0 if i == 12 else 0.0)
+            locs.append({
+                "latitudeE7": int((22.5000 + i * 0.0005) * 1e7),
+                "longitudeE7": int(88.3650 * 1e7),
+                "accuracy": 10,
+                "altitude": alt,
+                "verticalAccuracy": 4,
+                "timestampMs": str(base_ms + i * 30_000),
+            })
+        path = _write_json(self.tmp, "alt_glitch.json", {"locations": locs})
+        queries = json.dumps([
+            {"id": "at_glitch", "timestampMs": base_ms + 12 * 30_000},
+            {"id": "mid_climb", "timestampMs": base_ms + 18 * 30_000 + 15_000},
+        ])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, "[]"))
+        self.assertTrue(rep["success"])
+        by_id = {e["id"]: e for e in rep["estimates"]}
+        self.assertAlmostEqual(by_id["at_glitch"]["altitudeMeters"], 124.0, delta=2.5)
+        self.assertAlmostEqual(by_id["mid_climb"]["altitudeMeters"], 137.0, delta=2.5)
+
+    def test_adaptive_curve_densification_smooths_sparse_arc_and_keeps_straight_compact(self):
+        """Sparse curved gaps get Särkkä curve densification; straight tracks collapse cleanly."""
+        base_ms = 1_784_000_000_000
+        ref_lat, ref_lon = 22.5200, 88.3600
+        # 1. Sparse curved drive: 4 points, 180s apart, turning 90 degrees smoothly
+        curve_en = [(0.0, 0.0), (1500.0, 0.0), (2500.0, 1000.0), (2500.0, 2500.0)]
+        curve_locs = []
+        for idx, (e, n) in enumerate(curve_en):
+            lat, lon = tr.enu_to_latlon(e, n, ref_lat, ref_lon)
+            curve_locs.append({
+                "latitudeE7": int(round(lat * 1e7)),
+                "longitudeE7": int(round(lon * 1e7)),
+                "accuracy": 10,
+                "timestampMs": str(base_ms + idx * 180_000),
+            })
+        curve_path = _write_json(self.tmp, "sparse_curve.json", {"locations": curve_locs})
+        poly_curve = json.loads(tr.reconstruct_trajectory_polylines(curve_path, simplify_epsilon_m=10.0))
+        self.assertTrue(poly_curve["success"])
+        self.assertGreater(
+            len(poly_curve["segments"][0]["points"]), 4,
+            "Sparse curved gap should be densified along the Särkkä arc",
+        )
+
+        # 2. Straight highway drive: 4 points, 180s apart, dead straight
+        straight_locs = []
+        for idx in range(4):
+            lat, lon = tr.enu_to_latlon(idx * 1500.0, 0.0, ref_lat, ref_lon)
+            straight_locs.append({
+                "latitudeE7": int(round(lat * 1e7)),
+                "longitudeE7": int(round(lon * 1e7)),
+                "accuracy": 10,
+                "timestampMs": str(base_ms + idx * 180_000),
+            })
+        straight_path = _write_json(self.tmp, "sparse_straight.json", {"locations": straight_locs})
+        poly_straight = json.loads(tr.reconstruct_trajectory_polylines(straight_path, simplify_epsilon_m=15.0))
+        self.assertTrue(poly_straight["success"])
+        self.assertLessEqual(
+            len(poly_straight["segments"][0]["points"]), 4,
+            "Straight segment should collapse cleanly under SED-RDP",
+        )
+
+    def test_visit_interior_exif_anchor_refines_campus_photo(self):
+        """A photo taken 4 min after an EXIF anchor inside a large visit snaps to the local EXIF wing."""
+        ref_lat, ref_lon = 22.5250, 88.3650
+        # EXIF anchor is 70m east of the visit centroid (still inside campus)
+        wing_lat, wing_lon = tr.enu_to_latlon(70.0, 0.0, ref_lat, ref_lon)
+        payload = {
+            "semanticSegments": [
+                {
+                    "startTime": "2026-06-01T10:00:00Z",
+                    "endTime": "2026-06-01T12:00:00Z",
+                    "visit": {
+                        "probability": 0.95,
+                        "topCandidate": {
+                            "placeLocation": {"latLng": f"{ref_lat}°, {ref_lon}°"},
+                            "probability": 0.95,
+                        },
+                    },
+                }
+            ]
+        }
+        path = _write_json(self.tmp, "campus_visit.json", payload)
+        t_anchor = tr.parse_timestamp_ms("2026-06-01T11:00:00Z")
+        t_photo = tr.parse_timestamp_ms("2026-06-01T11:01:30Z")
+        anchors = json.dumps([
+            {"timestampMs": t_anchor, "lat": wing_lat, "lon": wing_lon, "accuracyMeters": 8.0}
+        ])
+        queries = json.dumps([{"id": "wing_photo", "timestampMs": t_photo}])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, anchors))
+        self.assertTrue(rep["success"])
+        est = rep["estimates"][0]
+        dist_to_wing = tr.haversine_m(est["latitude"], est["longitude"], wing_lat, wing_lon)
+        self.assertLess(dist_to_wing, 25.0, "Visit-interior photo should refine toward nearby EXIF anchor")
+
+    def test_raw_signals_activity_record_and_records_activity_array_harvested(self):
+        """Android rawSignals.activityRecord and Takeout Records.json activity arrays are parsed."""
+        android_payload = {
+            "semanticSegments": [],
+            "rawSignals": [
+                {
+                    "position": {
+                        "LatLng": "22.5200°, 88.3600°",
+                        "accuracyMeters": 10,
+                        "timestamp": "2026-06-02T09:00:00Z",
+                    }
+                },
+                {
+                    "activityRecord": {
+                        "timestamp": "2026-06-02T09:01:00Z",
+                        "probableActivities": [
+                            {"type": "ON_BICYCLE", "confidence": 0.88},
+                            {"type": "WALKING", "confidence": 0.12},
+                        ],
+                    }
+                },
+                {
+                    "position": {
+                        "LatLng": "22.5230°, 88.3600°",
+                        "accuracyMeters": 10,
+                        "timestamp": "2026-06-02T09:02:00Z",
+                    }
+                },
+            ],
+        }
+        p1 = _write_json(self.tmp, "android_act_rec.json", android_payload)
+        fmt1, obs1, _, acts1, _ = tr._load_timeline_backup_full(p1)
+        self.assertEqual(fmt1, "android_timeline_json")
+        self.assertTrue(any(a.mode == "CYCLING" for a in acts1))
+
+        # Takeout Records.json with per-fix activity array
+        base_ms = 1_785_000_000_000
+        records_payload = {
+            "locations": [
+                {
+                    "latitudeE7": int((22.5200 + i * 0.001) * 1e7),
+                    "longitudeE7": int(88.3600 * 1e7),
+                    "accuracy": 10,
+                    "timestampMs": str(base_ms + i * 30_000),
+                    "activity": [
+                        {
+                            "timestampMs": str(base_ms + i * 30_000),
+                            "activity": [{"type": "IN_VEHICLE", "confidence": 92}],
+                        }
+                    ],
+                }
+                for i in range(4)
+            ]
+        }
+        p2 = _write_json(self.tmp, "records_act.json", records_payload)
+        _, obs2, _, _, _ = tr._load_timeline_backup_full(p2)
+        self.assertTrue(all(o.activity_mode == "DRIVING" for o in obs2))
+
+    def test_harsh_multi_regime_full_hour_benchmark(self):
+        """Full-hour multi-regime benchmark: stays, walk, 90° drive, stop, multipath, alt glitch, sparse curve."""
+        import random
+        rng = random.Random(42)
+        base_ms = 1_786_000_000_000
+        ref_lat, ref_lon = 22.5250, 88.3650
+
+        def truth_en(t_s: float):
+            R = 14.0 * 60.0 / (math.pi / 2.0)
+            if t_s <= 600.0:
+                return (0.0, 0.0, 10.0)
+            elif t_s <= 1200.0:
+                dt = t_s - 600.0
+                return (1.4 * dt, 0.0, 10.0 + 0.01 * dt)
+            elif t_s <= 1500.0:
+                dt = t_s - 1200.0
+                return (840.0 + 14.0 * dt, 0.0, 16.0 + 0.02 * dt)
+            elif t_s <= 1560.0:
+                th = (t_s - 1500.0) / 60.0 * (math.pi / 2.0)
+                return (5040.0 + R * math.sin(th), R * (1.0 - math.cos(th)), 22.0 + 0.05 * (t_s - 1500.0))
+            elif t_s <= 1800.0:
+                return (5040.0 + R, R + 14.0 * (t_s - 1560.0), 25.0 + 0.02 * (t_s - 1560.0))
+            elif t_s <= 1860.0:
+                return (5040.0 + R, R + 14.0 * 240.0, 29.8)
+            elif t_s <= 2160.0:
+                return (5040.0 + R, R + 14.0 * 240.0 + 14.0 * (t_s - 1860.0), 29.8 + 0.02 * (t_s - 1860.0))
+            elif t_s <= 2760.0:
+                dt = t_s - 2160.0
+                return (5040.0 + R + 300.0 * math.sin(dt / 600.0 * math.pi), R + 14.0 * 540.0 + 16.0 * dt, 35.8 + 0.01 * dt)
+            else:
+                return (5040.0 + R, R + 14.0 * 540.0 + 16.0 * 600.0, 41.8)
+
+        sample_times = (
+            list(range(0, 601, 30)) + list(range(620, 1201, 20)) +
+            list(range(1215, 1501, 15)) + list(range(1510, 1561, 10)) +
+            list(range(1575, 2161, 15)) + list(range(2220, 2761, 120)) +
+            list(range(2790, 3601, 30))
+        )
+        locs = []
+        for t in sample_times:
+            e, n, alt = truth_en(t)
+            sigma = 10.0 if 600 < t < 2760 else 18.0
+            ne = e + rng.gauss(0.0, sigma)
+            nn = n + rng.gauss(0.0, sigma) + (80.0 if t in (1350, 1650, 1950) else 0.0)
+            nalt = alt + rng.gauss(0.0, 2.0) + (300.0 if t in (1440, 1740) else 0.0)
+            lat, lon = tr.enu_to_latlon(ne, nn, ref_lat, ref_lon)
+            locs.append({
+                "latitudeE7": int(round(lat * 1e7)),
+                "longitudeE7": int(round(lon * 1e7)),
+                "accuracy": int(sigma),
+                "altitude": round(nalt, 2),
+                "verticalAccuracy": 5,
+                "timestampMs": str(base_ms + t * 1000),
+            })
+
+        path = _write_json(self.tmp, "harsh_hour.json", {"locations": locs})
+        query_times = list(range(37, 3580, 35))
+        queries = [{"id": f"q_{t}", "timestampMs": base_ms + t * 1000} for t in query_times]
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, json.dumps(queries), "[]"))
+        self.assertTrue(rep["success"])
+        self.assertEqual(rep["matchedCount"], len(query_times))
+
+        h_errs, a_errs = [], []
+        covered = 0
+        for est in rep["estimates"]:
+            t = int(est["id"].split("_")[1])
+            te, tn, talt = truth_en(t)
+            tlat, tlon = tr.enu_to_latlon(te, tn, ref_lat, ref_lon)
+            err = tr.haversine_m(est["latitude"], est["longitude"], tlat, tlon)
+            h_errs.append(err)
+            if err <= est["accuracyMeters"]:
+                covered += 1
+            if est.get("altitudeMeters") is not None:
+                a_errs.append(abs(est["altitudeMeters"] - talt))
+
+        h_errs.sort()
+        a_errs.sort()
+        self.assertLess(h_errs[len(h_errs) // 2], 12.0)
+        self.assertLess(h_errs[int(len(h_errs) * 0.9)], 40.0)
+        self.assertLess(a_errs[int(len(a_errs) * 0.9)], 3.0)
+        self.assertGreaterEqual(covered / len(h_errs), 0.75)
+
+    def test_anisotropic_error_ellipse_and_cep50_cep95_emitted(self):
+        """Every RTS estimate emits Grubbs-Patnaik CEP50, CEP95, and 2D 95% ErrorEllipse."""
+        base_ms = 1_787_000_000_000
+        ref_lat, ref_lon = 22.5200, 88.3600
+        locs = [
+            {
+                "latitudeE7": int(round(tr.enu_to_latlon(i * 400.0, 0.0, ref_lat, ref_lon)[0] * 1e7)),
+                "longitudeE7": int(round(tr.enu_to_latlon(i * 400.0, 0.0, ref_lat, ref_lon)[1] * 1e7)),
+                "accuracy": 10,
+                "timestampMs": str(base_ms + i * 60_000),
+            }
+            for i in range(6)
+        ]
+        path = _write_json(self.tmp, "ellipse_track.json", {"locations": locs})
+        queries = json.dumps([{"id": "mid", "timestampMs": base_ms + 150_000}])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, "[]"))
+        self.assertTrue(rep["success"])
+        est = rep["estimates"][0]
+        self.assertIn("cep50Meters", est)
+        self.assertIn("cep95Meters", est)
+        self.assertIn("errorEllipse95", est)
+        ell = est["errorEllipse95"]
+        self.assertGreaterEqual(ell["semiMajorMeters"], ell["semiMinorMeters"])
+        self.assertLessEqual(est["cep50Meters"], est["cep95Meters"])
+        self.assertGreaterEqual(ell["orientationDeg"], 0.0)
+        self.assertLess(ell["orientationDeg"], 180.0)
+
+    def test_six_hour_building_entry_exit_dwell_envelope(self):
+        """GPS blackout entering a building and resuming 3.5h later within 80m brackets the indoor dwell."""
+        base_ms = 1_788_000_000_000
+        ref_lat, ref_lon = 22.5300, 88.3700
+        exit_lat, exit_lon = tr.enu_to_latlon(60.0, 20.0, ref_lat, ref_lon)
+        locs = [
+            # Arrival segment (t=0..120s)
+            {"latitudeE7": int(round(ref_lat * 1e7)), "longitudeE7": int(round(ref_lon * 1e7)), "accuracy": 12, "timestampMs": str(base_ms)},
+            {"latitudeE7": int(round(ref_lat * 1e7)), "longitudeE7": int(round(ref_lon * 1e7)), "accuracy": 12, "timestampMs": str(base_ms + 120_000)},
+            # 3.5 hour indoor GPS blackout (> maxGapSeconds=7200s), exiting 63m away
+            {"latitudeE7": int(round(exit_lat * 1e7)), "longitudeE7": int(round(exit_lon * 1e7)), "accuracy": 12, "timestampMs": str(base_ms + 12_720_000)},
+            {"latitudeE7": int(round(exit_lat * 1e7)), "longitudeE7": int(round(exit_lon * 1e7)), "accuracy": 12, "timestampMs": str(base_ms + 12_840_000)},
+        ]
+        path = _write_json(self.tmp, "building_dwell.json", {"locations": locs})
+        queries = json.dumps([{"id": "indoor_photo", "timestampMs": base_ms + 6_000_000}])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, "[]"))
+        self.assertTrue(rep["success"])
+        self.assertEqual(rep["matchedCount"], 1)
+        est = rep["estimates"][0]
+        self.assertEqual(est["source"], "building_dwell")
+        self.assertLess(tr.haversine_m(est["latitude"], est["longitude"], ref_lat, ref_lon), 70.0)
+
+    def test_per_query_camera_clock_offset_override(self):
+        """Phone photo (0s offset) and DSLR photo (-19800s offset) resolve accurately in one batch."""
+        base_ms = 1_789_000_000_000
+        locs = [
+            {
+                "latitudeE7": int((22.5000 + i * 0.001) * 1e7),
+                "longitudeE7": int(88.3650 * 1e7),
+                "accuracy": 10,
+                "timestampMs": str(base_ms + i * 60_000),
+            }
+            for i in range(20)
+        ]
+        path = _write_json(self.tmp, "dual_camera.json", {"locations": locs})
+        queries = json.dumps([
+            {"id": "phone_photo", "timestampMs": base_ms + 5 * 60_000, "clockOffsetSeconds": 0},
+            {"id": "dslr_photo", "timestampMs": base_ms + 12 * 60_000 + 19_800_000, "clockOffsetSeconds": -19800},
+        ])
+        rep = json.loads(tr.estimate_locations_for_timestamps(path, queries, "[]"))
+        self.assertTrue(rep["success"])
+        self.assertEqual(rep["matchedCount"], 2)
+        by_id = {e["id"]: e for e in rep["estimates"]}
+        self.assertLess(tr.haversine_m(by_id["phone_photo"]["latitude"], by_id["phone_photo"]["longitude"], 22.5050, 88.3650), 20.0)
+        self.assertLess(tr.haversine_m(by_id["dslr_photo"]["latitude"], by_id["dslr_photo"]["longitude"], 22.5120, 88.3650), 20.0)

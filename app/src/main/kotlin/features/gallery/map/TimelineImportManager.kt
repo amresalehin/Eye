@@ -43,6 +43,7 @@ data class TimelineImportSessionState(
     val summary: TimelineBackupSummary? = null,
     val report: TrajectoryEstimationReport? = null,
     val trajectorySegments: List<ReconstructedTrajectorySegment> = emptyList(),
+    val trajectoryVisits: List<ReconstructedTimelineVisit> = emptyList(),
     val mapOnlyPins: List<EstimatedPhotoLocation> = emptyList(),
     val completedPolylineCount: Int? = null,
     val useFileTime: Boolean = false,
@@ -54,7 +55,8 @@ data class TimelineImportSessionState(
     val hasActiveSession: Boolean
         get() = isLoading || isApplying || isReconstructingPolylines ||
             cachePath != null || report != null || summary != null ||
-            trajectorySegments.isNotEmpty() || mapOnlyPins.isNotEmpty() || error != null
+            trajectorySegments.isNotEmpty() || trajectoryVisits.isNotEmpty() ||
+            mapOnlyPins.isNotEmpty() || error != null
 }
 
 /**
@@ -140,6 +142,7 @@ object TimelineImportManager {
                         snap.report == null &&
                         snap.summary == null &&
                         snap.trajectorySegments.isEmpty() &&
+                        snap.trajectoryVisits.isEmpty() &&
                         snap.mapOnlyPins.isEmpty())
                 ) {
                     target.delete()
@@ -203,6 +206,10 @@ object TimelineImportManager {
                             if (seg.distanceMeters > 0.0) {
                                 w.name("dist").value(seg.distanceMeters)
                             }
+                            seg.avgSpeedMps?.let { w.name("spd").value(it) }
+                            seg.maxSpeedMps?.let { w.name("maxSpd").value(it) }
+                            seg.elevationGainMeters?.let { w.name("eGain").value(it) }
+                            seg.elevationLossMeters?.let { w.name("eLoss").value(it) }
                             seg.activityMode?.let { w.name("mode").value(it) }
                             w.name("points").beginArray()
                             for (pt in seg.points) {
@@ -213,6 +220,23 @@ object TimelineImportManager {
                                 w.endArray()
                             }
                             w.endArray()
+                            w.endObject()
+                        }
+                        w.endArray()
+                    }
+                    if (snap.trajectoryVisits.isNotEmpty()) {
+                        w.name("trajectoryVisits").beginArray()
+                        for (v in snap.trajectoryVisits) {
+                            w.beginObject()
+                            w.name("start").value(v.startTimestampMs)
+                            w.name("end").value(v.endTimestampMs)
+                            w.name("lat").value(v.latitude)
+                            w.name("lon").value(v.longitude)
+                            w.name("acc").value(v.accuracyMeters)
+                            w.name("inf").value(v.isInferred)
+                            v.placeId?.let { w.name("pid").value(it) }
+                            v.placeName?.let { w.name("name").value(it) }
+                            v.semanticType?.let { w.name("sem").value(it) }
                             w.endObject()
                         }
                         w.endArray()
@@ -308,6 +332,7 @@ object TimelineImportManager {
         var summary: TimelineBackupSummary? = null
         var report: TrajectoryEstimationReport? = null
         val segments = mutableListOf<ReconstructedTrajectorySegment>()
+        val visits = mutableListOf<ReconstructedTimelineVisit>()
         val mapOnlyPins = mutableListOf<EstimatedPhotoLocation>()
 
         JsonReader(InputStreamReader(BufferedInputStream(file.inputStream(), 64 * 1024), Charsets.UTF_8)).use { r ->
@@ -334,6 +359,17 @@ object TimelineImportManager {
                             r.endArray()
                         }
                     }
+                    "trajectoryVisits" -> {
+                        if (r.peek() == JsonToken.NULL) {
+                            r.nextNull()
+                        } else {
+                            r.beginArray()
+                            while (r.hasNext()) {
+                                readTrajectoryVisit(r)?.let { visits.add(it) }
+                            }
+                            r.endArray()
+                        }
+                    }
                     "mapOnlyPins" -> {
                         if (r.peek() == JsonToken.NULL) {
                             r.nextNull()
@@ -352,7 +388,7 @@ object TimelineImportManager {
         }
 
         val validCachePath = resolveRestoredCachePath(appCtx, rawCachePath)
-        if (validCachePath == null && summary == null && report == null && segments.isEmpty() && mapOnlyPins.isEmpty()) {
+        if (validCachePath == null && summary == null && report == null && segments.isEmpty() && visits.isEmpty() && mapOnlyPins.isEmpty()) {
             return null
         }
         return TimelineImportSessionState(
@@ -362,6 +398,7 @@ object TimelineImportManager {
             summary = summary,
             report = report,
             trajectorySegments = segments,
+            trajectoryVisits = visits,
             mapOnlyPins = mapOnlyPins,
             useFileTime = useFileTime,
             allowBoundary = allowBoundary,
@@ -541,6 +578,10 @@ object TimelineImportManager {
         var end = 0L
         var count = -1
         var dist = 0.0
+        var spd: Double? = null
+        var maxSpd: Double? = null
+        var eGain: Double? = null
+        var eLoss: Double? = null
         var mode: String? = null
         val pts = mutableListOf<ReconstructedTrajectoryPoint>()
         r.beginObject()
@@ -550,6 +591,10 @@ object TimelineImportManager {
                 "end" -> end = r.nextLong()
                 "count" -> count = r.nextInt()
                 "dist" -> dist = readNullableDouble(r)?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                "spd" -> spd = readNullableDouble(r)?.takeIf { it.isFinite() && it >= 0.0 }
+                "maxSpd" -> maxSpd = readNullableDouble(r)?.takeIf { it.isFinite() && it >= 0.0 }
+                "eGain" -> eGain = readNullableDouble(r)?.takeIf { it.isFinite() && it >= 0.0 }
+                "eLoss" -> eLoss = readNullableDouble(r)?.takeIf { it.isFinite() && it >= 0.0 }
                 "mode" -> mode = readNullableString(r)?.ifBlank { null }
                 "points" -> {
                     if (r.peek() == JsonToken.NULL) {
@@ -579,7 +624,51 @@ object TimelineImportManager {
             pointCount = if (count >= 0) count else pts.size,
             points = pts,
             distanceMeters = dist,
-            activityMode = mode
+            activityMode = mode,
+            avgSpeedMps = spd,
+            maxSpeedMps = maxSpd,
+            elevationGainMeters = eGain,
+            elevationLossMeters = eLoss
+        )
+    }
+
+    private fun readTrajectoryVisit(r: JsonReader): ReconstructedTimelineVisit? {
+        var start = 0L
+        var end = 0L
+        var lat = Double.NaN
+        var lon = Double.NaN
+        var acc = 35.0
+        var inf = false
+        var pid: String? = null
+        var name: String? = null
+        var sem: String? = null
+        r.beginObject()
+        while (r.hasNext()) {
+            when (r.nextName()) {
+                "start" -> start = r.nextLong()
+                "end" -> end = r.nextLong()
+                "lat" -> lat = r.nextDouble()
+                "lon" -> lon = r.nextDouble()
+                "acc" -> acc = readNullableDouble(r)?.takeIf { it.isFinite() && it > 0.0 } ?: 35.0
+                "inf" -> inf = r.nextBoolean()
+                "pid" -> pid = readNullableString(r)?.ifBlank { null }
+                "name" -> name = readNullableString(r)?.ifBlank { null }
+                "sem" -> sem = readNullableString(r)?.ifBlank { null }
+                else -> r.skipValue()
+            }
+        }
+        r.endObject()
+        if (!lat.isFinite() || !lon.isFinite() || end <= start) return null
+        return ReconstructedTimelineVisit(
+            startTimestampMs = start,
+            endTimestampMs = end,
+            latitude = lat,
+            longitude = lon,
+            accuracyMeters = acc,
+            isInferred = inf,
+            placeId = pid,
+            placeName = name,
+            semanticType = sem
         )
     }
 
@@ -621,6 +710,7 @@ object TimelineImportManager {
             it.copy(
                 isReconstructingPolylines = false,
                 trajectorySegments = emptyList(),
+                trajectoryVisits = emptyList(),
                 completedPolylineCount = null
             )
         }
@@ -648,7 +738,14 @@ object TimelineImportManager {
         polylineJob = scope.launch {
             try {
                 val cached = PhotoMapLocationCache.getInstance(appCtx).loadAll()
-                val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(media, cached)
+                val confirmedAnchors = runCatching {
+                    UserConfirmedAnchorStore.getInstance(appCtx).loadAllConfirmed()
+                }.getOrDefault(emptyList())
+                val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(
+                    mediaItems = media,
+                    cachedLocations = cached,
+                    confirmedAnchors = confirmedAnchors
+                )
                 val effectiveClockOffset = snapshot.clockOffsetMinutes?.let { it * 60L }
                     ?: snapshot.report?.appliedClockOffsetSeconds?.takeIf { it != 0L }
                 val polyReport = TrajectoryLocationEstimator.reconstructPolylines(
@@ -659,12 +756,13 @@ object TimelineImportManager {
                     clockOffsetSeconds = effectiveClockOffset,
                     autoSolveClockOffset = snapshot.clockOffsetMinutes == null
                 )
-                if (polyReport.success && polyReport.segments.isNotEmpty()) {
+                if (polyReport.success && (polyReport.segments.isNotEmpty() || polyReport.visits.isNotEmpty())) {
                     _state.update {
                         it.copy(
                             isReconstructingPolylines = false,
                             statusMessage = null,
                             trajectorySegments = polyReport.segments,
+                            trajectoryVisits = polyReport.visits,
                             completedPolylineCount = polyReport.segmentCount
                         )
                     }
@@ -906,11 +1004,45 @@ object TimelineImportManager {
             mediaItems = media,
             options = options
         )
+        // Also reconstruct interactive day-by-day trajectory polylines & visits right away
+        // (reuses Python's cached parse, so it completes rapidly without an extra user tap).
+        var autoSegments = _state.value.trajectorySegments
+        var autoVisits = _state.value.trajectoryVisits
+        if (report.success) {
+            _state.update { it.copy(statusMessage = "Building interactive journey…") }
+            val polyReport = runCatching {
+                val cached = PhotoMapLocationCache.getInstance(appCtx).loadAll()
+                val confirmedAnchors = runCatching {
+                    UserConfirmedAnchorStore.getInstance(appCtx).loadAllConfirmed()
+                }.getOrDefault(emptyList())
+                val anchors = TrajectoryLocationEstimator.buildAnchorsFromMediaAndCache(
+                    mediaItems = media,
+                    cachedLocations = cached,
+                    confirmedAnchors = confirmedAnchors
+                )
+                val effectiveClockOffset = manualOffsetMinutes?.let { it * 60L }
+                    ?: report.appliedClockOffsetSeconds.takeIf { it != 0L }
+                TrajectoryLocationEstimator.reconstructPolylines(
+                    context = appCtx,
+                    timelineFilePath = path,
+                    anchors = anchors,
+                    deviceTag = deviceTag,
+                    clockOffsetSeconds = effectiveClockOffset,
+                    autoSolveClockOffset = manualOffsetMinutes == null
+                )
+            }.getOrNull()
+            if (polyReport != null && polyReport.success && (polyReport.segments.isNotEmpty() || polyReport.visits.isNotEmpty())) {
+                autoSegments = polyReport.segments
+                autoVisits = polyReport.visits
+            }
+        }
         _state.update {
             it.copy(
                 isLoading = false,
                 statusMessage = null,
                 report = report,
+                trajectorySegments = autoSegments,
+                trajectoryVisits = autoVisits,
                 error = if (report.success) null else (report.error ?: "Failed to match photos against Timeline history.")
             )
         }

@@ -371,6 +371,7 @@ fun PhotoMapScreen(
     val timelineClockOffsetMinutes = timelineSession.clockOffsetMinutes
     val timelineSelectedDeviceTag = timelineSession.selectedDeviceTag
     val trajectorySegments = timelineSession.trajectorySegments
+    val trajectoryVisits = timelineSession.trajectoryVisits
 
     // Map reference is declared before effects that fit trajectory points.
     var mapRef by remember { mutableStateOf<MapView?>(null) }
@@ -390,7 +391,40 @@ fun PhotoMapScreen(
     var timelineMaxGapMinutes by rememberSaveable { mutableIntStateOf(120) }
     var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
+    var activeTimelineScrubOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
     var activeEstimatedOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
+
+    val timelineDaySummaries = remember(trajectorySegments, trajectoryVisits, media, uiState.customPlaces) {
+        buildTimelineDaySummaries(
+            segments = trajectorySegments,
+            visits = trajectoryVisits,
+            media = media,
+            customPlaces = uiState.customPlaces
+        )
+    }
+    var selectedTimelineDayKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var timelineDayInitialized by remember { mutableStateOf(false) }
+    var selectedTimelineSegmentStartMs by remember { mutableStateOf<Long?>(null) }
+    var selectedTimelineVisitStartMs by remember { mutableStateOf<Long?>(null) }
+    var timelineScrubTimestampMs by remember { mutableStateOf<Long?>(null) }
+    var timelineJourneyFocusNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(timelineDaySummaries) {
+        if (timelineDaySummaries.isEmpty()) {
+            timelineDayInitialized = false
+            selectedTimelineDayKey = null
+            selectedTimelineSegmentStartMs = null
+            selectedTimelineVisitStartMs = null
+            timelineScrubTimestampMs = null
+        } else if (!timelineDayInitialized || (selectedTimelineDayKey != null && timelineDaySummaries.none { it.dayKey == selectedTimelineDayKey })) {
+            selectedTimelineDayKey = timelineDaySummaries.last().dayKey
+            timelineDayInitialized = true
+        }
+    }
+
+    val activeTimelineDay = remember(timelineDaySummaries, selectedTimelineDayKey) {
+        selectedTimelineDayKey?.let { key -> timelineDaySummaries.firstOrNull { it.dayKey == key } }
+    }
 
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
     val mapOnlyEstimatedMedia = remember(timelineSession.mapOnlyPins, mediaByUri) {
@@ -432,12 +466,21 @@ fun PhotoMapScreen(
     LaunchedEffect(timelineSession.completedPolylineCount) {
         val segCount = timelineSession.completedPolylineCount ?: return@LaunchedEffect
         TimelineImportManager.consumeCompletedPolylineEvent()
-        val allPoints = trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } }
-        if (allPoints.isNotEmpty()) {
-            mapRef?.let { map -> fitPointsToMap(map, allPoints, animated = true) }
+        timelineJourneyFocusNonce += 1
+        val focusDay = activeTimelineDay ?: timelineDaySummaries.lastOrNull()
+        val focusPoints = if (focusDay != null) {
+            focusDay.segments.flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
+                focusDay.visits.map { it.toGeoPoint() }
+        } else {
+            trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
+                trajectoryVisits.map { it.toGeoPoint() }
         }
+        if (focusPoints.isNotEmpty()) {
+            mapRef?.let { map -> fitPointsToMap(map, focusPoints, animated = true) }
+        }
+        val visitNote = if (trajectoryVisits.isNotEmpty()) " & ${trajectoryVisits.size} stop(s)" else ""
         snackbarHostState.showSnackbar(
-            message = "Showing $segCount trajectory segment(s) on map",
+            message = "Showing $segCount trip(s)$visitNote on map",
             duration = SnackbarDuration.Short
         )
     }
@@ -763,11 +806,28 @@ fun PhotoMapScreen(
         map.invalidate()
     }
 
-    LaunchedEffect(mapRef, trajectorySegments) {
+    LaunchedEffect(
+        mapRef,
+        trajectorySegments,
+        trajectoryVisits,
+        activeTimelineDay,
+        selectedTimelineSegmentStartMs,
+        selectedTimelineVisitStartMs
+    ) {
         val map = mapRef ?: return@LaunchedEffect
         activeTrajectoryOverlays.forEach { map.overlays.remove(it) }
-        val createdPolylines = ArrayList<Overlay>()
-        trajectorySegments.forEach { segment ->
+        val visibleSegments = activeTimelineDay?.segments ?: trajectorySegments
+        val visibleVisits = activeTimelineDay?.visits ?: trajectoryVisits
+        val dayKeyBySegStart = timelineDaySummaries.flatMap { day ->
+            day.segments.map { it.startTimestampMs to day.dayKey }
+        }.toMap()
+        val dayKeyByVisitStart = timelineDaySummaries.flatMap { day ->
+            day.visits.map { it.startTimestampMs to day.dayKey }
+        }.toMap()
+        val hasSelection = selectedTimelineSegmentStartMs != null || selectedTimelineVisitStartMs != null
+        val createdOverlays = ArrayList<Overlay>()
+
+        visibleSegments.forEach { segment ->
             if (segment.points.size >= 2) {
                 // Split polyline at antimeridian (+/-180 deg) crossings so trans-Pacific
                 // segments never draw a wrap-around glitch line across the world map.
@@ -785,20 +845,159 @@ fun PhotoMapScreen(
                 }
                 if (currentRun.size >= 2) subRuns.add(currentRun)
 
+                val isSelectedSeg = selectedTimelineSegmentStartMs == segment.startTimestampMs
+                val baseColor = timelineActivityColorArgb(segment.activityMode)
+                val effectiveColor = if (hasSelection && !isSelectedSeg) {
+                    android.graphics.Color.argb(
+                        115,
+                        android.graphics.Color.red(baseColor),
+                        android.graphics.Color.green(baseColor),
+                        android.graphics.Color.blue(baseColor)
+                    )
+                } else {
+                    baseColor
+                }
+
                 subRuns.forEach { runPts ->
-                    val polyline = Polyline(map).apply {
+                    // Contrast casing halo so routes pop cleanly on both Standard and Satellite imagery
+                    val haloLine = Polyline(map).apply {
                         setPoints(runPts)
-                        outlinePaint.color = android.graphics.Color.argb(210, 0, 150, 136)
-                        outlinePaint.strokeWidth = 6f
+                        outlinePaint.color = if (hasSelection && !isSelectedSeg) {
+                            android.graphics.Color.argb(120, 255, 255, 255)
+                        } else {
+                            android.graphics.Color.argb(230, 255, 255, 255)
+                        }
+                        outlinePaint.strokeWidth = if (isSelectedSeg) 16f else 10.5f
+                        outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
                         infoWindow = null
                         setOnClickListener { _, _, _ -> false }
                     }
-                    createdPolylines.add(polyline)
+                    val polyline = Polyline(map).apply {
+                        setPoints(runPts)
+                        outlinePaint.color = effectiveColor
+                        outlinePaint.strokeWidth = if (isSelectedSeg) 11f else 6.5f
+                        outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                        infoWindow = null
+                        setOnClickListener { _, _, _ ->
+                            dayKeyBySegStart[segment.startTimestampMs]?.let { selectedTimelineDayKey = it }
+                            selectedTimelineSegmentStartMs = segment.startTimestampMs
+                            selectedTimelineVisitStartMs = null
+                            timelineScrubTimestampMs = null
+                            selectedTab = PhotoMapTab.TIMELINE
+                            timelineJourneyFocusNonce += 1
+                            fitPointsToMap(map, segment.points.map { it.toGeoPoint() }, animated = true)
+                            true
+                        }
+                    }
+                    createdOverlays.add(haloLine)
+                    createdOverlays.add(polyline)
                 }
             }
         }
-        createdPolylines.forEach { map.overlays.add(0, it) }
-        activeTrajectoryOverlays = createdPolylines
+
+        // Clickable double-ring Visit stop anchors (outer accuracy envelope + crisp inner pin core)
+        visibleVisits.forEach { visit ->
+            val isSelectedVisit = selectedTimelineVisitStartMs == visit.startTimestampMs
+            val centerPt = visit.toGeoPoint()
+            val radiusM = visit.accuracyMeters.coerceIn(22.0, 110.0)
+            val onVisitClick: Polygon.OnClickListener = Polygon.OnClickListener { _, _, _ ->
+                dayKeyByVisitStart[visit.startTimestampMs]?.let { selectedTimelineDayKey = it }
+                selectedTimelineVisitStartMs = visit.startTimestampMs
+                selectedTimelineSegmentStartMs = null
+                timelineScrubTimestampMs = null
+                selectedTab = PhotoMapTab.TIMELINE
+                timelineJourneyFocusNonce += 1
+                fitBounds(
+                    map = map,
+                    bounds = computeRadiusBoundingBox(visit.latitude, visit.longitude, radiusM.coerceAtLeast(140.0)),
+                    animated = true,
+                    maxZoom = 17.5
+                )
+                true
+            }
+            val stopRing = Polygon(map).apply {
+                points = Polygon.pointsAsCircle(centerPt, radiusM)
+                fillPaint.color = if (isSelectedVisit) {
+                    android.graphics.Color.argb(95, 26, 115, 232)
+                } else if (visit.isInferred) {
+                    android.graphics.Color.argb(55, 97, 97, 97)
+                } else {
+                    android.graphics.Color.argb(65, 24, 24, 24)
+                }
+                outlinePaint.color = if (isSelectedVisit) {
+                    android.graphics.Color.argb(255, 26, 115, 232)
+                } else {
+                    android.graphics.Color.argb(235, 255, 255, 255)
+                }
+                outlinePaint.strokeWidth = if (isSelectedVisit) 5f else 3.5f
+                infoWindow = null
+                setOnClickListener(onVisitClick)
+            }
+            val stopCore = Polygon(map).apply {
+                points = Polygon.pointsAsCircle(centerPt, (radiusM * 0.28).coerceIn(8.0, 24.0))
+                fillPaint.color = if (isSelectedVisit) {
+                    android.graphics.Color.argb(255, 26, 115, 232)
+                } else {
+                    android.graphics.Color.argb(245, 28, 28, 28)
+                }
+                outlinePaint.color = android.graphics.Color.argb(255, 255, 255, 255)
+                outlinePaint.strokeWidth = 3f
+                infoWindow = null
+                setOnClickListener(onVisitClick)
+            }
+            createdOverlays.add(stopRing)
+            createdOverlays.add(stopCore)
+        }
+
+        createdOverlays.forEach { map.overlays.add(0, it) }
+        activeTrajectoryOverlays = createdOverlays
+        map.invalidate()
+    }
+
+    // Live interactive scrubber / route replay marker gliding along the active day's IMM-RTS path
+    LaunchedEffect(mapRef, activeTimelineDay, timelineScrubTimestampMs) {
+        val map = mapRef ?: return@LaunchedEffect
+        activeTimelineScrubOverlays.forEach { map.overlays.remove(it) }
+        val day = activeTimelineDay
+        val ts = timelineScrubTimestampMs
+        if (day == null || ts == null) {
+            activeTimelineScrubOverlays = emptyList()
+            map.invalidate()
+            return@LaunchedEffect
+        }
+        val playbackPt = interpolateTimelineAtTimestamp(day, ts)
+        if (playbackPt == null) {
+            activeTimelineScrubOverlays = emptyList()
+            map.invalidate()
+            return@LaunchedEffect
+        }
+        val geo = playbackPt.toGeoPoint()
+        val halo = Polygon(map).apply {
+            points = Polygon.pointsAsCircle(geo, 48.0)
+            fillPaint.color = android.graphics.Color.argb(85, 26, 115, 232)
+            outlinePaint.color = android.graphics.Color.argb(255, 255, 255, 255)
+            outlinePaint.strokeWidth = 4.5f
+            infoWindow = null
+            setOnClickListener { _, _, _ -> false }
+        }
+        val core = Polygon(map).apply {
+            points = Polygon.pointsAsCircle(geo, 16.0)
+            fillPaint.color = android.graphics.Color.argb(255, 26, 115, 232)
+            outlinePaint.color = android.graphics.Color.argb(255, 255, 255, 255)
+            outlinePaint.strokeWidth = 3f
+            infoWindow = null
+            setOnClickListener { _, _, _ -> false }
+        }
+        map.overlays.add(halo)
+        map.overlays.add(core)
+        activeTimelineScrubOverlays = listOf(halo, core)
+        // Keep the live replay marker comfortably inside the current map viewport
+        val bb = map.boundingBox
+        if (bb != null && !bb.contains(geo)) {
+            map.controller.animateTo(geo)
+        }
         map.invalidate()
     }
 
@@ -1792,15 +1991,92 @@ fun PhotoMapScreen(
                         onSelectDeviceTag = { tag ->
                             runTimelineEstimation(deviceTag = tag)
                         },
-                        hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty(),
+                        hasActiveTrajectoryOverlay = trajectorySegments.isNotEmpty() || trajectoryVisits.isNotEmpty(),
                         onToggleTrajectoryPath = {
-                            if (trajectorySegments.isNotEmpty()) {
+                            if (trajectorySegments.isNotEmpty() || trajectoryVisits.isNotEmpty()) {
                                 TimelineImportManager.clearTrajectorySegments(context)
                             } else if (timelineCachePath != null) {
-                                isDrawerExpanded = false
                                 TimelineImportManager.reconstructPolylines(
                                     context = context,
                                     media = media
+                                )
+                            }
+                        },
+                        journeyDays = timelineDaySummaries,
+                        selectedJourneyDayKey = selectedTimelineDayKey,
+                        onSelectJourneyDayKey = { dayKey ->
+                            selectedTimelineDayKey = dayKey
+                            selectedTimelineSegmentStartMs = null
+                            selectedTimelineVisitStartMs = null
+                            timelineScrubTimestampMs = null
+                            val pts = if (dayKey == null) {
+                                trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
+                                    trajectoryVisits.map { it.toGeoPoint() }
+                            } else {
+                                val targetDay = timelineDaySummaries.firstOrNull { it.dayKey == dayKey }
+                                targetDay?.segments.orEmpty().flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
+                                    targetDay?.visits.orEmpty().map { it.toGeoPoint() }
+                            }
+                            if (pts.isNotEmpty()) {
+                                mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
+                            }
+                        },
+                        selectedJourneySegmentStartMs = selectedTimelineSegmentStartMs,
+                        selectedJourneyVisitStartMs = selectedTimelineVisitStartMs,
+                        journeyScrubTimestampMs = timelineScrubTimestampMs,
+                        onJourneyScrubTimestampChange = { timelineScrubTimestampMs = it },
+                        journeyFocusNonce = timelineJourneyFocusNonce,
+                        onFocusJourneyVisit = { visitEntry ->
+                            selectedTimelineVisitStartMs = visitEntry.startTimestampMs
+                            selectedTimelineSegmentStartMs = null
+                            timelineScrubTimestampMs = null
+                            val radiusM = visitEntry.visit.accuracyMeters.coerceIn(140.0, 350.0)
+                            mapRef?.let { map ->
+                                fitBounds(
+                                    map = map,
+                                    bounds = computeRadiusBoundingBox(
+                                        visitEntry.visit.latitude,
+                                        visitEntry.visit.longitude,
+                                        radiusM
+                                    ),
+                                    animated = true,
+                                    maxZoom = 17.5
+                                )
+                            }
+                        },
+                        onFocusJourneyTrip = { tripEntry ->
+                            selectedTimelineSegmentStartMs = tripEntry.startTimestampMs
+                            selectedTimelineVisitStartMs = null
+                            timelineScrubTimestampMs = null
+                            val pts = tripEntry.segment.points.map { it.toGeoPoint() }
+                            if (pts.isNotEmpty()) {
+                                mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
+                            }
+                        },
+                        onSaveJourneyVisitAsPlace = { visitEntry ->
+                            isDrawerExpanded = false
+                            val suggestedName = visitEntry.resolvedTitle
+                                .takeIf { it != "Visited Place" && it != "Detected Stop" }
+                                .orEmpty()
+                            val defaultRadius = visitEntry.visit.accuracyMeters.coerceIn(80.0, 350.0)
+                            placeEditor = CustomPlaceEditorState(
+                                editingPlaceId = null,
+                                name = suggestedName,
+                                latitude = visitEntry.visit.latitude,
+                                longitude = visitEntry.visit.longitude,
+                                radiusMeters = defaultRadius
+                            )
+                            mapRef?.let { map ->
+                                suppressCameraSyncFor(1_500L)
+                                fitBounds(
+                                    map = map,
+                                    bounds = computeRadiusBoundingBox(
+                                        visitEntry.visit.latitude,
+                                        visitEntry.visit.longitude,
+                                        defaultRadius
+                                    ),
+                                    animated = true,
+                                    maxZoom = CUSTOM_PLACE_MAX_FIT_ZOOM
                                 )
                             }
                         },

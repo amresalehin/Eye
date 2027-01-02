@@ -2182,6 +2182,17 @@ fun TimelineImportDialog(
     onSelectDeviceTag: (String?) -> Unit = {},
     hasActiveTrajectoryOverlay: Boolean,
     onToggleTrajectoryPath: () -> Unit,
+    journeyDays: List<TimelineDaySummary> = emptyList(),
+    selectedJourneyDayKey: String? = null,
+    onSelectJourneyDayKey: (String?) -> Unit = {},
+    selectedJourneySegmentStartMs: Long? = null,
+    selectedJourneyVisitStartMs: Long? = null,
+    journeyScrubTimestampMs: Long? = null,
+    onJourneyScrubTimestampChange: (Long?) -> Unit = {},
+    journeyFocusNonce: Int = 0,
+    onFocusJourneyVisit: (TimelineJourneyEntry.Visit) -> Unit = {},
+    onFocusJourneyTrip: (TimelineJourneyEntry.Trip) -> Unit = {},
+    onSaveJourneyVisitAsPlace: (TimelineJourneyEntry.Visit) -> Unit = {},
     activeMapOnlyPinCount: Int,
     onClearMapOnlyPins: () -> Unit,
     statusMessage: String? = null,
@@ -2800,6 +2811,7 @@ fun TimelineImportDialog(
 }
 
 private enum class TimelineSheetSubTab {
+    JOURNEY,
     PHOTOS,
     SETTINGS
 }
@@ -2881,11 +2893,20 @@ fun PhotoMapTimelineTabContent(
         TimelineApplyTarget.EMBEDDED_ONLY -> "Apply to $applicableCount"
     }
 
-    val hasSessionContent = summary != null && report != null
+    val hasSessionContent = (summary != null && report != null) || journeyDays.isNotEmpty()
     var activeSubTab by remember(hasSessionContent) {
         mutableStateOf(
-            if (reviewItems.isNotEmpty()) TimelineSheetSubTab.PHOTOS else TimelineSheetSubTab.SETTINGS
+            when {
+                journeyDays.isNotEmpty() -> TimelineSheetSubTab.JOURNEY
+                reviewItems.isNotEmpty() -> TimelineSheetSubTab.PHOTOS
+                else -> TimelineSheetSubTab.SETTINGS
+            }
         )
+    }
+    LaunchedEffect(journeyFocusNonce) {
+        if (journeyFocusNonce > 0) {
+            activeSubTab = TimelineSheetSubTab.JOURNEY
+        }
     }
 
     val photosGridState = rememberLazyGridState()
@@ -2895,6 +2916,10 @@ fun PhotoMapTimelineTabContent(
     // Hide the small Photos | Settings toggle pill when scrolling down; show at top or when scrolling up.
     LaunchedEffect(activeSubTab, photosGridState, settingsScrollState, hasSessionContent) {
         if (!hasSessionContent) {
+            showSubTabToggle = true
+            return@LaunchedEffect
+        }
+        if (activeSubTab == TimelineSheetSubTab.JOURNEY) {
             showSubTabToggle = true
             return@LaunchedEffect
         }
@@ -3200,6 +3225,7 @@ fun PhotoMapTimelineTabContent(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     listOf(
+                                        TimelineSheetSubTab.JOURNEY to if (journeyDays.isNotEmpty()) "Journey (${journeyDays.size}d)" else "Journey",
                                         TimelineSheetSubTab.PHOTOS to if (reviewItems.isNotEmpty()) "Photos (${reviewItems.size})" else "Photos",
                                         TimelineSheetSubTab.SETTINGS to "Settings"
                                     ).forEach { (tab, label) ->
@@ -3233,7 +3259,25 @@ fun PhotoMapTimelineTabContent(
                         }
                     }
 
-                    if (activeSubTab == TimelineSheetSubTab.PHOTOS) {
+                    if (activeSubTab == TimelineSheetSubTab.JOURNEY) {
+                        TimelineJourneyExplorer(
+                            days = journeyDays,
+                            selectedDayKey = selectedJourneyDayKey,
+                            onSelectDayKey = onSelectJourneyDayKey,
+                            selectedSegmentStartMs = selectedJourneySegmentStartMs,
+                            selectedVisitStartMs = selectedJourneyVisitStartMs,
+                            scrubTimestampMs = journeyScrubTimestampMs,
+                            onScrubTimestampChange = onJourneyScrubTimestampChange,
+                            isReconstructingPolylines = isReconstructingPolylines,
+                            hasBackupLoaded = summary != null || !fileName.isNullOrBlank(),
+                            onBuildJourney = onToggleTrajectoryPath,
+                            onFocusVisit = onFocusJourneyVisit,
+                            onFocusTrip = onFocusJourneyTrip,
+                            onSaveVisitAsPlace = onSaveJourneyVisitAsPlace,
+                            onOpenPhoto = onOpenPhoto,
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
+                    } else if (activeSubTab == TimelineSheetSubTab.PHOTOS) {
                         if (reviewItems.isEmpty()) {
                             Box(
                                 modifier = Modifier

@@ -14,26 +14,28 @@ Supported Google Maps backup schemas:
   4. Legacy Semantic Location History (`YYYY_MONTH.json` with `timelineObjects`, or a
      Takeout `.zip` / directory containing multiple monthly JSON files)
 
-Core military-grade estimator:
+Core military-grade estimator (v2 — IMM-IRLS-RTS):
   - WGS-84 ellipsoidal local tangent-plane ENU geodesy (meridional R_M & prime-vertical R_N,
     <0.5 m error over 50 km, fully dateline-safe across +/-180 deg)
   - Low-RAM streaming JSON array parser for multi-hundred-MB Takeout exports (>16 MB)
-  - Activity-mode extraction (WALKING, CYCLING, DRIVING, TRANSIT, FLYING), parking anchors,
-    transit stops, waypointPath & simplifiedRawPath fusion, Doppler speed/bearing parsing
+  - Full signal harvesting: activityRecord & Records.json per-fix activity modes, parking
+    anchors, transit stops, waypointPath & simplifiedRawPath fusion, Doppler speed/bearing
   - Hard-locked stay-point / visit intervals (explicit Google visits + automatic Zheng-style
     stationary stay detection for raw-only exports), robust scatter calibration ignoring
-    multipath teleports
-  - 2-pass activity-aware outlier & multi-point burst-glitch rejection + corrupt-start guard
-  - Activity-adaptive Integrated Ornstein-Uhlenbeck (Singer) 4-state heteroscedastic RTS
-    Kalman Smoother with Joseph-stabilized SPD covariance updates, Doppler velocity fusion,
-    and source-aware chi-squared Mahalanobis gating
+    multipath teleports, and visit-interior EXIF anchor refinement
+  - 2-pass activity-aware outlier & multi-point burst-glitch rejection + supersonic corrupt
+    start/end anchor guard
+  - 3-Mode Interacting Multiple Model (IMM) Integrated Ornstein-Uhlenbeck (Singer) RTS
+    Smoother (Stationary/Pedestrian + Cruise + High-Maneuver Turn) with Joseph-stabilized
+    SPD covariance updates, Zero-Velocity Updates (ZUPT) at visit boundaries, Doppler
+    velocity fusion, and 2-pass Huber-Tukey IRLS post-fit multipath rejection
   - Exact continuous-time Sarkka RTS intermediate-time posterior interpolation (zero
-    double-counting, exact velocity continuity, honest reachable-distance error floors,
-    opt-in boundary extrapolation only)
-  - Overlapping-window, motion-weighted camera clock-offset solver (coarse 15m -> fine 10s
-    -> micro 1s) propagated to both photo estimation and polyline reconstruction
-  - Time-aware Synchronized Euclidean Distance (SED) RDP simplification and seamless
-    stitching across 50 km tangent-frame splits
+    double-counting, exact eigenvalue-based 2D 68% horizontal error radius, 1D robust
+    altitude RTS smoother, honest reachable-distance error floors, opt-in boundary only)
+  - Motion-weighted, overlapping-window Huber camera clock-offset solver (coarse 15m ->
+    fine 10s -> micro 1s) propagated to both photo estimation and polyline reconstruction
+  - Adaptive continuous-time curve densification + time-aware Synchronized Euclidean
+    Distance (SED) RDP simplification + seamless stitching across 50 km tangent splits
 """
 
 from __future__ import annotations
@@ -91,6 +93,21 @@ ACTIVITY_MOTION_PROFILES: Dict[str, Tuple[float, float, float]] = {
 }
 DEFAULT_TAU_SECONDS = 300.0
 
+# 3-Mode IMM model bank: (tau_seconds, accel_var_m2_s3)
+# Mode 0: Low-dynamics (stationary / walking)
+# Mode 1: Steady cruise (road / cycling / transit)
+# Mode 2: High-maneuver (sharp 90-deg turns, braking, acceleration)
+_IMM_MODES: Tuple[Tuple[float, float], ...] = (
+    (25.0, 0.012),
+    (180.0, 0.06),
+    (40.0, 1.25),
+)
+_IMM_TRANSITION: Tuple[Tuple[float, float, float], ...] = (
+    (0.88, 0.08, 0.04),
+    (0.06, 0.86, 0.08),
+    (0.06, 0.14, 0.80),
+)
+
 # Matches signed coordinates ("22.5°, 88.3°", "geo:22.5,88.3") and hemisphere strings ("22.5° N, 88.3° E")
 _LATLNG_RE = re.compile(
     r"(-?\d+(?:\.\d+)?)\s*°?\s*([NnSs])?\s*,\s*(-?\d+(?:\.\d+)?)\s*°?\s*([EeWw])?"
@@ -117,6 +134,7 @@ class Observation:
     speed_mps: Optional[float] = None
     bearing_deg: Optional[float] = None
     activity_mode: Optional[str] = None
+    vertical_accuracy_m: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +145,9 @@ class VisitInterval:
     lon: float
     accuracy_m: float
     is_inferred: bool = False
+    place_id: Optional[str] = None
+    place_name: Optional[str] = None
+    semantic_type: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -145,13 +166,15 @@ def _normalize_activity_mode(raw: Any) -> Optional[str]:
     if not raw:
         return None
     s = str(raw).strip().upper()
-    if not s or s in ("UNKNOWN", "UNKNOWN_ACTIVITY_TYPE", "STILL"):
-        return "STATIONARY" if s == "STILL" else None
+    if not s or s in ("UNKNOWN", "UNKNOWN_ACTIVITY_TYPE", "TILTING", "EXITING_VEHICLE"):
+        return None
+    if s == "STILL":
+        return "STATIONARY"
     if any(k in s for k in ("FLY", "AIRPLANE", "FLIGHT")):
         return "FLYING"
     if any(k in s for k in ("TRAIN", "SUBWAY", "TRAM", "RAIL", "METRO", "COMMUTER", "FERRY", "BOAT", "BUS")):
         return "TRANSIT"
-    if any(k in s for k in ("PASSENGER_VEHICLE", "DRIV", "CAR", "TAXI", "MOTORCYCL", "AUTOMOBILE", "ROAD")):
+    if any(k in s for k in ("PASSENGER_VEHICLE", "IN_VEHICLE", "DRIV", "CAR", "TAXI", "MOTORCYCL", "AUTOMOBILE", "ROAD")):
         return "DRIVING"
     if any(k in s for k in ("CYCL", "BIK", "BICYCL", "SCOOTER")):
         return "CYCLING"
@@ -390,7 +413,10 @@ def _parse_single_segment(
             prob = _extract_visit_probability(visit, top)
             acc = 20.0 if (prob is not None and prob >= 0.7) else 35.0
             if seg_start is not None and seg_end is not None and seg_end >= seg_start:
-                visits.append(VisitInterval(seg_start, seg_end, lat, lon, acc))
+                pid = str(top.get("placeId") or top.get("placeID") or visit.get("placeId") or "").strip() or None
+                sem_type = str(top.get("semanticType") or visit.get("semanticType") or "").strip() or None
+                pname = str(top.get("name") or top.get("placeName") or top.get("address") or "").strip() or None
+                visits.append(VisitInterval(seg_start, seg_end, lat, lon, acc, False, pid, pname, sem_type))
                 observations.append(Observation(seg_start, lat, lon, acc, "visit"))
                 if seg_end > seg_start:
                     observations.append(Observation(seg_end, lat, lon, acc, "visit"))
@@ -457,9 +483,28 @@ def _parse_single_raw_signal(
     sig: Any,
     observations: List[Observation],
     device_tags: Optional[set] = None,
+    activities: Optional[List[ActivityInterval]] = None,
 ) -> None:
     if not isinstance(sig, dict):
         return
+
+    # Harvest rawSignals.activityRecord for fine-grained motion-mode transitions
+    act_rec = sig.get("activityRecord")
+    if isinstance(act_rec, dict) and activities is not None:
+        a_ts = parse_timestamp_ms(act_rec.get("timestamp"))
+        probs = act_rec.get("probableActivities")
+        if a_ts is not None and isinstance(probs, list) and probs:
+            best_act = max(
+                (p for p in probs if isinstance(p, dict)),
+                key=lambda p: _safe_float(p.get("confidence")) or 0.0,
+                default=None,
+            )
+            if best_act is not None:
+                conf = _safe_float(best_act.get("confidence")) or 0.0
+                mode = _normalize_activity_mode(best_act.get("type"))
+                if mode and conf >= 0.5:
+                    activities.append(ActivityInterval(a_ts - 30_000, a_ts + 30_000, mode))
+
     pos = sig.get("position")
     if not isinstance(pos, dict):
         return
@@ -487,6 +532,7 @@ def _parse_single_raw_signal(
         v = _safe_float(pos["accuracyMm"])
         acc_m = (v / 1000.0) if v is not None else None
     alt_m = _safe_float(pos.get("altitudeMeters"))
+    vert_acc = _safe_float(pos.get("verticalAccuracyMeters"))
     speed_mps = _safe_float(pos.get("speedMetersPerSecond"))
     if speed_mps is not None and (speed_mps < 0.0 or speed_mps > 350.0):
         speed_mps = None
@@ -508,6 +554,8 @@ def _parse_single_raw_signal(
             dev_tag,
             speed_mps,
             bearing_deg,
+            None,
+            vert_acc,
         )
     )
 
@@ -516,9 +564,34 @@ def _parse_raw_signals(
     raw_signals: Sequence[Any],
     observations: List[Observation],
     device_tags: Optional[set] = None,
+    activities: Optional[List[ActivityInterval]] = None,
 ) -> None:
     for sig in raw_signals:
-        _parse_single_raw_signal(sig, observations, device_tags)
+        _parse_single_raw_signal(sig, observations, device_tags, activities)
+
+
+def _extract_record_activity_mode(rec: Dict[str, Any]) -> Optional[str]:
+    act_list = rec.get("activity")
+    if not isinstance(act_list, list) or not act_list:
+        return None
+    best_mode: Optional[str] = None
+    best_conf = 50.0
+    for entry in act_list:
+        if not isinstance(entry, dict):
+            continue
+        sub = entry.get("activity")
+        if not isinstance(sub, list):
+            continue
+        for cand in sub:
+            if not isinstance(cand, dict):
+                continue
+            conf = _safe_float(cand.get("confidence")) or 0.0
+            if conf >= best_conf:
+                m = _normalize_activity_mode(cand.get("type"))
+                if m:
+                    best_mode = m
+                    best_conf = conf
+    return best_mode
 
 
 def _parse_single_legacy_record(
@@ -545,6 +618,7 @@ def _parse_single_legacy_record(
         source = "gps"
     acc_m = _safe_float(rec.get("accuracy"))
     alt_m = _safe_float(rec.get("altitude"))
+    vert_acc = _safe_float(rec.get("verticalAccuracy"))
     speed_mps = _safe_float(rec.get("velocity"))
     if speed_mps is not None and (speed_mps < 0.0 or speed_mps > 350.0):
         speed_mps = None
@@ -555,6 +629,7 @@ def _parse_single_legacy_record(
     dev_tag = str(dev_raw) if dev_raw is not None else None
     if dev_tag and device_tags is not None:
         device_tags.add(dev_tag)
+    act_mode = _extract_record_activity_mode(rec)
     observations.append(
         Observation(
             ts,
@@ -566,6 +641,8 @@ def _parse_single_legacy_record(
             dev_tag,
             speed_mps,
             bearing_deg,
+            act_mode,
+            vert_acc,
         )
     )
 
@@ -631,7 +708,10 @@ def _parse_legacy_semantic_objects(
                 conf_v = _safe_float(pv.get("locationConfidence"))
                 acc = 20.0 if (conf_v is not None and conf_v >= 70.0) else 25.0
                 if end_ms is not None and end_ms >= start_ms:
-                    visits.append(VisitInterval(start_ms, end_ms, coords[0], coords[1], acc))
+                    pid = str(loc.get("placeId") or "").strip() or None
+                    pname = str(loc.get("name") or loc.get("address") or "").strip() or None
+                    sem_type = str(loc.get("semanticType") or pv.get("placeConfidence") or "").strip() or None
+                    visits.append(VisitInterval(start_ms, end_ms, coords[0], coords[1], acc, False, pid, pname, sem_type))
                     observations.append(Observation(start_ms, coords[0], coords[1], acc, "visit"))
                     if end_ms > start_ms:
                         observations.append(Observation(end_ms, coords[0], coords[1], acc, "visit"))
@@ -714,7 +794,7 @@ def parse_timeline_data(
             if isinstance(data.get("semanticSegments"), list):
                 _parse_segment_list(data["semanticSegments"], observations, visits, activities)
             if isinstance(data.get("rawSignals"), list):
-                _parse_raw_signals(data["rawSignals"], observations, device_tags)
+                _parse_raw_signals(data["rawSignals"], observations, device_tags, activities)
         elif isinstance(data.get("locations"), list):
             fmt = "takeout_records_json"
             _parse_legacy_records(data["locations"], observations, device_tags)
@@ -811,7 +891,6 @@ def _stream_parse_large_json_file(
             m = re.search(r'"locations"\s*:\s*\[', head)
             if m and '"semanticSegments"' not in head and '"rawSignals"' not in head:
                 fh.seek(0)
-                # Advance character-by-character to exact opening '['
                 prefix_buf = ""
                 while len(prefix_buf) < 8192:
                     ch = fh.read(1)
@@ -835,7 +914,6 @@ def _load_timeline_backup_uncached(
     file_path: str,
 ) -> Tuple[str, List[Observation], List[VisitInterval], List[ActivityInterval], List[str]]:
     device_tags: set = set()
-    # Support Takeout ZIP archives or directories of monthly Semantic History JSON files
     if os.path.isdir(file_path):
         all_obs: List[Observation] = []
         all_visits: List[VisitInterval] = []
@@ -1140,7 +1218,7 @@ def _Q_cv(dt: float, accel_var: float) -> List[List[float]]:
 
 
 def _motion_params_for_mode(mode: Optional[str], default_accel_var: float) -> Tuple[float, float]:
-    """Returns (beta = 1/tau, accel_var) for an activity mode."""
+    """Returns (beta = 1/tau, accel_var) for an explicit activity mode."""
     if mode and mode in ACTIVITY_MOTION_PROFILES:
         tau, q_mode, _ = ACTIVITY_MOTION_PROFILES[mode]
         return 1.0 / tau, q_mode
@@ -1238,9 +1316,8 @@ def _detect_raw_stay_points(
 ) -> List[VisitInterval]:
     """
     Zheng-style stationary stay-point detector for raw-only exports (such as Takeout
-    Records.json without semanticSegments). Only emits a stay point when >= min_points
-    raw observations span >= min_duration_ms inside a tight spatial radius with small
-    net displacement, and never overlaps an explicit Google visit.
+    Records.json without semanticSegments). Computes an iteratively reweighted Huber
+    centroid so drifted indoor outliers cannot skew the stay coordinates.
     """
     raw_sources = {"gps", "fused", "raw_signal", "wifi"}
     raw_pts = sorted(
@@ -1274,20 +1351,27 @@ def _detect_raw_stay_points(
             span_ms = raw_pts[j - 1].timestamp_ms - raw_pts[i].timestamp_ms
             if span_ms >= min_duration_ms:
                 cluster = raw_pts[i:j]
-                # Precision-weighted centroid
-                w_sum = 0.0
-                lat_sum = 0.0
-                lon_sin = 0.0
-                lon_cos = 0.0
-                for p in cluster:
-                    w = 1.0 / max(25.0, p.accuracy_m * p.accuracy_m)
-                    w_sum += w
-                    lat_sum += w * p.lat
-                    rad_lon = p.lon * DEG_TO_RAD
-                    lon_sin += w * math.sin(rad_lon)
-                    lon_cos += w * math.cos(rad_lon)
-                c_lat = lat_sum / w_sum
-                c_lon = math.atan2(lon_sin, lon_cos) * RAD_TO_DEG
+                # 2-iteration precision + Huber weighted centroid
+                w_base = [1.0 / max(25.0, p.accuracy_m * p.accuracy_m) for p in cluster]
+                c_lat = sum(w * p.lat for w, p in zip(w_base, cluster)) / sum(w_base)
+                c_lon = _circular_mean_lon([p.lon for p in cluster])
+                for _ in range(2):
+                    w_sum = 0.0
+                    lat_sum = 0.0
+                    lon_sin = 0.0
+                    lon_cos = 0.0
+                    for wb, p in zip(w_base, cluster):
+                        dist_c = haversine_m(c_lat, c_lon, p.lat, p.lon)
+                        huber = 1.0 if dist_c <= 25.0 else (25.0 / dist_c)
+                        w = wb * huber
+                        w_sum += w
+                        lat_sum += w * p.lat
+                        rad_lon = p.lon * DEG_TO_RAD
+                        lon_sin += w * math.sin(rad_lon)
+                        lon_cos += w * math.cos(rad_lon)
+                    c_lat = lat_sum / w_sum
+                    c_lon = math.atan2(lon_sin, lon_cos) * RAD_TO_DEG
+
                 dists = sorted(haversine_m(c_lat, c_lon, p.lat, p.lon) for p in cluster)
                 med_r = dists[len(dists) // 2]
                 p75_r = dists[int(0.75 * (len(dists) - 1))]
@@ -1318,8 +1402,8 @@ def _calibrate_visits_and_filter_observations(
 ) -> Tuple[List[Observation], VisitIndex]:
     """
     Hard-locks visits:
-      - Optionally detects stationary stay-points in raw-only exports (Records.json)
-        outside explicit Google visits to suppress indoor GPS hairballs.
+      - Detects stationary stay-points in raw-only exports (Records.json) outside
+        explicit Google visits to suppress indoor GPS hairballs.
       - Computes the 75th-percentile inlier scatter of raw fixes inside each visit
         (ignoring >5 km cell-tower teleports) and sets each visit's accuracy to at least
         `max(visit.accuracy_m, p75_scatter)` so drifted indoor GPS never reports ~10 m.
@@ -1349,7 +1433,6 @@ def _calibrate_visits_and_filter_observations(
         if v_idx >= 0:
             v = sorted_visits[v_idx]
             d = haversine_m(obs.lat, obs.lon, v.lat, v.lon)
-            # Ignore extreme >5 km cell-tower teleport glitches when calibrating indoor scatter
             if d <= 5000.0:
                 scatter_by_idx.setdefault(v_idx, []).append(d)
             continue
@@ -1363,7 +1446,7 @@ def _calibrate_visits_and_filter_observations(
             dists.sort()
             p75 = dists[int(0.75 * (len(dists) - 1))]
             acc = max(acc, min(2500.0, p75))
-        cal_v = VisitInterval(v.start_ms, v.end_ms, v.lat, v.lon, acc, v.is_inferred)
+        cal_v = VisitInterval(v.start_ms, v.end_ms, v.lat, v.lon, acc, v.is_inferred, v.place_id, v.place_name, v.semantic_type)
         calibrated.append(cal_v)
         if v.is_inferred:
             filtered_obs.append(Observation(v.start_ms, v.lat, v.lon, acc, "visit"))
@@ -1374,7 +1457,7 @@ def _calibrate_visits_and_filter_observations(
 
 
 # ---------------------------------------------------------------------------
-# Thinning, deduplication, outlier & burst filtering, segmentation, RTS smoothing
+# Thinning, deduplication, outlier & burst filtering, IMM-IRLS-RTS smoothing
 # ---------------------------------------------------------------------------
 
 def _thin_and_deduplicate_sensors(
@@ -1392,19 +1475,38 @@ def _thin_and_deduplicate_sensors(
 
     raw_sources = {"gps", "fused", "raw_signal", "wifi", "cell", "unknown"}
     bucket_ms = int(max(1.0, thin_bucket_seconds) * 1000.0)
-    raw_buckets: Dict[int, Observation] = {}
+    raw_buckets: Dict[int, List[Observation]] = {}
     non_raw: List[Observation] = []
 
     for obs in observations:
         if obs.source in raw_sources:
             b = obs.timestamp_ms // bucket_ms
-            prev = raw_buckets.get(b)
-            if prev is None or obs.accuracy_m < prev.accuracy_m:
-                raw_buckets[b] = obs
+            bucket_list = raw_buckets.get(b)
+            if bucket_list is None:
+                raw_buckets[b] = [obs]
+            else:
+                # Motion-aware thinning: collapse correlated stationary/sub-5s bursts,
+                # but preserve distinct fixes separated by >=5s AND genuine displacement
+                # so sharp urban turns aren't clipped by arbitrary 15s bucket boundaries.
+                merged = False
+                for idx_b, prev in enumerate(bucket_list):
+                    dt_b = abs(obs.timestamp_ms - prev.timestamp_ms) / 1000.0
+                    dist_b = haversine_m(obs.lat, obs.lon, prev.lat, prev.lon)
+                    move_thresh = max(25.0, 2.0 * min(obs.accuracy_m, prev.accuracy_m))
+                    if dt_b < 5.0 or dist_b <= move_thresh:
+                        if obs.accuracy_m < prev.accuracy_m:
+                            bucket_list[idx_b] = obs
+                        merged = True
+                        break
+                if not merged:
+                    bucket_list.append(obs)
         else:
             non_raw.append(obs)
 
-    thinned_raw = sorted(raw_buckets.values(), key=lambda o: o.timestamp_ms)
+    thinned_raw = sorted(
+        (o for bl in raw_buckets.values() for o in bl),
+        key=lambda o: o.timestamp_ms,
+    )
     raw_ts = [o.timestamp_ms for o in thinned_raw]
 
     out: List[Observation] = list(thinned_raw)
@@ -1429,7 +1531,6 @@ def deduplicate_and_filter_outliers(
 ) -> List[Observation]:
     if not observations:
         return []
-    # Sort by timestamp ascending, then EXIF anchors first, then best accuracy first
     ordered = sorted(
         observations,
         key=lambda o: (o.timestamp_ms, 0 if o.source == "exif_anchor" else 1, o.accuracy_m),
@@ -1540,8 +1641,8 @@ class SmoothedSegment:
     altitudes_m: List[Optional[float]]
     filt_states: Optional[List[List[float]]] = None       # Forward-filtered [e, n, ve, vn]
     filt_covs: Optional[List[List[List[float]]]] = None   # Forward-filtered 4x4 covariances
-    step_betas: Optional[List[float]] = None              # Per-interval IOU beta
-    step_accel_vars: Optional[List[float]] = None         # Per-interval IOU accel_var
+    step_betas: Optional[List[float]] = None              # Per-interval effective IOU beta
+    step_accel_vars: Optional[List[float]] = None         # Per-interval effective IOU accel_var
     dominant_mode: Optional[str] = None
     is_spatial_continuation: bool = False
 
@@ -1570,7 +1671,6 @@ def _joseph_update_position(
         I_KH[r][1] -= K[r][1]
 
     P = _mat_mul(_mat_mul(I_KH, P_p), _mat_t(I_KH))
-    # Add K R K^T where R = diag(r_eff, r_eff)
     for r in range(4):
         kr0, kr1 = K[r][0], K[r][1]
         for c in range(r, 4):
@@ -1590,7 +1690,7 @@ def _joseph_update_velocity(
     r_vel: float,
     gate_sq: float = 16.0,
 ) -> Tuple[List[float], List[List[float]]]:
-    """Optional Doppler velocity fusion (H_v = [0, 0, 1, 0; 0, 0, 0, 1]) with Mahalanobis gate."""
+    """Doppler velocity / Zero-Velocity Update (ZUPT) with Mahalanobis gate and Joseph form."""
     yv0 = z_ve - x_cur[2]
     yv1 = z_vn - x_cur[3]
     Sv = [
@@ -1623,6 +1723,139 @@ def _joseph_update_velocity(
     return x, P
 
 
+def _smooth_altitudes_1d(
+    timestamps_ms: Sequence[int],
+    raw_altitudes: Sequence[Optional[float]],
+    raw_vert_acc: Sequence[Optional[float]],
+) -> List[Optional[float]]:
+    """
+    2-state [altitude, climb_rate] 1D robust RTS smoother.
+    Tracks steady climbs/descents with near-zero lag while gating sudden GPS
+    elevation spikes (>150 m in <60s or >4.5-sigma Mahalanobis innovation).
+    """
+    valid_indices = [i for i, a in enumerate(raw_altitudes) if a is not None and math.isfinite(a)]
+    if len(valid_indices) < 2:
+        return list(raw_altitudes)
+
+    m = len(valid_indices)
+    # State [z, vz], 2x2 covariance [p00, p01, p11] (symmetric)
+    xf_z = [0.0] * m
+    xf_v = [0.0] * m
+    pf_00 = [0.0] * m
+    pf_01 = [0.0] * m
+    pf_11 = [0.0] * m
+
+    xp_z = [0.0] * m
+    xp_v = [0.0] * m
+    pp_00 = [0.0] * m
+    pp_01 = [0.0] * m
+    pp_11 = [0.0] * m
+    f_01 = [0.0] * m
+    f_11 = [0.0] * m
+
+    tau_v = 300.0   # 5-min climb-rate correlation time
+    q_v = 2.0e-4    # (m/s^2)^2 vertical acceleration spectral density
+
+    idx0 = valid_indices[0]
+    xf_z[0] = float(raw_altitudes[idx0])  # type: ignore[arg-type]
+    # Initialize climb rate from first pair if reasonable
+    idx1 = valid_indices[1]
+    dt01 = max(1.0, (timestamps_ms[idx1] - timestamps_ms[idx0]) / 1000.0)
+    dz01 = float(raw_altitudes[idx1]) - xf_z[0]  # type: ignore[arg-type]
+    init_v = dz01 / dt01 if abs(dz01 / dt01) < 2.5 else 0.0
+    xf_v[0] = init_v
+    v_acc0 = raw_vert_acc[idx0]
+    r0 = (v_acc0 if (v_acc0 is not None and v_acc0 > 0.0) else 8.0) ** 2
+    pf_00[0] = r0
+    pf_01[0] = 0.0
+    pf_11[0] = 0.25  # (0.5 m/s)^2 initial climb-rate variance
+
+    for j in range(1, m):
+        i_prev = valid_indices[j - 1]
+        i_cur = valid_indices[j]
+        dt = max(1.0, (timestamps_ms[i_cur] - timestamps_ms[i_prev]) / 1000.0)
+        decay = math.exp(-dt / tau_v)
+        a_step = tau_v * (1.0 - decay)
+        f_01[j] = a_step
+        f_11[j] = decay
+
+        # Predict state
+        pz = xf_z[j - 1] + a_step * xf_v[j - 1]
+        pv = decay * xf_v[j - 1]
+        xp_z[j] = pz
+        xp_v[j] = pv
+
+        # Predict covariance P_p = F P F^T + Q
+        p00 = pf_00[j - 1]
+        p01 = pf_01[j - 1]
+        p11 = pf_11[j - 1]
+        q00 = q_v * (dt ** 3) / 3.0 + 0.02 * dt
+        q01 = q_v * (dt ** 2) / 2.0
+        q11 = q_v * dt
+        c00 = p00 + 2.0 * a_step * p01 + a_step * a_step * p11 + q00
+        c01 = decay * (p01 + a_step * p11) + q01
+        c11 = decay * decay * p11 + q11
+        pp_00[j] = c00
+        pp_01[j] = c01
+        pp_11[j] = c11
+
+        z = float(raw_altitudes[i_cur])  # type: ignore[arg-type]
+        v_acc = raw_vert_acc[i_cur]
+        r_var = (v_acc if (v_acc is not None and v_acc > 0.0) else 8.0) ** 2
+        innov = z - pz
+        s_var = c00 + r_var
+
+        # Gate impossible vertical jumps (>150 m in <60s or >4.5 sigma)
+        if (dt < 60.0 and abs(innov) > 150.0) or (innov * innov / s_var > 20.25):
+            xf_z[j] = pz
+            xf_v[j] = pv
+            pf_00[j] = c00
+            pf_01[j] = c01
+            pf_11[j] = c11
+        else:
+            k0 = c00 / s_var
+            k1 = c01 / s_var
+            xf_z[j] = pz + k0 * innov
+            xf_v[j] = pv + k1 * innov
+            # Joseph-like symmetric covariance update
+            u0 = 1.0 - k0
+            pf_00[j] = max(0.5, u0 * u0 * c00 + k0 * k0 * r_var)
+            pf_01[j] = u0 * c01 - k1 * (u0 * c00 - k0 * r_var)
+            pf_11[j] = max(1e-4, c11 - k1 * c01)
+
+    # Backward 2-state RTS pass
+    xs_z = xf_z[:]
+    xs_v = xf_v[:]
+    for j in range(m - 2, -1, -1):
+        # G = P_f[j] F^T P_p[j+1]^{-1}
+        a_step = f_01[j + 1]
+        decay = f_11[j + 1]
+        # M = P_f[j] * F^T
+        m00 = pf_00[j] + pf_01[j] * a_step
+        m01 = pf_01[j] * decay
+        m10 = pf_01[j] + pf_11[j] * a_step
+        m11 = pf_11[j] * decay
+        det = pp_00[j + 1] * pp_11[j + 1] - pp_01[j + 1] * pp_01[j + 1]
+        if det <= 1e-12:
+            continue
+        inv00 = pp_11[j + 1] / det
+        inv01 = -pp_01[j + 1] / det
+        inv11 = pp_00[j + 1] / det
+        g00 = m00 * inv00 + m01 * inv01
+        g01 = m00 * inv01 + m01 * inv11
+        g10 = m10 * inv00 + m11 * inv01
+        g11 = m10 * inv01 + m11 * inv11
+        dz = xs_z[j + 1] - xp_z[j + 1]
+        dv = xs_v[j + 1] - xp_v[j + 1]
+        xs_z[j] = xf_z[j] + g00 * dz + g01 * dv
+        xs_v[j] = xf_v[j] + g10 * dz + g11 * dv
+
+    out: List[Optional[float]] = list(raw_altitudes)
+    for j, orig_i in enumerate(valid_indices):
+        out[orig_i] = xs_z[j]
+    return out
+
+
 def _is_corrupt_start_observation(seg_obs: Sequence[Observation]) -> bool:
     """
     Checks if seg_obs[0] (even a mis-stamped EXIF anchor!) is a wild spatial outlier
@@ -1640,6 +1873,316 @@ def _is_corrupt_start_observation(seg_obs: Sequence[Observation]) -> bool:
     return d01 > 1000.0 and v01 > 120.0 and v12 < 50.0
 
 
+def _run_imm_rts_pass(
+    seg_obs: Sequence[Observation],
+    ref_lat: float,
+    ref_lon: float,
+    corrupt_start: bool,
+    accel_var: float,
+    mahalanobis_gate_sq: float,
+    activity_index: Optional[ActivityIndex],
+    r_scales: Optional[Sequence[float]] = None,
+) -> Tuple[
+    List[List[float]],
+    List[List[List[float]]],
+    List[List[float]],
+    List[List[List[float]]],
+    List[float],
+    List[float],
+]:
+    """
+    Executes one full forward 3-Mode IMM (or explicit-mode IOU for 2-point/flying tracks)
+    + backward RTS smoother pass with Joseph-form SPD updates, ZUPT at visits, and Doppler
+    velocity fusion.
+    Returns (x_filt, P_filt, x_smooth, P_smooth, step_betas, step_accel_vars).
+    """
+    n = len(seg_obs)
+    use_imm = n >= 4
+
+    # Pre-project ENU observations once
+    obs_enu = [latlon_to_enu(o.lat, o.lon, ref_lat, ref_lon) for o in seg_obs]
+
+    if corrupt_start:
+        e0, n0 = obs_enu[1]
+        var0 = max(seg_obs[1].accuracy_m ** 2, 1e6)
+    else:
+        e0, n0 = obs_enu[0]
+        var0 = (seg_obs[0].accuracy_m ** 2) * (r_scales[0] if r_scales else 1.0)
+
+    first_mode = (
+        seg_obs[0].activity_mode
+        or seg_obs[1].activity_mode
+        or (activity_index.find_mode((seg_obs[0].timestamp_ms + seg_obs[1].timestamp_ms) // 2) if activity_index else None)
+    )
+    beta0, q0 = _motion_params_for_mode(first_mode, accel_var)
+    p_v0 = max(4.0, min(400.0, (q0 / (2.0 * beta0)) if beta0 > 1e-9 else 100.0))
+
+    ve0, vn0 = 0.0, 0.0
+    if not corrupt_start and seg_obs[0].speed_mps is not None and seg_obs[0].bearing_deg is not None:
+        rad_b = seg_obs[0].bearing_deg * DEG_TO_RAD
+        ve0 = seg_obs[0].speed_mps * math.sin(rad_b)
+        vn0 = seg_obs[0].speed_mps * math.cos(rad_b)
+        p_v0 = max(4.0, (0.25 * seg_obs[0].speed_mps) ** 2)
+    elif not corrupt_start and seg_obs[0].source in ("visit", "parking"):
+        p_v0 = 2.25  # Soft ZUPT at stationary start
+
+    x0 = [e0, n0, ve0, vn0]
+    P0 = [
+        [var0, 0.0, 0.0, 0.0],
+        [0.0, var0, 0.0, 0.0],
+        [0.0, 0.0, p_v0, 0.0],
+        [0.0, 0.0, 0.0, p_v0],
+    ]
+
+    x_filt: List[List[float]] = [x0]
+    P_filt: List[List[List[float]]] = [P0]
+    x_pred_list: List[List[float]] = []
+    P_pred_list: List[List[List[float]]] = []
+    F_list: List[List[List[float]]] = []
+    step_betas: List[float] = []
+    step_accel_vars: List[float] = []
+
+    # IMM bank state (3 modes)
+    num_modes = 3
+    mu = [0.25, 0.55, 0.20]
+    mode_x = [x0[:] for _ in range(num_modes)]
+    mode_P = [[row[:] for row in P0] for _ in range(num_modes)]
+
+    for k in range(1, n):
+        dt = max(0.05, (seg_obs[k].timestamp_ms - seg_obs[k - 1].timestamp_ms) / 1000.0)
+        mid_ts = (seg_obs[k - 1].timestamp_ms + seg_obs[k].timestamp_ms) // 2
+        step_mode = (
+            seg_obs[k].activity_mode
+            or seg_obs[k - 1].activity_mode
+            or (activity_index.find_mode(mid_ts) if activity_index else None)
+        )
+
+        obs_k = seg_obs[k]
+        zk_e, zk_n = obs_enu[k]
+        r_scale = r_scales[k] if r_scales else 1.0
+        r_var = (obs_k.accuracy_m ** 2) * r_scale
+
+        src_k = obs_k.source
+        if src_k == "exif_anchor":
+            eff_gate_sq = max(64.0, mahalanobis_gate_sq * 2.0)
+        elif src_k in ("visit", "parking"):
+            eff_gate_sq = max(100.0, mahalanobis_gate_sq * 3.0)
+        else:
+            eff_gate_sq = min(25.0, mahalanobis_gate_sq)
+
+        # For short segments (n < 4) or explicit FLYING, use single exact stationary IOU mode
+        if (not use_imm) or step_mode == "FLYING":
+            beta_k, q_k = _motion_params_for_mode(step_mode, accel_var)
+            step_betas.append(beta_k)
+            step_accel_vars.append(q_k)
+            F = _F_iou(dt, beta_k)
+            Q = _Q_iou(dt, beta_k, q_k)
+            x_p = _mat_vec(F, x_filt[-1])
+            P_p = _symmetrize_4x4(_mat_add(_mat_mul(_mat_mul(F, P_filt[-1]), _mat_t(F)), Q))
+            F_list.append(F)
+            x_pred_list.append(x_p)
+            P_pred_list.append(P_p)
+
+            y0 = zk_e - x_p[0]
+            y1 = zk_n - x_p[1]
+            S = [[P_p[0][0] + r_var, P_p[0][1]], [P_p[1][0], P_p[1][1] + r_var]]
+            S_inv = _inv_2x2(S)
+            if S_inv is None:
+                x_k, P_k = x_p, P_p
+            else:
+                maha_sq = y0 * (S_inv[0][0] * y0 + S_inv[0][1] * y1) + y1 * (S_inv[1][0] * y0 + S_inv[1][1] * y1)
+                if maha_sq > eff_gate_sq * 16.0:
+                    x_k, P_k = x_p, P_p
+                else:
+                    r_eff = r_var
+                    if maha_sq > eff_gate_sq:
+                        ratio = maha_sq / eff_gate_sq
+                        r_eff = r_var * min(1e6, max(4.0, ratio * ratio))
+                        S = [[P_p[0][0] + r_eff, P_p[0][1]], [P_p[1][0], P_p[1][1] + r_eff]]
+                        S_inv = _inv_2x2(S) or S_inv
+                    x_k, P_k = _joseph_update_position(x_p, P_p, y0, y1, r_eff, S_inv)
+                    if obs_k.speed_mps is not None and obs_k.bearing_deg is not None and obs_k.speed_mps >= 0.5:
+                        rad_b = obs_k.bearing_deg * DEG_TO_RAD
+                        vel_sigma = max(2.0, 0.25 * obs_k.speed_mps)
+                        x_k, P_k = _joseph_update_velocity(
+                            x_k, P_k,
+                            obs_k.speed_mps * math.sin(rad_b),
+                            obs_k.speed_mps * math.cos(rad_b),
+                            vel_sigma * vel_sigma,
+                        )
+                    elif src_k in ("visit", "parking"):
+                        x_k, P_k = _joseph_update_velocity(x_k, P_k, 0.0, 0.0, 2.25, gate_sq=36.0)
+            x_filt.append(x_k)
+            P_filt.append(P_k)
+            mode_x = [x_k[:] for _ in range(num_modes)]
+            mode_P = [[row[:] for row in P_k] for _ in range(num_modes)]
+            continue
+
+        # --- Full 3-Mode IMM Step ---
+        # 1. Mixing probabilities
+        c_bar = [0.0] * num_modes
+        for j in range(num_modes):
+            c_bar[j] = sum(_IMM_TRANSITION[i][j] * mu[i] for i in range(num_modes))
+            if c_bar[j] < 1e-9:
+                c_bar[j] = 1e-9
+
+        mixed_x: List[List[float]] = []
+        mixed_P: List[List[List[float]]] = []
+        for j in range(num_modes):
+            w_ij = [(_IMM_TRANSITION[i][j] * mu[i]) / c_bar[j] for i in range(num_modes)]
+            xj = [sum(w_ij[i] * mode_x[i][r] for i in range(num_modes)) for r in range(4)]
+            Pj = [[0.0] * 4 for _ in range(4)]
+            for i in range(num_modes):
+                wi = w_ij[i]
+                dx = [mode_x[i][r] - xj[r] for r in range(4)]
+                Pi = mode_P[i]
+                for r in range(4):
+                    for c in range(4):
+                        Pj[r][c] += wi * (Pi[r][c] + dx[r] * dx[c])
+            mixed_x.append(xj)
+            mixed_P.append(_symmetrize_4x4(Pj))
+
+        # 2. Mode-matched IOU prediction + Joseph update + exact Gaussian log-likelihood
+        log_lik = [-1e9] * num_modes
+        new_mode_x: List[List[float]] = []
+        new_mode_P: List[List[List[float]]] = []
+        mode_betas: List[float] = []
+        mode_qs: List[float] = []
+
+        for j in range(num_modes):
+            tau_j, q_j = _IMM_MODES[j]
+            # Scale mode 1 gently if caller provided custom accel_var
+            if j == 1 and accel_var != 0.05:
+                q_j = max(0.01, accel_var)
+            beta_j = 1.0 / tau_j
+            mode_betas.append(beta_j)
+            mode_qs.append(q_j)
+
+            Fj = _F_iou(dt, beta_j)
+            Qj = _Q_iou(dt, beta_j, q_j)
+            xp_j = _mat_vec(Fj, mixed_x[j])
+            Pp_j = _symmetrize_4x4(_mat_add(_mat_mul(_mat_mul(Fj, mixed_P[j]), _mat_t(Fj)), Qj))
+
+            y0 = zk_e - xp_j[0]
+            y1 = zk_n - xp_j[1]
+            Sj = [[Pp_j[0][0] + r_var, Pp_j[0][1]], [Pp_j[1][0], Pp_j[1][1] + r_var]]
+            det_s = Sj[0][0] * Sj[1][1] - Sj[0][1] * Sj[1][0]
+            Sj_inv = _inv_2x2(Sj)
+            if Sj_inv is None or det_s <= 1e-12:
+                new_mode_x.append(xp_j)
+                new_mode_P.append(Pp_j)
+                log_lik[j] = -50.0
+                continue
+
+            maha_sq = y0 * (Sj_inv[0][0] * y0 + Sj_inv[0][1] * y1) + y1 * (Sj_inv[1][0] * y0 + Sj_inv[1][1] * y1)
+            if maha_sq > eff_gate_sq * 16.0:
+                new_mode_x.append(xp_j)
+                new_mode_P.append(Pp_j)
+                log_lik[j] = -0.5 * (math.log(det_s) + eff_gate_sq * 16.0)
+                continue
+
+            r_eff = r_var
+            if maha_sq > eff_gate_sq:
+                ratio = maha_sq / eff_gate_sq
+                r_eff = r_var * min(1e6, max(4.0, ratio * ratio))
+                Sj = [[Pp_j[0][0] + r_eff, Pp_j[0][1]], [Pp_j[1][0], Pp_j[1][1] + r_eff]]
+                det_s = max(1e-12, Sj[0][0] * Sj[1][1] - Sj[0][1] * Sj[1][0])
+                Sj_inv = _inv_2x2(Sj) or Sj_inv
+                maha_eff = y0 * (Sj_inv[0][0] * y0 + Sj_inv[0][1] * y1) + y1 * (Sj_inv[1][0] * y0 + Sj_inv[1][1] * y1)
+            else:
+                maha_eff = maha_sq
+
+            log_lik[j] = -0.5 * (math.log(det_s) + maha_eff)
+            xu_j, Pu_j = _joseph_update_position(xp_j, Pp_j, y0, y1, r_eff, Sj_inv)
+
+            # Optional Doppler speed+bearing velocity fusion
+            if obs_k.speed_mps is not None and obs_k.bearing_deg is not None and obs_k.speed_mps >= 0.5:
+                rad_b = obs_k.bearing_deg * DEG_TO_RAD
+                vel_sigma = max(2.0, 0.25 * obs_k.speed_mps)
+                xu_j, Pu_j = _joseph_update_velocity(
+                    xu_j, Pu_j,
+                    obs_k.speed_mps * math.sin(rad_b),
+                    obs_k.speed_mps * math.cos(rad_b),
+                    vel_sigma * vel_sigma,
+                )
+            elif src_k in ("visit", "parking"):
+                # Soft Zero-Velocity Update (ZUPT) at visit arrival/departure or parking
+                xu_j, Pu_j = _joseph_update_velocity(xu_j, Pu_j, 0.0, 0.0, 2.25, gate_sq=36.0)
+
+            new_mode_x.append(xu_j)
+            new_mode_P.append(Pu_j)
+
+        # 3. Update mode probabilities with activity-mode soft prior
+        max_ll = max(log_lik)
+        unnorm = [c_bar[j] * math.exp(max(-60.0, log_lik[j] - max_ll)) for j in range(num_modes)]
+        if step_mode in ("STATIONARY", "WALKING"):
+            unnorm[0] *= 2.0
+        elif step_mode in ("DRIVING", "TRANSIT", "CYCLING"):
+            unnorm[1] *= 1.5
+            unnorm[2] *= 1.2
+        s_mu = sum(unnorm)
+        if s_mu > 1e-12:
+            mu = [max(0.02, u / s_mu) for u in unnorm]
+            s_mu2 = sum(mu)
+            mu = [m / s_mu2 for m in mu]
+        else:
+            mu = [0.25, 0.55, 0.20]
+
+        mode_x = new_mode_x
+        mode_P = new_mode_P
+
+        # 4. Exact Gaussian mixture moment matching for combined filtered state
+        x_comb = [sum(mu[j] * mode_x[j][r] for j in range(num_modes)) for r in range(4)]
+        P_comb = [[0.0] * 4 for _ in range(4)]
+        for j in range(num_modes):
+            mj = mu[j]
+            dx = [mode_x[j][r] - x_comb[r] for r in range(4)]
+            Pj = mode_P[j]
+            for r in range(4):
+                for c in range(4):
+                    P_comb[r][c] += mj * (Pj[r][c] + dx[r] * dx[c])
+        P_comb = _symmetrize_4x4(P_comb)
+
+        # Effective step dynamics (probability-weighted) for exact RTS backward pass & Sarkka interpolation
+        beta_eff = sum(mu[j] * mode_betas[j] for j in range(num_modes))
+        q_eff = sum(mu[j] * mode_qs[j] for j in range(num_modes))
+        step_betas.append(beta_eff)
+        step_accel_vars.append(q_eff)
+
+        F_eff = _F_iou(dt, beta_eff)
+        Q_eff = _Q_iou(dt, beta_eff, q_eff)
+        x_p_eff = _mat_vec(F_eff, x_filt[-1])
+        P_p_eff = _symmetrize_4x4(_mat_add(_mat_mul(_mat_mul(F_eff, P_filt[-1]), _mat_t(F_eff)), Q_eff))
+
+        F_list.append(F_eff)
+        x_pred_list.append(x_p_eff)
+        P_pred_list.append(P_p_eff)
+        x_filt.append(x_comb)
+        P_filt.append(P_comb)
+
+    # Backward Rauch-Tung-Striebel (RTS) smoother pass
+    x_smooth = [row[:] for row in x_filt]
+    P_smooth = [[row[:] for row in mat] for mat in P_filt]
+
+    for k in range(n - 2, -1, -1):
+        F = F_list[k]
+        P_p = P_pred_list[k]
+        P_p_inv = _inv_4x4(P_p)
+        if P_p_inv is None:
+            continue
+        C = _mat_mul(_mat_mul(P_filt[k], _mat_t(F)), P_p_inv)
+        dx = [x_smooth[k + 1][r] - x_pred_list[k][r] for r in range(4)]
+        cdx = _mat_vec(C, dx)
+        x_smooth[k] = [x_filt[k][r] + cdx[r] for r in range(4)]
+        dP = _mat_sub(P_smooth[k + 1], P_p)
+        P_new = _symmetrize_4x4(_mat_add(P_filt[k], _mat_mul(_mat_mul(C, dP), _mat_t(C))))
+        for r in range(4):
+            P_new[r][r] = max(1.0, P_new[r][r])
+        P_smooth[k] = P_new
+
+    return x_filt, P_filt, x_smooth, P_smooth, step_betas, step_accel_vars
+
+
 def _smooth_segment(
     seg_obs: Sequence[Observation],
     accel_var: float = 0.05,
@@ -1647,7 +2190,6 @@ def _smooth_segment(
     activity_index: Optional[ActivityIndex] = None,
     is_spatial_continuation: bool = False,
 ) -> SmoothedSegment:
-    # Compute reference tangent-plane origin from median/mean (robust to any single corrupt start)
     corrupt_start = _is_corrupt_start_observation(seg_obs)
     ref_pool = seg_obs[1:] if corrupt_start else seg_obs
     ref_lat = sum(o.lat for o in ref_pool) / len(ref_pool)
@@ -1655,9 +2197,10 @@ def _smooth_segment(
 
     n = len(seg_obs)
     timestamps = [o.timestamp_ms for o in seg_obs]
-    altitudes = [o.altitude_m for o in seg_obs]
+    raw_altitudes = [o.altitude_m for o in seg_obs]
+    raw_vert_acc = [o.vertical_accuracy_m for o in seg_obs]
+    altitudes = _smooth_altitudes_1d(timestamps, raw_altitudes, raw_vert_acc)
 
-    # Determine dominant activity mode for metadata
     mode_counts: Dict[str, int] = {}
     for o in seg_obs:
         m = o.activity_mode or (activity_index.find_mode(o.timestamp_ms) if activity_index else None)
@@ -1691,153 +2234,49 @@ def _smooth_segment(
             is_spatial_continuation=is_spatial_continuation,
         )
 
-    # Forward Kalman filter pass with Joseph-form updates, IOU dynamics, Doppler fusion, and Mahalanobis gating
-    x_filt: List[List[float]] = []
-    P_filt: List[List[List[float]]] = []
-    x_pred_list: List[List[float]] = []
-    P_pred_list: List[List[List[float]]] = []
-    F_list: List[List[List[float]]] = []
-    step_betas: List[float] = []
-    step_accel_vars: List[float] = []
-
-    if corrupt_start:
-        # Anchor initial state loosely at seg_obs[1] with huge uncertainty so k=0 doesn't poison k>=1
-        e0, n0 = latlon_to_enu(seg_obs[1].lat, seg_obs[1].lon, ref_lat, ref_lon)
-        var0 = max(seg_obs[1].accuracy_m ** 2, 1e6)
-    else:
-        e0, n0 = latlon_to_enu(seg_obs[0].lat, seg_obs[0].lon, ref_lat, ref_lon)
-        var0 = seg_obs[0].accuracy_m ** 2
-
-    # Initialize velocity from Doppler speed+bearing if available; otherwise use the exact
-    # time-reversible stationary IOU velocity variance P_v = q / (2 * beta) so sparse segments
-    # have zero forward/backward asymmetry bias.
-    first_mode = (
-        seg_obs[0].activity_mode
-        or seg_obs[1].activity_mode
-        or (activity_index.find_mode((seg_obs[0].timestamp_ms + seg_obs[1].timestamp_ms) // 2) if activity_index else None)
+    # Pass 1: Full 3-Mode IMM-RTS smoother
+    x_filt, P_filt, x_smooth, P_smooth, step_betas, step_accel_vars = _run_imm_rts_pass(
+        seg_obs, ref_lat, ref_lon, corrupt_start, accel_var, mahalanobis_gate_sq, activity_index, r_scales=None
     )
-    beta0, q0 = _motion_params_for_mode(first_mode, accel_var)
-    p_v0 = (q0 / (2.0 * beta0)) if beta0 > 1e-9 else 100.0
-    p_v0 = max(4.0, min(400.0, p_v0))
 
-    ve0, vn0 = 0.0, 0.0
-    if not corrupt_start and seg_obs[0].speed_mps is not None and seg_obs[0].bearing_deg is not None:
-        rad_b = seg_obs[0].bearing_deg * DEG_TO_RAD
-        ve0 = seg_obs[0].speed_mps * math.sin(rad_b)
-        vn0 = seg_obs[0].speed_mps * math.cos(rad_b)
-        p_v0 = max(4.0, (0.25 * seg_obs[0].speed_mps) ** 2)
-
-    x = [e0, n0, ve0, vn0]
-    P = [
-        [var0, 0.0, 0.0, 0.0],
-        [0.0, var0, 0.0, 0.0],
-        [0.0, 0.0, p_v0, 0.0],
-        [0.0, 0.0, 0.0, p_v0],
-    ]
-    x_filt.append(x)
-    P_filt.append(P)
-
-    for k in range(1, n):
-        dt = max(0.05, (seg_obs[k].timestamp_ms - seg_obs[k - 1].timestamp_ms) / 1000.0)
-        mid_ts = (seg_obs[k - 1].timestamp_ms + seg_obs[k].timestamp_ms) // 2
-        step_mode = (
-            seg_obs[k].activity_mode
-            or seg_obs[k - 1].activity_mode
-            or (activity_index.find_mode(mid_ts) if activity_index else None)
-        )
-        beta_k, q_k = _motion_params_for_mode(step_mode, accel_var)
-        step_betas.append(beta_k)
-        step_accel_vars.append(q_k)
-
-        F = _F_iou(dt, beta_k)
-        Q = _Q_iou(dt, beta_k, q_k)
-        x_p = _mat_vec(F, x)
-        P_p = _symmetrize_4x4(_mat_add(_mat_mul(_mat_mul(F, P), _mat_t(F)), Q))
-
-        F_list.append(F)
-        x_pred_list.append(x_p)
-        P_pred_list.append(P_p)
-
-        zk_e, zk_n = latlon_to_enu(seg_obs[k].lat, seg_obs[k].lon, ref_lat, ref_lon)
-        r_var = seg_obs[k].accuracy_m ** 2
-        y0 = zk_e - x_p[0]
-        y1 = zk_n - x_p[1]
-
-        S = [
-            [P_p[0][0] + r_var, P_p[0][1]],
-            [P_p[1][0], P_p[1][1] + r_var],
-        ]
-        S_inv = _inv_2x2(S)
-        if S_inv is None:
-            x, P = x_p, P_p
-            x_filt.append(x)
-            P_filt.append(P)
-            continue
-
-        # Source-specific chi-squared Mahalanobis gating across all observations
-        maha_sq = (
-            y0 * (S_inv[0][0] * y0 + S_inv[0][1] * y1)
-            + y1 * (S_inv[1][0] * y0 + S_inv[1][1] * y1)
-        )
-        src_k = seg_obs[k].source
-        if src_k == "exif_anchor":
-            eff_gate_sq = max(64.0, mahalanobis_gate_sq * 2.0)
-        elif src_k in ("visit", "parking"):
-            eff_gate_sq = max(100.0, mahalanobis_gate_sq * 3.0)
-        else:
-            eff_gate_sq = min(25.0, mahalanobis_gate_sq)
-
-        if maha_sq > eff_gate_sq * 16.0:
-            # Extreme outlier (>4x gate radius): reject completely
-            x, P = x_p, P_p
-            x_filt.append(x)
-            P_filt.append(P)
-            continue
-
-        r_eff = r_var
-        if maha_sq > eff_gate_sq:
-            ratio = maha_sq / eff_gate_sq
-            inflate = min(1e6, max(4.0, ratio * ratio))
-            r_eff = r_var * inflate
-            S = [
-                [P_p[0][0] + r_eff, P_p[0][1]],
-                [P_p[1][0], P_p[1][1] + r_eff],
-            ]
-            S_inv = _inv_2x2(S) or S_inv
-
-        x, P = _joseph_update_position(x_p, P_p, y0, y1, r_eff, S_inv)
-
-        # Optional Doppler speed+bearing velocity fusion for valid moving GPS fixes
-        obs_k = seg_obs[k]
-        if obs_k.speed_mps is not None and obs_k.bearing_deg is not None and obs_k.speed_mps >= 0.5:
-            rad_b = obs_k.bearing_deg * DEG_TO_RAD
-            z_ve = obs_k.speed_mps * math.sin(rad_b)
-            z_vn = obs_k.speed_mps * math.cos(rad_b)
-            vel_sigma = max(2.0, 0.25 * obs_k.speed_mps)
-            x, P = _joseph_update_velocity(x, P, z_ve, z_vn, vel_sigma * vel_sigma)
-
-        x_filt.append(x)
-        P_filt.append(P)
-
-    # Backward Rauch-Tung-Striebel (RTS) smoother pass
-    x_smooth = [row[:] for row in x_filt]
-    P_smooth = [[row[:] for row in mat] for mat in P_filt]
-
-    for k in range(n - 2, -1, -1):
-        F = F_list[k]
-        P_p = P_pred_list[k]
-        P_p_inv = _inv_4x4(P_p)
-        if P_p_inv is None:
-            continue
-        C = _mat_mul(_mat_mul(P_filt[k], _mat_t(F)), P_p_inv)
-        dx = [x_smooth[k + 1][r] - x_pred_list[k][r] for r in range(4)]
-        cdx = _mat_vec(C, dx)
-        x_smooth[k] = [x_filt[k][r] + cdx[r] for r in range(4)]
-        dP = _mat_sub(P_smooth[k + 1], P_p)
-        P_new = _symmetrize_4x4(_mat_add(P_filt[k], _mat_mul(_mat_mul(C, dP), _mat_t(C))))
-        for r in range(4):
-            P_new[r][r] = max(1.0, P_new[r][r])
-        P_smooth[k] = P_new
+    # Pass 2 (Huber-Tukey IRLS): audit post-fit residuals against the globally smoothed track
+    # to suppress multipath spikes that slipped past causal forward-only gating.
+    if n >= 5:
+        r_scales = [1.0] * n
+        needs_irls = False
+        for k, obs in enumerate(seg_obs):
+            if obs.source in ("visit", "parking"):
+                continue
+            oe, on = latlon_to_enu(obs.lat, obs.lon, ref_lat, ref_lon)
+            resid_m = math.hypot(oe - x_smooth[k][0], on - x_smooth[k][1])
+            sigma_k = max(5.0, obs.accuracy_m)
+            # Baarda data-snooping / Leave-One-Out (deleted) residual to unmask leverage spikes
+            # Leverage h_k = trace(P_s[k][:2,:2]) / (2 * sigma_k^2)
+            raw_norm = resid_m / sigma_k
+            if raw_norm <= 1.8:
+                continue
+            p_trace_half = 0.5 * (P_smooth[k][0][0] + P_smooth[k][1][1])
+            h_k = min(0.82, max(0.0, p_trace_half / (sigma_k * sigma_k)))
+            loo_resid_m = resid_m / max(0.18, 1.0 - h_k)
+            norm_r = loo_resid_m / sigma_k
+            # Only downweight observations that clearly contradict the globally smoothed curve
+            if obs.source == "exif_anchor":
+                if norm_r > 5.0:
+                    r_scales[k] = min(1e6, norm_r ** 5)
+                    needs_irls = True
+            else:
+                if norm_r > 4.8:
+                    # Tukey-style severe downweighting for multipath / urban-canyon reflections
+                    r_scales[k] = min(1e6, norm_r ** 5)
+                    needs_irls = True
+                elif norm_r > 3.2:
+                    # Huber M-estimator variance inflation (preserves sharp 90° turns)
+                    r_scales[k] = (norm_r / 3.2) ** 2
+                    needs_irls = True
+        if needs_irls:
+            x_filt, P_filt, x_smooth, P_smooth, step_betas, step_accel_vars = _run_imm_rts_pass(
+                seg_obs, ref_lat, ref_lon, corrupt_start, accel_var, mahalanobis_gate_sq, activity_index, r_scales=r_scales
+            )
 
     return SmoothedSegment(
         ref_lat,
@@ -1891,7 +2330,6 @@ def build_smoothed_segments(
             groups.append(([obs], False))
             group_origin = obs
         elif spatial_span:
-            # Overlap previous knot so interpolation across the ~50 km tangent-frame split is continuous
             prev_knot = groups[-1][0][-1]
             groups.append(([prev_knot, obs], True))
             group_origin = prev_knot
@@ -1931,15 +2369,81 @@ def _interpolate_altitude(
 
 def _horizontal_r68_from_cov(P: List[List[float]]) -> float:
     """
-    Computes the 68% circular horizontal confidence radius from a 2x2/4x4 covariance matrix.
-    Uses Rayleigh 68% factor on isotropic RMS sigma, guarded by max directional 1-sigma so
-    elongated along-track uncertainty is never under-reported.
+    Computes the exact 68% circular horizontal confidence radius from the 2x2 position
+    sub-block of P using exact eigenvalues (handles diagonal/anisotropic ellipses cleanly).
+    Reduces identically to sigma * RAYLEIGH_68_FACTOR for isotropic covariance.
     """
-    var_e = max(1.0, P[0][0])
-    var_n = max(1.0, P[1][1])
-    sigma_rms = math.sqrt(0.5 * (var_e + var_n))
-    sigma_max = math.sqrt(max(var_e, var_n))
+    a = max(1.0, P[0][0])
+    d = max(1.0, P[1][1])
+    b = P[0][1]
+    tr = a + d
+    diff = a - d
+    disc = math.sqrt(diff * diff + 4.0 * b * b)
+    lam_max = 0.5 * (tr + disc)
+    lam_min = max(1.0, 0.5 * (tr - disc))
+    sigma_rms = math.sqrt(0.5 * (lam_max + lam_min))
+    sigma_max = math.sqrt(lam_max)
     return max(sigma_rms * RAYLEIGH_68_FACTOR, sigma_max * 1.15)
+
+
+_ELLIPSE_95_SCALE = 2.447746830680816  # sqrt(chi2(2, 0.95) = 5.9914645)
+_CEP50_ISO_FACTOR = 1.1774100225154747  # sqrt(-2 * ln(0.5))
+
+
+def _error_ellipse_95_and_cep50(
+    P: List[List[float]],
+    floor_r68: Optional[float] = None,
+) -> Tuple[float, float, float, float, float]:
+    """
+    Analytical 2x2 eigen-decomposition of horizontal ENU covariance P[:2,:2].
+    Returns (semi_major_95_m, semi_minor_95_m, orientation_deg, cep50_m, cep95_m)
+    matching AiLocationFusionEngine's Grubbs-Patnaik elliptical CEP50 & 95% error ellipse.
+    """
+    a = max(1.0, P[0][0])
+    d = max(1.0, P[1][1])
+    b = P[0][1]
+    tr = a + d
+    diff = a - d
+    disc = math.sqrt(diff * diff + 4.0 * b * b)
+    lam_max = max(1.0, 0.5 * (tr + disc))
+    lam_min = max(1.0, 0.5 * (tr - disc))
+
+    sigma_maj = math.sqrt(lam_max)
+    sigma_min = math.sqrt(lam_min)
+    if floor_r68 is not None and floor_r68 > 0.0:
+        min_sigma = floor_r68 / RAYLEIGH_68_FACTOR
+        if sigma_maj < min_sigma:
+            scale = min_sigma / max(1e-6, sigma_maj)
+            sigma_maj *= scale
+            sigma_min = min(sigma_maj, sigma_min * scale)
+
+    # Principal eigenvector (vE, vN) -> azimuth clockwise from True North [0, 180)
+    if abs(b) > 1e-9 or abs(diff) > 1e-9:
+        v_e = (lam_max - d) if abs(b) > 1e-9 else (1.0 if a >= d else 0.0)
+        v_n = b if abs(b) > 1e-9 else (0.0 if a >= d else 1.0)
+        raw_az = math.degrees(math.atan2(v_e, v_n))
+        orient_deg = ((raw_az % 180.0) + 180.0) % 180.0
+    else:
+        orient_deg = 0.0
+
+    semi_major_95 = max(5.0, sigma_maj * _ELLIPSE_95_SCALE)
+    semi_minor_95 = max(4.0, min(semi_major_95, sigma_min * _ELLIPSE_95_SCALE))
+
+    axis_ratio = sigma_min / max(1e-6, sigma_maj)
+    if axis_ratio >= 0.3:
+        cep50 = 0.562 * sigma_min + 0.615 * sigma_maj
+    else:
+        cep50 = 0.6745 * sigma_maj
+    cep50 = max(3.0, cep50)
+    cep95 = semi_major_95
+    return semi_major_95, semi_minor_95, orient_deg, cep50, cep95
+
+
+def _isotropic_ellipse_from_r68(r68_m: float) -> Tuple[float, float, float, float, float]:
+    sigma = max(2.5, r68_m / RAYLEIGH_68_FACTOR)
+    s95 = sigma * _ELLIPSE_95_SCALE
+    cep50 = sigma * _CEP50_ISO_FACTOR
+    return s95, s95, 0.0, cep50, s95
 
 
 def _query_segment_at_time(
@@ -1951,7 +2455,7 @@ def _query_segment_at_time(
     """
     Returns (lat, lon, accuracy_m, nearest_gap_s, source, altitude_m) or None if out of range.
     Uses exact continuous-time Sarkka RTS intermediate-time smoothing equations (zero
-    double-counting) when filtered states are present, falling back to Gaussian bridge.
+    double-counting) when filtered states are present.
     """
     ts = seg.timestamps_ms
     idx = bisect.bisect_left(ts, t_ms)
@@ -2022,7 +2526,6 @@ def _query_segment_at_time(
                 acc = _horizontal_r68_from_cov(P_t_N)
 
     if est_e is None or est_n is None or acc is None:
-        # Linear fallback if matrix inversion ever degenerates
         est_e = (1.0 - alpha) * seg.states[k][0] + alpha * seg.states[k + 1][0]
         est_n = (1.0 - alpha) * seg.states[k][1] + alpha * seg.states[k + 1][1]
         acc = math.sqrt(max(25.0, (min(dt1, dt2) * 1.5) ** 2)) * RAYLEIGH_68_FACTOR
@@ -2040,6 +2543,51 @@ def _query_segment_at_time(
     return lat, lon, acc, nearest_gap, "rts_interpolated", alt
 
 
+def _query_segment_at_time_with_ellipse(
+    seg: SmoothedSegment,
+    t_ms: int,
+    max_extrapolation_seconds: float,
+    allow_boundary_extrapolation: bool = False,
+) -> Optional[Tuple[float, float, float, float, str, Optional[float], Tuple[float, float, float, float, float], Optional[str]]]:
+    """
+    Extended continuous-time query returning:
+    (lat, lon, accuracy_r68_m, nearest_gap_s, source, altitude_m, ellipse_tuple, activity_mode)
+    where ellipse_tuple = (semi_major_95, semi_minor_95, orient_deg, cep50, cep95).
+    """
+    base = _query_segment_at_time(
+        seg, t_ms, max_extrapolation_seconds, allow_boundary_extrapolation=allow_boundary_extrapolation
+    )
+    if base is None:
+        return None
+    lat, lon, acc, gap_s, source, alt = base
+    ts = seg.timestamps_ms
+    idx = bisect.bisect_left(ts, t_ms)
+
+    ellipse = _isotropic_ellipse_from_r68(acc)
+    if source == "rts_knot" and idx < len(ts) and ts[idx] == t_ms:
+        ellipse = _error_ellipse_95_and_cep50(seg.covs[idx], floor_r68=acc)
+    elif source == "rts_interpolated" and 0 < idx < len(ts) and seg.filt_states is not None and seg.filt_covs is not None:
+        k = idx - 1
+        dt1 = max(0.001, (t_ms - ts[k]) / 1000.0)
+        dt2 = max(0.001, (ts[k + 1] - t_ms) / 1000.0)
+        beta_k = seg.step_betas[k] if (seg.step_betas and k < len(seg.step_betas)) else (1.0 / DEFAULT_TAU_SECONDS)
+        q_k = seg.step_accel_vars[k] if (seg.step_accel_vars and k < len(seg.step_accel_vars)) else seg.accel_var
+        F1 = _F_iou(dt1, beta_k)
+        Q1 = _Q_iou(dt1, beta_k, q_k)
+        P_t_k = _symmetrize_4x4(_mat_add(_mat_mul(_mat_mul(F1, seg.filt_covs[k]), _mat_t(F1)), Q1))
+        F2 = _F_iou(dt2, beta_k)
+        Q2 = _Q_iou(dt2, beta_k, q_k)
+        P_k1_k = _symmetrize_4x4(_mat_add(_mat_mul(_mat_mul(F2, P_t_k), _mat_t(F2)), Q2))
+        P_k1_k_inv = _inv_4x4(P_k1_k)
+        if P_k1_k_inv is not None:
+            G_t = _mat_mul(_mat_mul(P_t_k, _mat_t(F2)), P_k1_k_inv)
+            dP = _mat_sub(seg.covs[k + 1], P_k1_k)
+            P_t_N = _symmetrize_4x4(_mat_add(P_t_k, _mat_mul(_mat_mul(G_t, dP), _mat_t(G_t))))
+            if P_t_N[0][0] > 0.0 and P_t_N[1][1] > 0.0:
+                ellipse = _error_ellipse_95_and_cep50(P_t_N, floor_r68=acc)
+    return lat, lon, acc, gap_s, source, alt, ellipse, seg.dominant_mode
+
+
 def _solve_clock_offset(
     timeline_obs: Sequence[Observation],
     anchor_obs: Sequence[Observation],
@@ -2048,8 +2596,8 @@ def _solve_clock_offset(
     """
     Estimates a constant camera clock offset (in seconds, added to photo timestamps)
     by matching overlapping EXIF anchors against timeline observations across +/-max_offset_hours.
-    Filters anchors to the timeline's time span first and stride-samples uniformly across
-    the overlap so multi-year libraries never miss the overlapping window.
+    Filters anchors to the timeline's time span first, prioritizes moving-segment matches
+    (higher spatial gradient = sharper time lock), and refines coarse 15m -> fine 10s -> micro 1s.
     Returns (offset_seconds, median_residual_meters) or (None, None) if insufficient overlap.
     """
     if len(anchor_obs) < 2 or len(timeline_obs) < 2:
@@ -2066,7 +2614,6 @@ def _solve_clock_offset(
     if len(overlapping) < 2:
         return None, None
 
-    # Uniformly stride-sample up to 250 anchors across the overlapping range
     if len(overlapping) > 250:
         overlapping.sort(key=lambda o: o.timestamp_ms)
         step = len(overlapping) / 250.0
@@ -2091,7 +2638,7 @@ def _solve_clock_offset(
                 dists.append(haversine_m(a.lat, a.lon, ilat, ilon))
             else:
                 best_obs: Optional[Observation] = None
-                best_dt = 300_000  # 5 min max edge match
+                best_dt = 300_000
                 for cand_idx in (pos - 1, pos):
                     if 0 <= cand_idx < len(tl):
                         dt = abs(tl_ts[cand_idx] - t)
@@ -2106,7 +2653,7 @@ def _solve_clock_offset(
         med = dists[len(dists) // 2]
         return len(dists), med
 
-    # Coarse grid: every 15 minutes across [-18h, +18h] (catches all timezone & DST shifts)
+    # Coarse grid: every 15 minutes across [-18h, +18h]
     best_offset = 0
     best_count, best_med = _eval_offset(0)
 
@@ -2205,6 +2752,59 @@ def _rdp_simplify(
     return [points[i] for i, flag in enumerate(keep) if flag]
 
 
+def _densify_curved_segment_points(
+    seg: SmoothedSegment,
+    epsilon_m: float,
+) -> List[Tuple[float, float, int]]:
+    """
+    Samples the exact continuous-time Sarkka RTS posterior between sparse knots when
+    the smoothed curve deviates meaningfully from a straight chord, eliminating jagged
+    chord artifacts on sparse timelinePath exports while keeping straight segments compact.
+    """
+    n = len(seg.timestamps_ms)
+    if n == 0:
+        return []
+    pts: List[Tuple[float, float, int]] = []
+    lat0, lon0 = enu_to_latlon(seg.states[0][0], seg.states[0][1], seg.ref_lat, seg.ref_lon)
+    pts.append((lat0, lon0, seg.timestamps_ms[0]))
+    if n == 1:
+        return pts
+
+    curve_thresh = max(3.0, epsilon_m * 0.4)
+    for k in range(n - 1):
+        t0 = seg.timestamps_ms[k]
+        t1 = seg.timestamps_ms[k + 1]
+        dt_s = (t1 - t0) / 1000.0
+        lat1, lon1 = enu_to_latlon(seg.states[k + 1][0], seg.states[k + 1][1], seg.ref_lat, seg.ref_lon)
+
+        if dt_s >= 45.0 and dt_s <= 1800.0:
+            # Check midpoint curvature via exact Sarkka continuous-time query
+            mid_t = (t0 + t1) // 2
+            mid_res = _query_segment_at_time(seg, mid_t, 0.0, allow_boundary_extrapolation=False)
+            if mid_res is not None:
+                me, mn = latlon_to_enu(mid_res[0], mid_res[1], seg.ref_lat, seg.ref_lon)
+                dx_c = seg.states[k + 1][0] - seg.states[k][0]
+                dy_c = seg.states[k + 1][1] - seg.states[k][1]
+                chord_len = math.hypot(dx_c, dy_c)
+                if chord_len > 1.0:
+                    # True perpendicular cross-track sagitta (zero on straight tracks)
+                    sagitta = abs(dx_c * (mn - seg.states[k][1]) - dy_c * (me - seg.states[k][0])) / chord_len
+                else:
+                    chord_e = 0.5 * (seg.states[k][0] + seg.states[k + 1][0])
+                    chord_n = 0.5 * (seg.states[k][1] + seg.states[k + 1][1])
+                    sagitta = math.hypot(me - chord_e, mn - chord_n)
+                if sagitta > curve_thresh:
+                    # Adaptive sub-sampling (2 to 8 interior points)
+                    sub_steps = min(8, max(2, int(dt_s // 30.0)))
+                    for s_idx in range(1, sub_steps):
+                        sub_t = t0 + int(round((s_idx / float(sub_steps)) * (t1 - t0)))
+                        sub_res = _query_segment_at_time(seg, sub_t, 0.0, allow_boundary_extrapolation=False)
+                        if sub_res is not None:
+                            pts.append((sub_res[0], sub_res[1], sub_t))
+        pts.append((lat1, lon1, t1))
+    return pts
+
+
 def _polyline_distance_m(points: Sequence[Tuple[float, float, int]]) -> float:
     total = 0.0
     for i in range(1, len(points)):
@@ -2300,7 +2900,6 @@ def estimate_locations_for_timestamps(
         else:
             applied_offset_s = 0
 
-        # Shift anchor timestamps by applied_offset_s so anchors align with timeline time
         if applied_offset_s != 0 and anchor_obs:
             shift_ms = applied_offset_s * 1000
             aligned_anchors = [
@@ -2316,7 +2915,7 @@ def estimate_locations_for_timestamps(
         calibrated_tl, visit_index = _calibrate_visits_and_filter_observations(timeline_obs, visits)
         all_obs = calibrated_tl + aligned_anchors
 
-        # Pre-parse query timestamps so we only RTS-smooth timeline segments near non-visit queries
+        # Pre-parse query timestamps (with optional per-camera clockOffsetSeconds override)
         parsed_queries: List[Tuple[str, int]] = []
         non_visit_query_ts: List[int] = []
         for q in raw_queries:
@@ -2326,7 +2925,9 @@ def estimate_locations_for_timestamps(
             raw_ts = parse_timestamp_ms(q.get("timestampMs") if "timestampMs" in q else q.get("timestamp_ms"))
             if not q_id or raw_ts is None:
                 continue
-            ts = raw_ts + applied_offset_s * 1000
+            q_offset_s = q.get("clockOffsetSeconds")
+            eff_offset_s = int(round(float(q_offset_s))) if q_offset_s is not None else applied_offset_s
+            ts = raw_ts + eff_offset_s * 1000
             parsed_queries.append((q_id, ts))
             if visit_index.find(ts) is None:
                 non_visit_query_ts.append(ts)
@@ -2351,25 +2952,30 @@ def estimate_locations_for_timestamps(
         matched_count = 0
 
         for q_id, ts in parsed_queries:
-
-            # 1. Hard-lock visit check (O(log N))
+            # 1. Hard-lock visit check (O(log N)) with visit-interior EXIF anchor refinement
             visit = visit_index.find(ts)
-            best_candidate: Optional[Tuple[float, float, float, float, str, Optional[float]]] = None
+            best_candidate: Optional[Tuple[float, float, float, float, str, Optional[float], Tuple[float, float, float, float, float], Optional[str]]] = None
 
             if visit is not None:
-                # Inside a visit, ALWAYS lock to the visit centroid with scatter-calibrated accuracy
-                # unless an actual EXIF camera anchor is within 60 s of the photo.
-                best_candidate = (visit.lat, visit.lon, visit.accuracy_m, 0.0, "visit_lock", None)
+                v_ell = _isotropic_ellipse_from_r68(visit.accuracy_m)
+                best_candidate = (visit.lat, visit.lon, visit.accuracy_m, 0.0, "visit_lock", None, v_ell, "STATIONARY")
                 if anchor_ts:
                     apos = bisect.bisect_left(anchor_ts, ts)
+                    max_visit_radius = max(250.0, visit.accuracy_m * 2.5)
                     for ai in (apos - 1, apos):
                         if 0 <= ai < len(aligned_anchors_sorted):
                             anc = aligned_anchors_sorted[ai]
                             gap_s = abs(ts - anc.timestamp_ms) / 1000.0
-                            if gap_s <= 60.0 and anc.accuracy_m < visit.accuracy_m:
-                                anc_acc = math.hypot(anc.accuracy_m, gap_s * 1.5)
-                                if anc_acc < best_candidate[2]:
-                                    best_candidate = (anc.lat, anc.lon, anc_acc, gap_s, "exif_anchor_near", anc.altitude_m)
+                            # Within same stay (up to 15 min) and spatially consistent with the visit
+                            if gap_s <= 900.0 and visit.start_ms <= anc.timestamp_ms <= visit.end_ms:
+                                dist_to_visit = haversine_m(anc.lat, anc.lon, visit.lat, visit.lon)
+                                if dist_to_visit <= max_visit_radius and anc.accuracy_m < visit.accuracy_m:
+                                    # Indoor-stay drift rate (0.4 m/s <=30s, 0.10 m/s >30s within same venue)
+                                    drift_rate = 0.4 if gap_s <= 30.0 else 0.10
+                                    anc_acc = math.hypot(anc.accuracy_m, gap_s * drift_rate)
+                                    if anc_acc < best_candidate[2]:
+                                        a_ell = _isotropic_ellipse_from_r68(anc_acc)
+                                        best_candidate = (anc.lat, anc.lon, anc_acc, gap_s, "exif_anchor_near", anc.altitude_m, a_ell, "STATIONARY")
             elif segments:
                 pos = bisect.bisect_right(seg_starts, ts)
                 candidate_indices = []
@@ -2378,7 +2984,7 @@ def estimate_locations_for_timestamps(
                 if pos < len(segments):
                     candidate_indices.append(pos)
                 for si in candidate_indices:
-                    cand = _query_segment_at_time(
+                    cand = _query_segment_at_time_with_ellipse(
                         segments[si],
                         ts,
                         max_extrap_s,
@@ -2388,25 +2994,60 @@ def estimate_locations_for_timestamps(
                         if best_candidate is None or cand[2] < best_candidate[2]:
                             best_candidate = cand
 
+                # Extended 6-Hour Building Entry-Exit Dwell Envelope (matching AI Location Estimator):
+                # If GPS died entering a building and resumed at the same footprint (<= 250 m) within 6h,
+                # bracket the indoor dwell instead of dropping the photo.
+                if best_candidate is None and pos - 1 >= 0 and pos < len(segments):
+                    prev_seg = segments[pos - 1]
+                    next_seg = segments[pos]
+                    t_exit = prev_seg.timestamps_ms[-1]
+                    t_entry = next_seg.timestamps_ms[0]
+                    gap_total_s = (t_entry - t_exit) / 1000.0
+                    if 0.0 < (ts - t_exit) and 0.0 < (t_entry - ts) and gap_total_s <= 21_600.0:
+                        e_lat, e_lon = enu_to_latlon(prev_seg.states[-1][0], prev_seg.states[-1][1], prev_seg.ref_lat, prev_seg.ref_lon)
+                        n_lat, n_lon = enu_to_latlon(next_seg.states[0][0], next_seg.states[0][1], next_seg.ref_lat, next_seg.ref_lon)
+                        dwell_dist_m = haversine_m(e_lat, e_lon, n_lat, n_lon)
+                        if dwell_dist_m <= 250.0:
+                            alpha = (ts - t_exit) / float(max(1, t_entry - t_exit))
+                            d_lat = e_lat + alpha * (n_lat - e_lat)
+                            dlon_d = ((n_lon - e_lon + 180.0) % 360.0) - 180.0
+                            d_lon = ((e_lon + alpha * dlon_d + 180.0) % 360.0) - 180.0
+                            r_exit = _horizontal_r68_from_cov(prev_seg.covs[-1])
+                            r_entry = _horizontal_r68_from_cov(next_seg.covs[0])
+                            dwell_acc = min(300.0, max(35.0, max(r_exit, r_entry) + dwell_dist_m * 0.4 + 25.0))
+                            nearest_gap_s = min(ts - t_exit, t_entry - ts) / 1000.0
+                            d_ell = _isotropic_ellipse_from_r68(dwell_acc)
+                            best_candidate = (d_lat, d_lon, dwell_acc, nearest_gap_s, "building_dwell", None, d_ell, "STATIONARY")
+
             if best_candidate is None:
                 continue
 
-            lat, lon, acc_m, gap_s, source, alt_m = best_candidate
+            lat, lon, acc_m, gap_s, source, alt_m, ell_tuple, act_mode = best_candidate
             if acc_m > max_output_acc_m:
                 continue
 
+            semi_maj_95, semi_min_95, orient_deg, cep50_m, cep95_m = ell_tuple
             matched_count += 1
             entry: Dict[str, Any] = {
                 "id": q_id,
                 "latitude": round(lat, 7),
                 "longitude": round(lon, 7),
                 "accuracyMeters": round(acc_m, 1),
+                "cep50Meters": round(cep50_m, 1),
+                "cep95Meters": round(cep95_m, 1),
+                "errorEllipse95": {
+                    "semiMajorMeters": round(semi_maj_95, 1),
+                    "semiMinorMeters": round(semi_min_95, 1),
+                    "orientationDeg": round(orient_deg, 1),
+                },
                 "nearestGapSeconds": round(gap_s, 1),
                 "confidence": _confidence_bucket(acc_m),
                 "source": source,
             }
             if alt_m is not None and math.isfinite(alt_m):
                 entry["altitudeMeters"] = round(alt_m, 1)
+            if act_mode:
+                entry["activityMode"] = act_mode
             results.append(entry)
 
         payload: Dict[str, Any] = {
@@ -2448,8 +3089,9 @@ def reconstruct_trajectory_polylines(
     auto_solve_clock_offset: bool = True,
 ) -> str:
     """
-    Returns smoothed, time-synchronized RDP-simplified trajectory polylines ready for Map View rendering.
-    Applies clock-offset alignment to EXIF anchors and seamlessly stitches 50 km tangent-frame splits.
+    Returns smoothed, curve-densified, time-synchronized RDP-simplified trajectory polylines
+    ready for Map View rendering. Applies clock-offset alignment to EXIF anchors and
+    seamlessly stitches 50 km tangent-frame splits.
     """
     try:
         norm_dev = (device_tag or "").strip() or None
@@ -2463,8 +3105,6 @@ def reconstruct_trajectory_polylines(
             })
         anchor_obs = parse_anchor_observations(json.loads(anchors_json or "[]"))
 
-        # Align EXIF anchors by manual or auto-solved clock offset so timezone-shifted cameras
-        # never inject 100 km spikes into the rendered map polyline.
         if clock_offset_seconds is not None:
             applied_offset_s = int(round(float(clock_offset_seconds)))
         elif auto_solve_clock_offset and len(anchor_obs) >= 2 and len(timeline_obs) >= 2:
@@ -2483,7 +3123,7 @@ def reconstruct_trajectory_polylines(
             aligned_anchors = anchor_obs
 
         act_index = ActivityIndex(acts) if acts else None
-        calibrated_tl, _ = _calibrate_visits_and_filter_observations(timeline_obs, visits)
+        calibrated_tl, visit_index = _calibrate_visits_and_filter_observations(timeline_obs, visits)
         all_obs = calibrated_tl + aligned_anchors
         if start_ms > 0:
             all_obs = [o for o in all_obs if o.timestamp_ms >= start_ms]
@@ -2496,18 +3136,119 @@ def reconstruct_trajectory_polylines(
             activity_index=act_index,
         )
 
-        # Stitch segments that were only split due to the 50 km WGS-84 tangent-frame limit
+        # Collect smoothed altitude lookup across segments for elevation gain/loss telemetry
+        alt_samples: List[Tuple[int, float]] = []
+        for seg in segments:
+            if seg.timestamps_ms and seg.altitudes_m:
+                for ts_a, z_a in zip(seg.timestamps_ms, seg.altitudes_m):
+                    if z_a is not None and math.isfinite(z_a):
+                        alt_samples.append((ts_a, float(z_a)))
+        alt_samples.sort(key=lambda x: x[0])
+
+        def _compute_elevation_gain_loss(t0: int, t1: int) -> Tuple[Optional[float], Optional[float]]:
+            if len(alt_samples) < 2:
+                return None, None
+            lo = bisect_left(alt_samples, (t0, -1e18))
+            hi = bisect_right(alt_samples, (t1, 1e18))
+            if hi - lo < 2:
+                return None, None
+            gain = 0.0
+            loss = 0.0
+            ref_z = alt_samples[lo][1]
+            # 3.0 m deadband hysteresis prevents GPS baro/ellipsoid micro-jitter from inflating climb
+            for idx in range(lo + 1, hi):
+                z = alt_samples[idx][1]
+                dz = z - ref_z
+                if dz >= 3.0:
+                    gain += dz
+                    ref_z = z
+                elif dz <= -3.0:
+                    loss += -dz
+                    ref_z = z
+            return round(gain, 1), round(loss, 1)
+
+        def _robust_max_speed_mps(raw_pts: List[Tuple[float, float, int]]) -> float:
+            if len(raw_pts) < 2:
+                return 0.0
+            speeds: List[float] = []
+            # Evaluate >= 5s windows so sub-second GPS quantization never creates fake peak spikes
+            i = 0
+            n = len(raw_pts)
+            while i < n - 1:
+                j = i + 1
+                while j < n - 1 and (raw_pts[j][2] - raw_pts[i][2]) < 5000:
+                    j += 1
+                dt_s = (raw_pts[j][2] - raw_pts[i][2]) / 1000.0
+                if dt_s >= 1.0:
+                    d_m = haversine_m(raw_pts[i][0], raw_pts[i][1], raw_pts[j][0], raw_pts[j][1])
+                    spd = d_m / dt_s
+                    if spd <= 340.0:
+                        speeds.append(spd)
+                i = j
+            if not speeds:
+                return 0.0
+            speeds.sort()
+            # 95th percentile peak speed (drops single-window multipath glitches while preserving true top speed)
+            p95_idx = min(len(speeds) - 1, int(math.floor(0.95 * (len(speeds) - 1))))
+            return speeds[p95_idx]
+
+        def _split_pts_at_visits(
+            raw_pts: List[Tuple[float, float, int]],
+            visits_list: List[VisitInterval],
+        ) -> List[List[Tuple[float, float, int]]]:
+            if not visits_list or len(raw_pts) < 2:
+                return [raw_pts]
+            t_start = raw_pts[0][2]
+            t_end = raw_pts[-1][2]
+            overlapping = [
+                v for v in visits_list
+                if (v.end_ms - v.start_ms) >= 180_000 and v.end_ms > t_start and v.start_ms < t_end
+            ]
+            if not overlapping:
+                return [raw_pts]
+            runs: List[List[Tuple[float, float, int]]] = []
+            cur: List[Tuple[float, float, int]] = []
+            v_idx = 0
+            n_v = len(overlapping)
+            for pt in raw_pts:
+                ts = pt[2]
+                while v_idx < n_v and overlapping[v_idx].end_ms <= ts:
+                    v_idx += 1
+                inside_v = (
+                    overlapping[v_idx]
+                    if (v_idx < n_v and overlapping[v_idx].start_ms <= ts <= overlapping[v_idx].end_ms)
+                    else None
+                )
+                if inside_v is not None:
+                    if cur:
+                        # Anchor end of incoming trip cleanly to the visit centroid if close
+                        if haversine_m(cur[-1][0], cur[-1][1], inside_v.lat, inside_v.lon) <= 350.0:
+                            if cur[-1][2] < inside_v.start_ms:
+                                cur.append((inside_v.lat, inside_v.lon, inside_v.start_ms))
+                        if len(cur) >= 2:
+                            runs.append(cur)
+                        cur = []
+                else:
+                    if not cur and v_idx > 0:
+                        prev_v = overlapping[v_idx - 1]
+                        if (
+                            0 <= (ts - prev_v.end_ms) <= 600_000
+                            and haversine_m(pt[0], pt[1], prev_v.lat, prev_v.lon) <= 350.0
+                        ):
+                            cur.append((prev_v.lat, prev_v.lon, prev_v.end_ms))
+                    cur.append(pt)
+            if len(cur) >= 2:
+                runs.append(cur)
+            return runs
+
+        # Densify curved spans and stitch 50 km WGS-84 tangent-frame splits into continuous tracks
         stitched: List[Tuple[List[Tuple[float, float, int]], Optional[str]]] = []
         for seg in segments:
-            pts: List[Tuple[float, float, int]] = []
-            for ts, st in zip(seg.timestamps_ms, seg.states):
-                lat, lon = enu_to_latlon(st[0], st[1], seg.ref_lat, seg.ref_lon)
-                pts.append((lat, lon, ts))
+            pts = _densify_curved_segment_points(seg, simplify_epsilon_m)
             if not pts:
                 continue
             if seg.is_spatial_continuation and stitched:
                 prev_pts, prev_mode = stitched[-1]
-                # Skip duplicate overlap knot if timestamps match
                 add_pts = pts[1:] if (prev_pts and pts[0][2] == prev_pts[-1][2]) else pts
                 prev_pts.extend(add_pts)
                 if prev_mode is None and seg.dominant_mode is not None:
@@ -2515,30 +3256,88 @@ def reconstruct_trajectory_polylines(
             else:
                 stitched.append((pts, seg.dominant_mode))
 
-        out_segments: List[Dict[str, Any]] = []
+        # Split stitched tracks at verified Visit boundaries so each Trip leg has true moving speed & duration
+        split_legs: List[Tuple[List[Tuple[float, float, int]], Optional[str]]] = []
         for pts, mode in stitched:
+            sub_runs = _split_pts_at_visits(pts, visit_index._visits)
+            for run in sub_runs:
+                leg_act = act_index.find((run[0][2] + run[-1][2]) // 2) if act_index is not None else None
+                leg_mode = leg_act.mode if leg_act is not None else None
+                split_legs.append((run, leg_mode or mode))
+
+        out_segments: List[Dict[str, Any]] = []
+        for pts, mode in split_legs:
             simplified = _rdp_simplify(pts, simplify_epsilon_m, time_synchronized=True)
             dist_m = _polyline_distance_m(simplified)
+            # Suppress tiny stationary drift hairballs when verified visits already cover the stop
+            if visit_index._visits and dist_m < 25.0:
+                continue
+            dur_s = max(1.0, (pts[-1][2] - pts[0][2]) / 1000.0)
+            avg_speed = dist_m / dur_s
+            max_speed = max(avg_speed, _robust_max_speed_mps(pts))
+            elev_gain, elev_loss = _compute_elevation_gain_loss(pts[0][2], pts[-1][2])
+            eff_mode = mode
+            if not eff_mode and dist_m >= 50.0:
+                if avg_speed >= 55.0 or max_speed >= 85.0:
+                    eff_mode = "FLYING"
+                elif avg_speed >= 6.5 or max_speed >= 12.0:
+                    eff_mode = "DRIVING"
+                elif avg_speed >= 3.0:
+                    eff_mode = "CYCLING"
+                elif avg_speed >= 0.45:
+                    eff_mode = "WALKING"
+                else:
+                    eff_mode = "STATIONARY"
             seg_entry: Dict[str, Any] = {
                 "startTimestampMs": pts[0][2],
                 "endTimestampMs": pts[-1][2],
                 "pointCount": len(simplified),
                 "distanceMeters": round(dist_m, 1),
+                "avgSpeedMps": round(avg_speed, 2),
+                "maxSpeedMps": round(max_speed, 2),
                 "points": [
                     {"lat": round(p[0], 6), "lon": round(p[1], 6), "timestampMs": p[2]}
                     for p in simplified
                 ],
             }
-            if mode:
-                seg_entry["activityMode"] = mode
+            if elev_gain is not None and elev_gain >= 3.0:
+                seg_entry["elevationGainMeters"] = elev_gain
+            if elev_loss is not None and elev_loss >= 3.0:
+                seg_entry["elevationLossMeters"] = elev_loss
+            if eff_mode:
+                seg_entry["activityMode"] = eff_mode
             out_segments.append(seg_entry)
+
+        out_visits: List[Dict[str, Any]] = []
+        for v in visit_index._visits:
+            if start_ms > 0 and v.end_ms < start_ms:
+                continue
+            if end_ms > 0 and v.start_ms > end_ms:
+                continue
+            v_entry: Dict[str, Any] = {
+                "startTimestampMs": v.start_ms,
+                "endTimestampMs": v.end_ms,
+                "latitude": round(v.lat, 6),
+                "longitude": round(v.lon, 6),
+                "accuracyMeters": round(v.accuracy_m, 1),
+                "isInferred": bool(v.is_inferred),
+            }
+            if v.place_id:
+                v_entry["placeId"] = v.place_id
+            if v.place_name:
+                v_entry["placeName"] = v.place_name
+            if v.semantic_type:
+                v_entry["semanticType"] = v.semantic_type
+            out_visits.append(v_entry)
 
         return json.dumps({
             "success": True,
             "format": fmt,
             "segmentCount": len(out_segments),
+            "visitCount": len(out_visits),
             "appliedClockOffsetSeconds": applied_offset_s,
             "segments": out_segments,
+            "visits": out_visits,
         })
     except Exception as exc:
         return json.dumps({

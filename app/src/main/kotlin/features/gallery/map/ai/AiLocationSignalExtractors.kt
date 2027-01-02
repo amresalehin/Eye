@@ -153,7 +153,7 @@ object AiLocationSignalExtractors {
      */
     fun buildTimelineTrackAnchors(
         segments: List<ReconstructedTrajectorySegment>,
-        minSpacingMillis: Long = 5L * 60_000L
+        minSpacingMillis: Long = 60_000L
     ): List<RealAnchorRecord> {
         if (segments.isEmpty()) return emptyList()
         val raw = ArrayList<RealAnchorRecord>()

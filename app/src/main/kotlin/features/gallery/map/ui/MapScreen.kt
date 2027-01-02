@@ -390,6 +390,9 @@ fun PhotoMapScreen(
     var timelineExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var timelineMaxGapMinutes by rememberSaveable { mutableIntStateOf(120) }
     var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var showAiEstimatedOnMap by rememberSaveable { mutableStateOf(true) }
+    var showTimelineEstimatedOnMap by rememberSaveable { mutableStateOf(true) }
+    var showTimelinePathOnMap by rememberSaveable { mutableStateOf(true) }
     var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
     var activeTimelineScrubOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
     var activeEstimatedOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
@@ -812,10 +815,16 @@ fun PhotoMapScreen(
         trajectoryVisits,
         activeTimelineDay,
         selectedTimelineSegmentStartMs,
-        selectedTimelineVisitStartMs
+        selectedTimelineVisitStartMs,
+        showTimelinePathOnMap
     ) {
         val map = mapRef ?: return@LaunchedEffect
         activeTrajectoryOverlays.forEach { map.overlays.remove(it) }
+        if (!showTimelinePathOnMap) {
+            activeTrajectoryOverlays = emptyList()
+            map.invalidate()
+            return@LaunchedEffect
+        }
         val visibleSegments = activeTimelineDay?.segments ?: trajectorySegments
         val visibleVisits = activeTimelineDay?.visits ?: trajectoryVisits
         val dayKeyBySegStart = timelineDaySummaries.flatMap { day ->
@@ -957,12 +966,12 @@ fun PhotoMapScreen(
     }
 
     // Live interactive scrubber / route replay marker gliding along the active day's IMM-RTS path
-    LaunchedEffect(mapRef, activeTimelineDay, timelineScrubTimestampMs) {
+    LaunchedEffect(mapRef, activeTimelineDay, timelineScrubTimestampMs, showTimelinePathOnMap) {
         val map = mapRef ?: return@LaunchedEffect
         activeTimelineScrubOverlays.forEach { map.overlays.remove(it) }
         val day = activeTimelineDay
         val ts = timelineScrubTimestampMs
-        if (day == null || ts == null) {
+        if (!showTimelinePathOnMap || day == null || ts == null) {
             activeTimelineScrubOverlays = emptyList()
             map.invalidate()
             return@LaunchedEffect
@@ -1002,9 +1011,14 @@ fun PhotoMapScreen(
     }
 
     // Render map-only estimated pins as distinct amber accuracy rings so they are never confused with camera GPS
-    LaunchedEffect(mapRef, mapOnlyEstimatedMedia, timelineSession.mapOnlyPins) {
+    LaunchedEffect(mapRef, mapOnlyEstimatedMedia, timelineSession.mapOnlyPins, showTimelineEstimatedOnMap) {
         val map = mapRef ?: return@LaunchedEffect
         activeEstimatedOverlays.forEach { map.overlays.remove(it) }
+        if (!showTimelineEstimatedOnMap) {
+            activeEstimatedOverlays = emptyList()
+            map.invalidate()
+            return@LaunchedEffect
+        }
         val createdMarkers = ArrayList<Overlay>()
         val pinById = timelineSession.mapOnlyPins.associateBy { it.id }
         mapOnlyEstimatedMedia.forEach { (item, pt) ->
@@ -1336,16 +1350,50 @@ fun PhotoMapScreen(
             }
         }
     }
-    val mapLocatedMedia = when {
-        selectedTab == PhotoMapTab.TIMELINE && placeEditor == null -> timelineEstimatedLocatedMedia
-        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> visibleAiEstimatedMedia
-        else -> displayedLocatedMedia
+    val mapLocatedMedia = remember(
+        selectedTab,
+        placeEditor,
+        displayedLocatedMedia,
+        timelineEstimatedLocatedMedia,
+        mapOnlyEstimatedMedia,
+        visibleAiEstimatedMedia,
+        showAiEstimatedOnMap,
+        showTimelineEstimatedOnMap
+    ) {
+        when {
+            selectedTab == PhotoMapTab.TIMELINE && placeEditor == null -> {
+                if (showTimelineEstimatedOnMap) timelineEstimatedLocatedMedia else displayedLocatedMedia
+            }
+            selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> {
+                if (showAiEstimatedOnMap) visibleAiEstimatedMedia else emptyList()
+            }
+            else -> {
+                if (!showAiEstimatedOnMap && !showTimelineEstimatedOnMap) {
+                    displayedLocatedMedia
+                } else {
+                    val seenUris = displayedLocatedMedia.mapTo(HashSet(displayedLocatedMedia.size)) { it.first.uri }
+                    buildList(displayedLocatedMedia.size + mapOnlyEstimatedMedia.size + visibleAiEstimatedMedia.size) {
+                        addAll(displayedLocatedMedia)
+                        if (showTimelineEstimatedOnMap) {
+                            for (pair in mapOnlyEstimatedMedia) {
+                                if (seenUris.add(pair.first.uri)) add(pair)
+                            }
+                        }
+                        if (showAiEstimatedOnMap) {
+                            for (pair in visibleAiEstimatedMedia) {
+                                if (seenUris.add(pair.first.uri)) add(pair)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     val onFitAllPhotos: () -> Unit = {
         viewModel.focusCustomPlace(null)
         mapRef?.let { map ->
-            val allPts = displayedLocatedMedia.map { it.second } + mapOnlyEstimatedMedia.map { it.second }
+            val allPts = mapLocatedMedia.map { it.second }
             fitPointsToMap(map, allPts, animated = true)
         }
     }
@@ -1521,6 +1569,15 @@ fun PhotoMapScreen(
                             mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
                         }
                     },
+                    showAiEstimatedOnMap = showAiEstimatedOnMap,
+                    onToggleShowAiEstimated = { showAiEstimatedOnMap = !showAiEstimatedOnMap },
+                    aiEstimatedPinCount = visibleAiEstimatedMedia.size,
+                    showTimelineEstimatedOnMap = showTimelineEstimatedOnMap,
+                    onToggleShowTimelineEstimated = { showTimelineEstimatedOnMap = !showTimelineEstimatedOnMap },
+                    timelineEstimatedPinCount = timelineEstimatedLocatedMedia.size,
+                    showTimelinePathOnMap = showTimelinePathOnMap,
+                    onToggleShowTimelinePath = { showTimelinePathOnMap = !showTimelinePathOnMap },
+                    hasTimelinePath = trajectorySegments.isNotEmpty() || trajectoryVisits.isNotEmpty(),
                     onFitAiOverlay = {
                         val pts = visibleAiEstimatedMedia.map { it.second }
                         if (pts.isNotEmpty()) {

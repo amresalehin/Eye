@@ -148,6 +148,15 @@ fun PhotoMapTopBar(
     hasAiEstimationBackgroundActivity: Boolean = false,
     onFitTimelineOverlay: () -> Unit = {},
     onFitAiOverlay: () -> Unit = {},
+    showAiEstimatedOnMap: Boolean = true,
+    onToggleShowAiEstimated: () -> Unit = {},
+    aiEstimatedPinCount: Int = 0,
+    showTimelineEstimatedOnMap: Boolean = true,
+    onToggleShowTimelineEstimated: () -> Unit = {},
+    timelineEstimatedPinCount: Int = 0,
+    showTimelinePathOnMap: Boolean = true,
+    onToggleShowTimelinePath: () -> Unit = {},
+    hasTimelinePath: Boolean = false,
     isEditingCustomPlace: Boolean = false,
     editingPlaceTitle: String = "New place",
     onCancelEditPlace: () -> Unit = {},
@@ -227,12 +236,13 @@ fun PhotoMapTopBar(
                                 color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
                                 modifier = Modifier
                                     .fillMaxHeight()
+                                    .widthIn(min = 44.dp)
                                     .testTag("photo_map_tab_${label.lowercase(Locale.ROOT)}")
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(horizontal = 9.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                    modifier = Modifier.padding(horizontal = 10.dp)
                                 ) {
                                     Text(
                                         text = label,
@@ -292,6 +302,42 @@ fun PhotoMapTopBar(
                         leadingIcon = { Icon(Icons.Default.SatelliteAlt, contentDescription = null) },
                         trailingIcon = { if (mapLayer == "Satellite") Icon(Icons.Outlined.Check, contentDescription = "Selected") },
                         onClick = { onSelectLayer("Satellite") }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (aiEstimatedPinCount > 0) "AI estimated ($aiEstimatedPinCount)" else "AI estimated",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                        trailingIcon = {
+                            if (showAiEstimatedOnMap) Icon(Icons.Outlined.Check, contentDescription = "Visible")
+                        },
+                        onClick = onToggleShowAiEstimated
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (timelineEstimatedPinCount > 0) "Timeline estimated ($timelineEstimatedPinCount)" else "Timeline estimated",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Outlined.History, contentDescription = null) },
+                        trailingIcon = {
+                            if (showTimelineEstimatedOnMap) Icon(Icons.Outlined.Check, contentDescription = "Visible")
+                        },
+                        onClick = onToggleShowTimelineEstimated
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Timeline path") },
+                        leadingIcon = { Icon(Icons.Outlined.LocationOn, contentDescription = null) },
+                        trailingIcon = {
+                            if (showTimelinePathOnMap) Icon(Icons.Outlined.Check, contentDescription = "Visible")
+                        },
+                        enabled = hasTimelinePath,
+                        onClick = onToggleShowTimelinePath
                     )
                 }
             }

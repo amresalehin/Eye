@@ -86,6 +86,24 @@ object PlaceLocationResolver {
         }
     }
 
+    fun removeUris(uris: Collection<String>) {
+        if (uris.isEmpty()) return
+        synchronized(this) {
+            for (uri in uris) {
+                val place = uriToPlaceCache.remove(uri)
+                if (place != null) {
+                    val set = placeToUrisCache[place]
+                    if (set != null) {
+                        set.remove(uri)
+                        if (set.isEmpty()) {
+                            placeToUrisCache.remove(place)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun cachePlace(uri: String, place: String) {
         val normalized = place.trim()
         if (normalized.isEmpty()) return

@@ -162,8 +162,69 @@ class PhotoMapLocationCache(context: Context) :
             } finally {
                 db.endTransaction()
             }
+            runCatching {
+                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            }
             notifyChanged()
         }
+    }
+
+    /**
+     * Atomically clears AI-estimated coordinates directly in SQLite and checkpoints the WAL.
+     *
+     * Unconfirmed AI rows (`estimated_ai_%`) are reset in-place to `(NULL, NULL, 'exif', NULL)`
+     * so they are immediately unlocated while staying marked as EXIF-scanned (preventing
+     * unnecessary full EXIF re-scans). When [includeUserConfirmed] is true, `user_confirmed_ai_%`
+     * rows are deleted so any real EXIF GPS written to disk can still be re-read on demand while
+     * map-only AI pins are removed from the cache.
+     */
+    @Synchronized
+    fun clearAiEstimatedEntries(includeUserConfirmed: Boolean): Set<String> {
+        val clearedUris = LinkedHashSet<String>()
+        runCatching {
+            val db = writableDatabase
+            val whereClause = if (includeUserConfirmed) {
+                "source LIKE 'estimated_ai_%' OR source LIKE 'user_confirmed_ai_%'"
+            } else {
+                "source LIKE 'estimated_ai_%'"
+            }
+            db.beginTransaction()
+            try {
+                db.query(
+                    "photo_locations",
+                    arrayOf("uri"),
+                    whereClause,
+                    null,
+                    null,
+                    null,
+                    null
+                ).use { cursor ->
+                    val uriCol = cursor.getColumnIndexOrThrow("uri")
+                    while (cursor.moveToNext()) {
+                        clearedUris.add(cursor.getString(uriCol))
+                    }
+                }
+                if (clearedUris.isNotEmpty()) {
+                    db.execSQL(
+                        "UPDATE photo_locations SET latitude = NULL, longitude = NULL, source = ?, accuracy_meters = NULL WHERE source LIKE 'estimated_ai_%'",
+                        arrayOf(SOURCE_EXIF)
+                    )
+                    if (includeUserConfirmed) {
+                        db.delete("photo_locations", "source LIKE 'user_confirmed_ai_%'", null)
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            if (clearedUris.isNotEmpty()) {
+                runCatching {
+                    db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+                }
+                notifyChanged()
+            }
+        }
+        return clearedUris
     }
 
     fun loadAll(): Map<String, CachedLocation> {

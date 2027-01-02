@@ -1,7 +1,11 @@
 package com.amresalehin.emre.gallery.map
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emre.ai.embeddings.SemanticVectorMath
 import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.PlaceLocationResolver
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -639,5 +643,90 @@ class AiLocationEstimatorTest {
         assertTrue(UserConfirmedAnchorStore.isLocationRejected(22.5480, 88.3450, rejections))
         // ~6 km away: must be allowed
         assertFalse(UserConfirmedAnchorStore.isLocationRejected(22.6000, 88.3500, rejections))
+    }
+
+    @Test
+    fun clearingAiEstimatesClearsRealCachesAndDisablesAutoBackgroundReEstimation() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        PhotoMapLocationCache.resetInstanceForRestore()
+        PlaceLocationResolver.clearInMemoryCache()
+        AiLocationSettingsStore.setAutoBackgroundEstimationEnabled(context, true)
+
+        val cache = PhotoMapLocationCache.getInstance(context)
+        cache.clearAll()
+        val anchorStore = UserConfirmedAnchorStore.getInstance(context)
+        anchorStore.clearAllConfirmed()
+
+        val t0 = 1_760_000_000_000L
+        val exifPhoto = fakeMedia(uri = "content://media/clear/exif", dateTakenMillis = t0)
+        val unconfirmedPhoto = fakeMedia(uri = "content://media/clear/unconfirmed", dateTakenMillis = t0 + 60_000L)
+        val confirmedPhoto = fakeMedia(uri = "content://media/clear/confirmed", dateTakenMillis = t0 + 120_000L)
+
+        cache.saveBatch(
+            listOf(
+                exifPhoto.uri to PhotoMapLocationCache.CachedLocation(
+                    point = GeoPoint(22.5448, 88.3426),
+                    source = PhotoMapLocationCache.SOURCE_EXIF
+                ),
+                unconfirmedPhoto.uri to PhotoMapLocationCache.CachedLocation(
+                    point = GeoPoint(22.5449, 88.3427),
+                    source = "estimated_ai_temporal",
+                    accuracyMeters = 35.0
+                ),
+                confirmedPhoto.uri to PhotoMapLocationCache.CachedLocation(
+                    point = GeoPoint(22.5450, 88.3428),
+                    source = "user_confirmed_ai_temporal",
+                    accuracyMeters = 25.0
+                )
+            )
+        )
+        anchorStore.recordConfirmations(
+            listOf(
+                UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                    mediaUri = confirmedPhoto.uri,
+                    latitude = 22.5450,
+                    longitude = 88.3428,
+                    accuracyMeters = 25.0,
+                    placeName = "Victoria Memorial",
+                    sourceKey = "temporal",
+                    confirmedAtMillis = t0
+                )
+            )
+        )
+        PlaceLocationResolver.bindCachedUriToPlace(unconfirmedPhoto.uri, "Kolkata")
+        PlaceLocationResolver.bindCachedUriToPlace(confirmedPhoto.uri, "Kolkata")
+
+        // 1. Clear unconfirmed AI estimates: unconfirmed row becomes unlocated, EXIF & confirmed remain,
+        //    PlaceLocationResolver evicts unconfirmed URI, and auto-background estimation is disabled.
+        val unconfirmedCleared = AiLocationEstimationManager.clearUnconfirmedEstimates(context)
+        assertEquals(1, unconfirmedCleared)
+        assertFalse(AiLocationSettingsStore.isAutoBackgroundEstimationEnabled(context))
+        assertNull(cache.get(unconfirmedPhoto.uri))
+        val afterUnconfirmed = cache.loadAll()
+        assertTrue(afterUnconfirmed.containsKey(unconfirmedPhoto.uri))
+        assertNull(afterUnconfirmed[unconfirmedPhoto.uri]?.point)
+        assertNotNull(afterUnconfirmed[exifPhoto.uri]?.point)
+        assertNotNull(afterUnconfirmed[confirmedPhoto.uri]?.point)
+        assertNull(PlaceLocationResolver.getCachedPlace(unconfirmedPhoto.uri))
+        assertEquals("Kolkata", PlaceLocationResolver.getCachedPlace(confirmedPhoto.uri))
+
+        // Background Stage 2 must NOT re-estimate cleared photos automatically.
+        val autoRerun = AiLocationEstimationManager.runBackgroundOfflineEstimationStage(
+            context = context,
+            mediaItems = listOf(exifPhoto, unconfirmedPhoto, confirmedPhoto),
+            locationCache = cache
+        )
+        assertTrue(autoRerun.isEmpty())
+        assertNull(cache.get(unconfirmedPhoto.uri))
+
+        // 2. Clear ALL AI estimates: removes user_confirmed_ai_* + UserConfirmedAnchorStore + PlaceLocationResolver,
+        //    while preserving real EXIF GPS.
+        val allCleared = AiLocationEstimationManager.clearAllEstimates(context)
+        assertEquals(1, allCleared)
+        assertNull(cache.get(confirmedPhoto.uri))
+        assertNotNull(cache.get(exifPhoto.uri))
+        assertTrue(anchorStore.loadAllConfirmed().isEmpty())
+        assertNull(PlaceLocationResolver.getCachedPlace(confirmedPhoto.uri))
+        assertFalse(AiLocationSettingsStore.isAutoBackgroundEstimationEnabled(context))
     }
 }

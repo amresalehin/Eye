@@ -119,7 +119,23 @@ class UserConfirmedAnchorStore private constructor(context: Context) :
             } finally {
                 db.endTransaction()
             }
+            runCatching {
+                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            }
         } catch (_: Throwable) {}
+    }
+
+    @Synchronized
+    fun clearAllConfirmed(): Int {
+        var deleted = 0
+        try {
+            val db = writableDatabase
+            deleted = db.delete(TABLE_CONFIRMED, null, null)
+            runCatching {
+                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+            }
+        } catch (_: Throwable) {}
+        return deleted
     }
 
     fun recordRejection(

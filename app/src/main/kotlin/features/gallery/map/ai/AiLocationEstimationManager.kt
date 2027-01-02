@@ -23,6 +23,7 @@ import com.amresalehin.emre.metadata.UnifiedMetadataStore
 import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -166,6 +167,7 @@ object AiLocationEstimationManager {
                     allMedia = allMedia
                 )
                 if (result != null) {
+                    ensureActive()
                     var cacheUpdated = false
                     runCatching {
                         val cache = PhotoMapLocationCache.getInstance(appCtx)
@@ -332,6 +334,7 @@ object AiLocationEstimationManager {
                 suppressRadiusMeters = maxOf(UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS, estimate.cep95Meters)
             )
             PhotoMapLocationCache.getInstance(appCtx).deleteBatch(listOf(mediaUri))
+            PlaceLocationResolver.removeUris(listOf(mediaUri))
             PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
             _singleStates.update { it - mediaUri }
             _batchState.update { state ->
@@ -405,6 +408,7 @@ object AiLocationEstimationManager {
                 )
             }
             cache.deleteBatch(listOf(mediaUri))
+            PlaceLocationResolver.removeUris(listOf(mediaUri))
             PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
             _singleStates.update { it - mediaUri }
             _batchState.update { state ->
@@ -486,32 +490,33 @@ object AiLocationEstimationManager {
     suspend fun clearUnconfirmedEstimates(context: Context): Int = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         lastAppContext = appCtx
-        // Stop any active estimation/apply/background indexing pass so nothing writes back after clear
+        // Persist auto-background suppression BEFORE cancelling/clearing so Stage 2 never auto-reruns
+        AiLocationSettingsStore.setAutoBackgroundEstimationEnabled(appCtx, false)
+        // Stop AND await all active estimation/apply/background jobs so nothing writes back after clear
         batchRunSeq.incrementAndGet()
         applyRunSeq.incrementAndGet()
-        batchJob?.cancel()
+        val activeBatch = batchJob
         batchJob = null
-        applyJob?.cancel()
+        val activeApply = applyJob
         applyJob = null
-        singleJobs.values.forEach { it.cancel() }
+        val activeSingles = singleJobs.values.toList()
         singleJobs.clear()
-        PhotoMapBackgroundIndexer.cancelIndexing()
+        activeBatch?.cancelAndJoin()
+        activeApply?.cancelAndJoin()
+        activeSingles.forEach { it.cancelAndJoin() }
+        PhotoMapBackgroundIndexer.cancelIndexingAndJoin()
         AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
 
         val cache = PhotoMapLocationCache.getInstance(appCtx)
         val inMemoryUris = _batchState.value.estimates.map { it.mediaUri }.toSet()
-        val estimatedUris = cache.loadAll()
-            .filterValues { it.isUnconfirmedAiEstimated }
-            .keys
-        if (estimatedUris.isNotEmpty()) {
-            cache.deleteBatch(estimatedUris)
-        }
+        val estimatedUris = cache.clearAiEstimatedEntries(includeUserConfirmed = false)
         val clearedUris = estimatedUris + inMemoryUris
+        PlaceLocationResolver.removeUris(clearedUris)
         PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
         _singleStates.update { states -> states - clearedUris }
         _batchState.update {
             AiLocationBatchState(
-                options = it.options,
+                options = it.options.copy(enableAutoBackgroundEstimation = false),
                 statusMessage = if (clearedUris.isNotEmpty()) {
                     "Cleared ${clearedUris.size} unconfirmed AI estimate${if (clearedUris.size == 1) "" else "s"}"
                 } else {
@@ -672,6 +677,7 @@ object AiLocationEstimationManager {
         if (rejectedUris.isNotEmpty()) {
             cache.deleteBatch(rejectedUris)
             anchorStore.deleteConfirmed(rejectedUris)
+            PlaceLocationResolver.removeUris(rejectedUris)
             PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
             _singleStates.update { it - rejectedUris }
             _batchState.update { state ->
@@ -708,6 +714,7 @@ object AiLocationEstimationManager {
         }
         if (dismissedUris.isNotEmpty()) {
             anchorStore.deleteConfirmed(dismissedUris)
+            PlaceLocationResolver.removeUris(dismissedUris)
             PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
             _singleStates.update { it - dismissedUris }
             _batchState.update { state ->
@@ -723,43 +730,45 @@ object AiLocationEstimationManager {
     suspend fun clearAllEstimates(context: Context): Int = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         lastAppContext = appCtx
+        // Persist auto-background suppression BEFORE cancelling/clearing so Stage 2 never auto-reruns
+        AiLocationSettingsStore.setAutoBackgroundEstimationEnabled(appCtx, false)
+        // Stop AND await all active estimation/apply/background jobs so nothing writes back after clear
         batchRunSeq.incrementAndGet()
         applyRunSeq.incrementAndGet()
-        batchJob?.cancel()
+        val activeBatch = batchJob
         batchJob = null
-        applyJob?.cancel()
+        val activeApply = applyJob
         applyJob = null
-        singleJobs.values.forEach { it.cancel() }
+        val activeSingles = singleJobs.values.toList()
         singleJobs.clear()
-        PhotoMapBackgroundIndexer.cancelIndexing()
+        activeBatch?.cancelAndJoin()
+        activeApply?.cancelAndJoin()
+        activeSingles.forEach { it.cancelAndJoin() }
+        PhotoMapBackgroundIndexer.cancelIndexingAndJoin()
         AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
 
         val cache = PhotoMapLocationCache.getInstance(appCtx)
         val anchorStore = UserConfirmedAnchorStore.getInstance(appCtx)
         val inMemoryUris = _batchState.value.estimates.map { it.mediaUri }.toSet()
-        val cachedAiUris = cache.loadAll()
-            .filterValues { it.isAiEstimated }
-            .keys
-        val clearedUris = cachedAiUris + inMemoryUris
-        if (cachedAiUris.isNotEmpty()) {
-            cache.deleteBatch(cachedAiUris)
-        }
-        if (clearedUris.isNotEmpty()) {
-            anchorStore.deleteConfirmed(clearedUris)
-        }
+        val confirmedAnchorUris = anchorStore.loadAllConfirmed().mapTo(HashSet()) { it.mediaUri }
+        val cachedAiUris = cache.clearAiEstimatedEntries(includeUserConfirmed = true)
+        val clearedAnchorCount = anchorStore.clearAllConfirmed()
+        val clearedUris = cachedAiUris + inMemoryUris + confirmedAnchorUris
+        PlaceLocationResolver.removeUris(clearedUris)
         PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
         _singleStates.update { states -> states - clearedUris }
+        val totalCleared = maxOf(clearedUris.size, clearedAnchorCount)
         _batchState.update {
             AiLocationBatchState(
-                options = it.options,
-                statusMessage = if (clearedUris.isNotEmpty()) {
-                    "Cleared ${clearedUris.size} AI estimate${if (clearedUris.size == 1) "" else "s"}"
+                options = it.options.copy(enableAutoBackgroundEstimation = false),
+                statusMessage = if (totalCleared > 0) {
+                    "Cleared $totalCleared AI estimate${if (totalCleared == 1) "" else "s"}"
                 } else {
                     "No AI estimates to clear"
                 }
             )
         }
-        clearedUris.size
+        totalCleared
     }
 
     fun clearResults(context: Context? = null) {
@@ -1178,6 +1187,7 @@ object AiLocationEstimationManager {
     ): Map<String, GeoPoint> {
         if (mediaItems.isEmpty()) return emptyMap()
         val appCtx = context.applicationContext
+        if (!AiLocationSettingsStore.isAutoBackgroundEstimationEnabled(appCtx)) return emptyMap()
         val cachedLocations = locationCache.loadAll()
         val unlocated = mediaItems.filter { item ->
             val pt = cachedLocations[item.uri]?.point
@@ -1297,6 +1307,10 @@ object AiLocationEstimationManager {
                             }
                         }
                         if (flushList != null) {
+                            coroutineContext.ensureActive()
+                            if (!AiLocationSettingsStore.isAutoBackgroundEstimationEnabled(appCtx)) {
+                                throw CancellationException("Background AI location estimation disabled")
+                            }
                             locationCache.saveBatch(flushList)
                             yield()
                         }
@@ -1305,7 +1319,10 @@ object AiLocationEstimationManager {
             }.awaitAll()
         }
         if (pendingBatch.isNotEmpty()) {
-            locationCache.saveBatch(pendingBatch)
+            coroutineContext.ensureActive()
+            if (AiLocationSettingsStore.isAutoBackgroundEstimationEnabled(appCtx)) {
+                locationCache.saveBatch(pendingBatch)
+            }
             pendingBatch.clear()
         }
         return HashMap(newlySaved)
@@ -1628,6 +1645,7 @@ object AiLocationEstimationManager {
                                         }
                                     }
                                     if (flushChunk != null) {
+                                        if (!isActive || batchRunSeq.get() != runToken) throw CancellationException()
                                         runCatching {
                                             batchCache.saveBatch(flushChunk!!)
                                             wroteAnyToCache = true
@@ -1677,6 +1695,7 @@ object AiLocationEstimationManager {
                     }
                 }
                 if (remainingWrites != null) {
+                    if (batchRunSeq.get() != runToken) throw CancellationException()
                     runCatching {
                         batchCache.saveBatch(remainingWrites)
                         wroteAnyToCache = true

@@ -262,7 +262,8 @@ data class AiLocationEstimationOptions(
     val enablePhysicsVerification: Boolean = true,
     val strictPrecisionMode: Boolean = false,
     val minConfidenceToKeep: Float = 0.35f,
-    val allowFileTimeFallback: Boolean = true
+    val allowFileTimeFallback: Boolean = true,
+    val enableAutoBackgroundEstimation: Boolean = true
 )
 
 /**
@@ -291,7 +292,8 @@ object AiLocationSettingsStore {
             enablePhysicsVerification = prefs.getBoolean("enable_physics_verification", d.enablePhysicsVerification),
             strictPrecisionMode = prefs.getBoolean("strict_precision_mode", d.strictPrecisionMode),
             minConfidenceToKeep = prefs.getFloat("min_confidence_to_keep", d.minConfidenceToKeep).coerceIn(0.15f, 0.90f),
-            allowFileTimeFallback = prefs.getBoolean("allow_file_time_fallback", d.allowFileTimeFallback)
+            allowFileTimeFallback = prefs.getBoolean("allow_file_time_fallback", d.allowFileTimeFallback),
+            enableAutoBackgroundEstimation = prefs.getBoolean("enable_auto_background_estimation", d.enableAutoBackgroundEstimation)
         )
     }
 
@@ -314,7 +316,18 @@ object AiLocationSettingsStore {
             .putBoolean("strict_precision_mode", options.strictPrecisionMode)
             .putFloat("min_confidence_to_keep", options.minConfidenceToKeep.coerceIn(0.15f, 0.90f))
             .putBoolean("allow_file_time_fallback", options.allowFileTimeFallback)
+            .putBoolean("enable_auto_background_estimation", options.enableAutoBackgroundEstimation)
             .apply()
+    }
+
+    fun isAutoBackgroundEstimationEnabled(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean("enable_auto_background_estimation", true)
+    }
+
+    fun setAutoBackgroundEstimationEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("enable_auto_background_estimation", enabled).commit()
     }
 
     fun loadApplyTargetKey(context: Context): String {

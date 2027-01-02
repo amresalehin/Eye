@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -58,6 +59,18 @@ object PhotoMapBackgroundIndexer {
                 if (prev.isIndexing) prev.copy(isIndexing = false, version = prev.version + 1L) else prev
             }
         }
+    }
+
+    suspend fun cancelIndexingAndJoin() {
+        val jobToJoin: Job? = synchronized(lock) {
+            val active = indexingJob
+            indexingJob = null
+            _snapshot.update { prev ->
+                if (prev.isIndexing) prev.copy(isIndexing = false, version = prev.version + 1L) else prev
+            }
+            active
+        }
+        jobToJoin?.cancelAndJoin()
     }
 
     fun resetForRestore() {
@@ -248,14 +261,19 @@ object PhotoMapBackgroundIndexer {
                 }
 
                 // Stage 2: Strictly offline, Grade A/A+ verified AI location estimation pass
+                // Skipped when automatic background AI estimation has been disabled (e.g. after user clear/reset).
                 ensureActive()
-                val newlyEstimated = runCatching {
-                    AiLocationEstimationManager.runBackgroundOfflineEstimationStage(
-                        context = appContext,
-                        mediaItems = media,
-                        locationCache = locationCache
-                    )
-                }.getOrDefault(emptyMap())
+                val newlyEstimated = if (AiLocationSettingsStore.isAutoBackgroundEstimationEnabled(appContext)) {
+                    runCatching {
+                        AiLocationEstimationManager.runBackgroundOfflineEstimationStage(
+                            context = appContext,
+                            mediaItems = media,
+                            locationCache = locationCache
+                        )
+                    }.getOrDefault(emptyMap())
+                } else {
+                    emptyMap()
+                }
 
                 if (newlyEstimated.isNotEmpty()) {
                     for ((uri, pt) in newlyEstimated) {

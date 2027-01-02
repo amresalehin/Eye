@@ -6,7 +6,9 @@ import android.webkit.WebStorage
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
 import com.amresalehin.emre.backup.AiBackupManager
+import com.amresalehin.emre.gallery.map.AiLocationEstimationManager
 import com.amresalehin.emre.gallery.map.PhotoMapBackgroundIndexer
+import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -186,7 +188,10 @@ internal object AppStorageCategoryCleaner {
         runCatching { MediaCatalogDatabase.clearPersistedCatalog(context) }
         runCatching { ExifMetadataCache.clearIfPresent(context) }
         runCatching { com.amresalehin.emre.metadata.UnifiedMetadataStore.clearIfPresent(context) }
+        runCatching { AiLocationEstimationManager.cancelBatch(context) }
+        runCatching { PhotoMapBackgroundIndexer.cancelIndexing() }
         runCatching { PhotoMapLocationCache.clearIfPresent(context) }
+        runCatching { PlaceLocationResolver.clearInMemoryCache() }
         runCatching { PhotoMapBackgroundIndexer.resetForRestore() }
 
         val after = AppStorageInspector.measureMetadataCaches(context)

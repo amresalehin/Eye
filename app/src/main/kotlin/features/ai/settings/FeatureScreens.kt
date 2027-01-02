@@ -3052,6 +3052,12 @@ internal fun AiLocationScreen(
                 )
                 AiCardDivider()
                 AiSwitchRow(
+                    title = "Auto Background Estimation",
+                    checked = options.enableAutoBackgroundEstimation,
+                    onCheckedChange = { enabled -> update { it.copy(enableAutoBackgroundEstimation = enabled) } }
+                )
+                AiCardDivider()
+                AiSwitchRow(
                     title = "Calendar Cross-Check",
                     checked = options.enableCalendarCrossCheck,
                     onCheckedChange = { enabled -> update { it.copy(enableCalendarCrossCheck = enabled) } }

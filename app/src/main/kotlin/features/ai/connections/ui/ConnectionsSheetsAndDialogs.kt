@@ -283,9 +283,14 @@ internal fun VisualTypedManualLinkDialog(
 internal fun VisualGraphTuneSheet(
     linkFilter: VisualLinkFilter,
     displayOptions: VisualGraphDisplayOptions,
+    suggestedCount: Int,
+    pinnedCount: Int,
     onSelectLinkFilter: (VisualLinkFilter) -> Unit,
     onUpdateDisplayOptions: ((VisualGraphDisplayOptions) -> VisualGraphDisplayOptions) -> Unit,
     onSetDisplayOptions: (VisualGraphDisplayOptions) -> Unit,
+    onOpenSuggestions: () -> Unit,
+    onRelayoutOrResetPins: () -> Unit,
+    onAskGraph: () -> Unit,
     onDiscover: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -322,7 +327,7 @@ internal fun VisualGraphTuneSheet(
                     onClick = {
                         onSetDisplayOptions(
                             if (displayOptions.isAllVisible) VisualGraphDisplayOptions.MINIMAL
-                            else VisualGraphDisplayOptions()
+                            else VisualGraphDisplayOptions.ALL
                         )
                     }
                 )
@@ -430,17 +435,55 @@ internal fun VisualGraphTuneSheet(
                 }
             }
 
-            Row(
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.End
+                    .padding(bottom = 8.dp)
             ) {
-                VisualChoicePill(
-                    label = "Discover",
-                    selected = true,
-                    onClick = onDiscover
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Actions",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        VisualChoicePill(
+                            label = if (suggestedCount > 0) "Suggested · $suggestedCount" else "Suggested",
+                            selected = suggestedCount > 0,
+                            filledUnselected = true,
+                            onClick = onOpenSuggestions
+                        )
+                        VisualChoicePill(
+                            label = if (pinnedCount > 0) "Reset pins ($pinnedCount)" else "Relayout",
+                            selected = false,
+                            filledUnselected = true,
+                            onClick = onRelayoutOrResetPins
+                        )
+                        VisualChoicePill(
+                            label = "Ask Graph",
+                            selected = false,
+                            filledUnselected = true,
+                            onClick = onAskGraph
+                        )
+                        VisualChoicePill(
+                            label = "Discover",
+                            selected = true,
+                            onClick = onDiscover
+                        )
+                    }
+                }
             }
         }
     }

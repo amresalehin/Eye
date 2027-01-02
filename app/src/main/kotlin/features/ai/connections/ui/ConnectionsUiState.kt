@@ -9,11 +9,11 @@ enum class VisualViewMode(val label: String) {
 data class VisualGraphDisplayOptions(
     val showLabels: Boolean = true,
     val showEdges: Boolean = true,
-    val showEdgeLabels: Boolean = true,
+    val showEdgeLabels: Boolean = false,
     val showClusters: Boolean = true,
     val showThumbnails: Boolean = true,
-    val showGrid: Boolean = true,
-    val showMiniMap: Boolean = true,
+    val showGrid: Boolean = false,
+    val showMiniMap: Boolean = false,
     val showFilters: Boolean = true
 ) {
     val isAllVisible: Boolean
@@ -21,6 +21,17 @@ data class VisualGraphDisplayOptions(
             showThumbnails && showGrid && showMiniMap && showFilters
 
     companion object {
+        val ALL = VisualGraphDisplayOptions(
+            showLabels = true,
+            showEdges = true,
+            showEdgeLabels = true,
+            showClusters = true,
+            showThumbnails = true,
+            showGrid = true,
+            showMiniMap = true,
+            showFilters = true
+        )
+
         val MINIMAL = VisualGraphDisplayOptions(
             showLabels = true,
             showEdges = true,
@@ -100,7 +111,7 @@ data class VisualGraphUiState(
     val selectedNodeInsight: String? = null,
     val isGeneratingNodeInsight: Boolean = false,
     val displayOptions: VisualGraphDisplayOptions = VisualGraphDisplayOptions(),
-    val showEdgeLabels: Boolean = true,
+    val showEdgeLabels: Boolean = false,
     val cameraFocus: VisualGraphCameraFocus? = null,
     val sortedListNodes: List<VisualGraphNode> = emptyList(),
     val timelineBuckets: List<VisualTimelineBucket> = emptyList(),

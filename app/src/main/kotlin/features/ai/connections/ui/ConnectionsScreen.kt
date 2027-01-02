@@ -509,52 +509,11 @@ fun ConnectionsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
 
-                // Compact Suggested badge pill only when pending suggestions exist
-                if (uiState.viewMode == VisualViewMode.GRAPH &&
-                    displayOptions.showFilters &&
-                    uiState.suggestedLinks.isNotEmpty() &&
-                    !searchExpanded
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Surface(
-                            onClick = { showSuggestionsSheet = true },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                            shadowElevation = 4.dp
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "${uiState.suggestedLinks.size} Suggested",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-
                 // Outlined Row of Choice Pills: 100% Emergent Community Clusters, Discovered Types & Folders (zero hardcoded enum filters)
                 val hasEmergentFilters = uiState.availableClusters.size > 1 ||
                     uiState.availableKindLabels.isNotEmpty() ||
                     uiState.availableFolders.isNotEmpty()
-                if (displayOptions.showFilters && hasEmergentFilters) {
+                if (displayOptions.showFilters && hasEmergentFilters && !searchExpanded && selectedNode == null) {
                     val isAllSelected = uiState.enabledKinds.isEmpty() &&
                         uiState.selectedClusterId == null &&
                         uiState.selectedKindLabel == null &&
@@ -652,76 +611,30 @@ fun ConnectionsScreen(
                 }
             }
 
-            // Minimal Floating Right Controls (Outlined Icons Only)
-            if (uiState.viewMode == VisualViewMode.GRAPH && uiState.nodes.isNotEmpty()) {
+            // Minimal Floating Controls (Tune + Fit only; secondary actions live in Display sheet)
+            if (uiState.viewMode == VisualViewMode.GRAPH && uiState.nodes.isNotEmpty() && selectedNode == null) {
                 Column(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp),
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     VisualControlButton(
                         icon = Icons.Outlined.Tune,
-                        contentDescription = "Display & Layout",
+                        contentDescription = "Display & Actions",
                         onClick = { showTuneSheet = true }
-                    )
-                    VisualControlButton(
-                        icon = Icons.Outlined.Star,
-                        contentDescription = "Suggested Links",
-                        onClick = {
-                            if (uiState.suggestedLinks.isEmpty() && !uiState.isDiscoveringLinks) {
-                                viewModel.runIntelligentDiscovery()
-                            }
-                            showSuggestionsSheet = true
-                        }
                     )
                     VisualControlButton(
                         icon = Icons.Outlined.Fullscreen,
                         contentDescription = "Fit graph",
                         onClick = { fitToBounds(animated = true) }
                     )
-                    VisualControlButton(
-                        icon = Icons.Outlined.Add,
-                        contentDescription = "Zoom in",
-                        onClick = {
-                            val nextZoom = (camZoom * 1.35f).coerceIn(VISUAL_MIN_ZOOM, VISUAL_MAX_ZOOM)
-                            animateCameraTo(camX, camY, nextZoom, animated = true, durationMs = 180)
-                        }
-                    )
-                    VisualControlButton(
-                        icon = Icons.Outlined.FullscreenExit,
-                        contentDescription = "Zoom out",
-                        onClick = {
-                            val nextZoom = (camZoom / 1.35f).coerceIn(VISUAL_MIN_ZOOM, VISUAL_MAX_ZOOM)
-                            animateCameraTo(camX, camY, nextZoom, animated = true, durationMs = 180)
-                        }
-                    )
-                    VisualControlButton(
-                        icon = Icons.Outlined.Refresh,
-                        contentDescription = if (uiState.pinnedCount > 0) "Reset layout & pins" else "Relayout",
-                        onClick = {
-                            if (uiState.pinnedCount > 0) viewModel.clearAllPins() else viewModel.relayout()
-                        }
-                    )
-                    VisualControlButton(
-                        icon = Icons.Outlined.AutoAwesome,
-                        contentDescription = "Ask Graph",
-                        onClick = {
-                            val prompt = viewModel.buildGlobalAskEmrePrompt()
-                            if (!prompt.isNullOrBlank()) {
-                                runCatching {
-                                    context.startActivity(
-                                        AskEmreIntent.create(context, initialPrompt = prompt, autoSend = false)
-                                    )
-                                }
-                            }
-                        }
-                    )
                 }
             }
 
-            // Compact Monochrome Wireframe Mini-Map (toggleable, batched drawPoints)
+            // Compact Monochrome Wireframe Mini-Map (off by default, toggleable in Display sheet)
             if (uiState.viewMode == VisualViewMode.GRAPH &&
                 displayOptions.showMiniMap &&
                 uiState.nodes.size >= 8 &&
@@ -738,9 +651,9 @@ fun ConnectionsScreen(
                     camZoomProvider = { camZoom },
                     onTapFit = { fitToBounds(animated = true) },
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
+                        .align(Alignment.BottomStart)
                         .navigationBarsPadding()
-                        .padding(end = 16.dp, bottom = 92.dp)
+                        .padding(start = 16.dp, bottom = 92.dp)
                 )
             }
 
@@ -876,9 +789,33 @@ fun ConnectionsScreen(
         VisualGraphTuneSheet(
             linkFilter = uiState.linkFilter,
             displayOptions = displayOptions,
+            suggestedCount = uiState.suggestedLinks.size,
+            pinnedCount = uiState.pinnedCount,
             onSelectLinkFilter = { viewModel.setLinkFilter(it) },
             onUpdateDisplayOptions = { viewModel.updateDisplayOptions(it) },
             onSetDisplayOptions = { viewModel.setDisplayOptions(it) },
+            onOpenSuggestions = {
+                showTuneSheet = false
+                if (uiState.suggestedLinks.isEmpty() && !uiState.isDiscoveringLinks) {
+                    viewModel.runIntelligentDiscovery()
+                }
+                showSuggestionsSheet = true
+            },
+            onRelayoutOrResetPins = {
+                showTuneSheet = false
+                if (uiState.pinnedCount > 0) viewModel.clearAllPins() else viewModel.relayout()
+            },
+            onAskGraph = {
+                showTuneSheet = false
+                val prompt = viewModel.buildGlobalAskEmrePrompt()
+                if (!prompt.isNullOrBlank()) {
+                    runCatching {
+                        context.startActivity(
+                            AskEmreIntent.create(context, initialPrompt = prompt, autoSend = false)
+                        )
+                    }
+                }
+            },
             onDiscover = {
                 showTuneSheet = false
                 viewModel.runIntelligentDiscovery()

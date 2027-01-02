@@ -17,16 +17,19 @@ internal object ConnectionsGraphProjection {
     private const val KEY_SHOW_MINIMAP = "show_minimap"
     private const val KEY_SHOW_FILTERS = "show_filters"
 
-    fun loadDisplayOptions(prefs: SharedPreferences): VisualGraphDisplayOptions = VisualGraphDisplayOptions(
-        showLabels = prefs.getBoolean(KEY_SHOW_LABELS, true),
-        showEdges = prefs.getBoolean(KEY_SHOW_EDGES, true),
-        showEdgeLabels = prefs.getBoolean(KEY_SHOW_EDGE_LABELS, true),
-        showClusters = prefs.getBoolean(KEY_SHOW_CLUSTERS, true),
-        showThumbnails = prefs.getBoolean(KEY_SHOW_THUMBNAILS, true),
-        showGrid = prefs.getBoolean(KEY_SHOW_GRID, true),
-        showMiniMap = prefs.getBoolean(KEY_SHOW_MINIMAP, true),
-        showFilters = prefs.getBoolean(KEY_SHOW_FILTERS, true)
-    )
+    fun loadDisplayOptions(prefs: SharedPreferences): VisualGraphDisplayOptions {
+        val defaults = VisualGraphDisplayOptions()
+        return VisualGraphDisplayOptions(
+            showLabels = prefs.getBoolean(KEY_SHOW_LABELS, defaults.showLabels),
+            showEdges = prefs.getBoolean(KEY_SHOW_EDGES, defaults.showEdges),
+            showEdgeLabels = prefs.getBoolean(KEY_SHOW_EDGE_LABELS, defaults.showEdgeLabels),
+            showClusters = prefs.getBoolean(KEY_SHOW_CLUSTERS, defaults.showClusters),
+            showThumbnails = prefs.getBoolean(KEY_SHOW_THUMBNAILS, defaults.showThumbnails),
+            showGrid = prefs.getBoolean(KEY_SHOW_GRID, defaults.showGrid),
+            showMiniMap = prefs.getBoolean(KEY_SHOW_MINIMAP, defaults.showMiniMap),
+            showFilters = prefs.getBoolean(KEY_SHOW_FILTERS, defaults.showFilters)
+        )
+    }
 
     fun persistDisplayOptions(prefs: SharedPreferences, opts: VisualGraphDisplayOptions) {
         prefs.edit()

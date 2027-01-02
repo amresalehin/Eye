@@ -104,6 +104,24 @@ class UserConfirmedAnchorStore private constructor(context: Context) :
         } catch (_: Throwable) {}
     }
 
+    fun deleteConfirmed(uris: Collection<String>) {
+        if (uris.isEmpty()) return
+        val distinct = uris.distinct()
+        try {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                distinct.chunked(500).forEach { chunk ->
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    db.delete(TABLE_CONFIRMED, "media_uri IN ($placeholders)", chunk.toTypedArray())
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (_: Throwable) {}
+    }
+
     fun recordRejection(
         mediaUri: String,
         latitude: Double,

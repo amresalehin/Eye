@@ -522,6 +522,246 @@ object AiLocationEstimationManager {
         clearedUris.size
     }
 
+    /**
+     * Truly clears all AI-estimated locations — both unconfirmed (`estimated_ai_*`) and
+     * map-only / user-confirmed AI estimates (`user_confirmed_ai_*`) — from
+     * [PhotoMapLocationCache] and [UserConfirmedAnchorStore], while preserving real EXIF GPS
+     * and Timeline-imported coordinates.
+     */
+    /**
+     * Confirms one or more selected AI-estimated URIs (from either the live batch or cached
+     * `estimated_ai_*` / `user_confirmed_ai_*` entries) as ground-truth anchors.
+     */
+    suspend fun confirmEstimatesByUris(
+        context: Context,
+        mediaUris: Collection<String>
+    ): Int = withContext(Dispatchers.IO) {
+        val targetUris = mediaUris.toSet()
+        if (targetUris.isEmpty()) return@withContext 0
+        val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        val now = System.currentTimeMillis()
+        val cache = PhotoMapLocationCache.getInstance(appCtx)
+        val batchByUri = _batchState.value.estimates.associateBy { it.mediaUri }
+
+        val cacheEntries = ArrayList<Pair<String, PhotoMapLocationCache.CachedLocation>>(targetUris.size)
+        val anchorRecords = ArrayList<UserConfirmedAnchorStore.ConfirmedAnchorRecord>(targetUris.size)
+        val confirmedUris = HashSet<String>(targetUris.size)
+
+        for (uri in targetUris) {
+            val est = batchByUri[uri]
+            if (est != null) {
+                cacheEntries.add(
+                    uri to PhotoMapLocationCache.CachedLocation(
+                        point = GeoPoint(est.latitude, est.longitude),
+                        source = "user_confirmed_ai_${est.primarySource.storageKey}",
+                        accuracyMeters = est.cep50Meters
+                    )
+                )
+                anchorRecords.add(
+                    UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                        mediaUri = uri,
+                        latitude = est.latitude,
+                        longitude = est.longitude,
+                        accuracyMeters = est.cep50Meters,
+                        placeName = est.placeName,
+                        sourceKey = est.primarySource.storageKey,
+                        confirmedAtMillis = now
+                    )
+                )
+                confirmedUris.add(uri)
+            } else {
+                val existing = cache.get(uri)
+                val pt = existing?.point
+                if (pt != null && existing.isAiEstimated) {
+                    val acc = existing.accuracyMeters ?: 50.0
+                    cacheEntries.add(
+                        uri to PhotoMapLocationCache.CachedLocation(
+                            point = pt,
+                            source = if (existing.source.startsWith("user_confirmed_ai_")) {
+                                existing.source
+                            } else {
+                                "user_confirmed_ai_cached"
+                            },
+                            accuracyMeters = acc
+                        )
+                    )
+                    anchorRecords.add(
+                        UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                            mediaUri = uri,
+                            latitude = pt.latitude,
+                            longitude = pt.longitude,
+                            accuracyMeters = acc,
+                            placeName = null,
+                            sourceKey = "cached_ai",
+                            confirmedAtMillis = now
+                        )
+                    )
+                    confirmedUris.add(uri)
+                }
+            }
+        }
+
+        if (cacheEntries.isNotEmpty()) {
+            cache.saveBatch(cacheEntries)
+        }
+        if (anchorRecords.isNotEmpty()) {
+            UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(anchorRecords)
+        }
+        if (confirmedUris.isNotEmpty()) {
+            PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
+            _batchState.update { state ->
+                state.copy(
+                    estimates = state.estimates.filterNot { it.mediaUri in confirmedUris },
+                    statusMessage = "Confirmed ${confirmedUris.size} AI estimate${if (confirmedUris.size == 1) "" else "s"}"
+                )
+            }
+        }
+        confirmedUris.size
+    }
+
+    /**
+     * Marks one or more selected AI-estimated URIs as wrong: records a rejection suppression
+     * radius in [UserConfirmedAnchorStore] so the coordinate won't be re-suggested, removes them
+     * from [PhotoMapLocationCache], and refreshes the map.
+     */
+    suspend fun rejectEstimatesByUris(
+        context: Context,
+        mediaUris: Collection<String>
+    ): Int = withContext(Dispatchers.IO) {
+        val targetUris = mediaUris.toSet()
+        if (targetUris.isEmpty()) return@withContext 0
+        val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        val cache = PhotoMapLocationCache.getInstance(appCtx)
+        val anchorStore = UserConfirmedAnchorStore.getInstance(appCtx)
+        val batchByUri = _batchState.value.estimates.associateBy { it.mediaUri }
+        val rejectedUris = HashSet<String>(targetUris.size)
+
+        for (uri in targetUris) {
+            val est = batchByUri[uri]
+            if (est != null) {
+                anchorStore.recordRejection(
+                    mediaUri = uri,
+                    latitude = est.latitude,
+                    longitude = est.longitude,
+                    suppressRadiusMeters = maxOf(
+                        UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS,
+                        est.cep95Meters
+                    )
+                )
+                rejectedUris.add(uri)
+            } else {
+                val existing = cache.get(uri)
+                val pt = existing?.point
+                if (pt != null && existing.isAiEstimated) {
+                    anchorStore.recordRejection(
+                        mediaUri = uri,
+                        latitude = pt.latitude,
+                        longitude = pt.longitude,
+                        suppressRadiusMeters = maxOf(
+                            UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS,
+                            existing.accuracyMeters ?: 1_500.0
+                        )
+                    )
+                    rejectedUris.add(uri)
+                }
+            }
+        }
+
+        if (rejectedUris.isNotEmpty()) {
+            cache.deleteBatch(rejectedUris)
+            anchorStore.deleteConfirmed(rejectedUris)
+            PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
+            _singleStates.update { it - rejectedUris }
+            _batchState.update { state ->
+                state.copy(
+                    estimates = state.estimates.filterNot { it.mediaUri in rejectedUris },
+                    statusMessage = "Marked ${rejectedUris.size} AI estimate${if (rejectedUris.size == 1) "" else "s"} wrong"
+                )
+            }
+        }
+        rejectedUris.size
+    }
+
+    /**
+     * Dismisses/clears AI estimates for the selected URIs without recording a wrong-location
+     * suppression radius, so they can be re-estimated later.
+     */
+    suspend fun dismissEstimatesByUris(
+        context: Context,
+        mediaUris: Collection<String>
+    ): Int = withContext(Dispatchers.IO) {
+        val targetUris = mediaUris.toSet()
+        if (targetUris.isEmpty()) return@withContext 0
+        val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        val cache = PhotoMapLocationCache.getInstance(appCtx)
+        val anchorStore = UserConfirmedAnchorStore.getInstance(appCtx)
+        val batchUris = _batchState.value.estimates.mapTo(HashSet()) { it.mediaUri }
+        val aiCachedUris = targetUris.filterTo(HashSet()) { uri ->
+            cache.get(uri)?.isAiEstimated == true
+        }
+        val dismissedUris = aiCachedUris + (targetUris intersect batchUris)
+        if (aiCachedUris.isNotEmpty()) {
+            cache.deleteBatch(aiCachedUris)
+        }
+        if (dismissedUris.isNotEmpty()) {
+            anchorStore.deleteConfirmed(dismissedUris)
+            PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
+            _singleStates.update { it - dismissedUris }
+            _batchState.update { state ->
+                state.copy(
+                    estimates = state.estimates.filterNot { it.mediaUri in dismissedUris },
+                    statusMessage = "Dismissed ${dismissedUris.size} AI estimate${if (dismissedUris.size == 1) "" else "s"}"
+                )
+            }
+        }
+        dismissedUris.size
+    }
+
+    suspend fun clearAllEstimates(context: Context): Int = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        lastAppContext = appCtx
+        batchRunSeq.incrementAndGet()
+        applyRunSeq.incrementAndGet()
+        batchJob?.cancel()
+        batchJob = null
+        applyJob?.cancel()
+        applyJob = null
+        singleJobs.values.forEach { it.cancel() }
+        singleJobs.clear()
+        PhotoMapBackgroundIndexer.cancelIndexing()
+        AppNotifications.safeCancel(appCtx, AppNotifications.AI_LOCATION_NOTIFICATION_ID)
+
+        val cache = PhotoMapLocationCache.getInstance(appCtx)
+        val anchorStore = UserConfirmedAnchorStore.getInstance(appCtx)
+        val inMemoryUris = _batchState.value.estimates.map { it.mediaUri }.toSet()
+        val cachedAiUris = cache.loadAll()
+            .filterValues { it.isAiEstimated }
+            .keys
+        val clearedUris = cachedAiUris + inMemoryUris
+        if (cachedAiUris.isNotEmpty()) {
+            cache.deleteBatch(cachedAiUris)
+        }
+        if (clearedUris.isNotEmpty()) {
+            anchorStore.deleteConfirmed(clearedUris)
+        }
+        PhotoMapBackgroundIndexer.refreshFromCacheNow(appCtx)
+        _singleStates.update { states -> states - clearedUris }
+        _batchState.update {
+            AiLocationBatchState(
+                options = it.options,
+                statusMessage = if (clearedUris.isNotEmpty()) {
+                    "Cleared ${clearedUris.size} AI estimate${if (clearedUris.size == 1) "" else "s"}"
+                } else {
+                    "No AI estimates to clear"
+                }
+            )
+        }
+        clearedUris.size
+    }
+
     fun clearResults(context: Context? = null) {
         batchRunSeq.incrementAndGet()
         applyRunSeq.incrementAndGet()

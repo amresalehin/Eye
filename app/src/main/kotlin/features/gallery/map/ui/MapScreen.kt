@@ -1350,10 +1350,24 @@ fun PhotoMapScreen(
         if (aiExcludedIds.isEmpty()) aiEstimatedLocatedMedia else aiEstimatedLocatedMedia.filterNot { it.first.uri in aiExcludedIds }
     }
     LaunchedEffect(selectedTab, mapRef, aiBatchState.isRunning) {
-        if (selectedTab == PhotoMapTab.AI_ESTIMATE && !aiBatchState.isRunning) {
+        if (selectedTab == PhotoMapTab.AI_ESTIMATE && !aiBatchState.isRunning && selectedMediaUris.isEmpty()) {
             val pts = visibleAiEstimatedMedia.map { it.second }
             if (pts.isNotEmpty()) {
                 mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
+            }
+        }
+    }
+    LaunchedEffect(selectedTab, selectedMediaUris, mapRef) {
+        if (selectedTab == PhotoMapTab.AI_ESTIMATE && selectedMediaUris.isNotEmpty()) {
+            val selectedPts = aiEstimatedLocatedMedia
+                .filter { it.first.uri in selectedMediaUris }
+                .map { it.second }
+            if (selectedPts.isNotEmpty()) {
+                if (drawerHeightFraction > 0.65f) {
+                    isDrawerExpanded = false
+                    drawerHeightFraction = 0.46f
+                }
+                mapRef?.let { map -> fitPointsToMap(map, selectedPts, animated = true) }
             }
         }
     }
@@ -1378,7 +1392,9 @@ fun PhotoMapScreen(
         displayedLocatedMedia,
         timelineEstimatedLocatedMedia,
         mapOnlyEstimatedMedia,
+        aiEstimatedLocatedMedia,
         visibleAiEstimatedMedia,
+        selectedMediaUris,
         showAiEstimatedOnMap,
         showTimelineEstimatedOnMap
     ) {
@@ -1387,7 +1403,13 @@ fun PhotoMapScreen(
                 if (showTimelineEstimatedOnMap) timelineEstimatedLocatedMedia else displayedLocatedMedia
             }
             selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> {
-                if (showAiEstimatedOnMap) visibleAiEstimatedMedia else emptyList()
+                if (selectedMediaUris.isNotEmpty()) {
+                    aiEstimatedLocatedMedia.filter { it.first.uri in selectedMediaUris }
+                } else if (showAiEstimatedOnMap) {
+                    visibleAiEstimatedMedia
+                } else {
+                    emptyList()
+                }
             }
             else -> {
                 if (!showAiEstimatedOnMap && !showTimelineEstimatedOnMap) {
@@ -2360,8 +2382,12 @@ fun PhotoMapScreen(
                             }
                         },
                         onOpenPhoto = onOpen,
+                        showAiEstimatedOnMap = showAiEstimatedOnMap,
+                        onToggleShowAiEstimated = { showAiEstimatedOnMap = !showAiEstimatedOnMap },
+                        onClearExcludedItems = { aiExcludedIds = emptySet() },
                         onRefreshMap = { viewModel.refreshFromCache() },
                         onShowOnMap = { explicitPoints ->
+                            showAiEstimatedOnMap = true
                             isDrawerExpanded = false
                             val pts = explicitPoints?.takeIf { it.isNotEmpty() } ?: visibleAiEstimatedMedia.map { it.second }
                             if (pts.isNotEmpty()) {
@@ -2485,34 +2511,98 @@ fun PhotoMapScreen(
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
         ) {
-            HomeSelectionToolbar(
-                onShare = {
-                    if (selectedItems.isNotEmpty()) {
-                        onShareSelected(selectedItems)
+            if (selectedTab == PhotoMapTab.AI_ESTIMATE) {
+                val allSelectedHidden = selectedMediaUris.isNotEmpty() && selectedMediaUris.all { it in aiExcludedIds }
+                AiEstimateSelectionToolbar(
+                    allSelectedHidden = allSelectedHidden,
+                    onConfirm = {
+                        val uris = selectedMediaUris
+                        selectedMediaUris = emptySet()
+                        coroutineScope.launch {
+                            val count = AiLocationEstimationManager.confirmEstimatesByUris(context, uris)
+                            viewModel.refreshFromCache()
+                            snackbarHostState.showSnackbar(
+                                message = if (count > 0) "Confirmed $count AI estimate${if (count == 1) "" else "s"}" else "No AI estimates to confirm",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    },
+                    onWrong = {
+                        val uris = selectedMediaUris
+                        selectedMediaUris = emptySet()
+                        aiExcludedIds = aiExcludedIds - uris
+                        coroutineScope.launch {
+                            val count = AiLocationEstimationManager.rejectEstimatesByUris(context, uris)
+                            viewModel.refreshFromCache()
+                            snackbarHostState.showSnackbar(
+                                message = if (count > 0) "Marked $count estimate${if (count == 1) "" else "s"} wrong" else "No AI estimates to mark wrong",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    },
+                    onDismissEstimate = {
+                        val uris = selectedMediaUris
+                        selectedMediaUris = emptySet()
+                        aiExcludedIds = aiExcludedIds - uris
+                        coroutineScope.launch {
+                            val count = AiLocationEstimationManager.dismissEstimatesByUris(context, uris)
+                            viewModel.refreshFromCache()
+                            snackbarHostState.showSnackbar(
+                                message = if (count > 0) "Dismissed $count AI estimate${if (count == 1) "" else "s"}" else "No AI estimates to dismiss",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    },
+                    onToggleHide = {
+                        val uris = selectedMediaUris
+                        aiExcludedIds = if (allSelectedHidden) {
+                            aiExcludedIds - uris
+                        } else {
+                            aiExcludedIds + uris
+                        }
+                        selectedMediaUris = emptySet()
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                message = if (allSelectedHidden) {
+                                    "Shown ${uris.size} estimate${if (uris.size == 1) "" else "s"} on map"
+                                } else {
+                                    "Hidden ${uris.size} estimate${if (uris.size == 1) "" else "s"} from map"
+                                },
+                                duration = SnackbarDuration.Short
+                            )
+                        }
                     }
-                },
-                onMoveToLocked = {
-                    val targets = selectedItems
-                    selectedMediaUris = emptySet()
-                    if (targets.isNotEmpty()) {
-                        onMoveSelectedToLocked(targets)
+                )
+            } else {
+                HomeSelectionToolbar(
+                    onShare = {
+                        if (selectedItems.isNotEmpty()) {
+                            onShareSelected(selectedItems)
+                        }
+                    },
+                    onMoveToLocked = {
+                        val targets = selectedItems
+                        selectedMediaUris = emptySet()
+                        if (targets.isNotEmpty()) {
+                            onMoveSelectedToLocked(targets)
+                        }
+                    },
+                    onMoveToBin = {
+                        val targets = selectedItems
+                        selectedMediaUris = emptySet()
+                        if (targets.isNotEmpty()) {
+                            onMoveSelectedToBin(targets)
+                        }
+                    },
+                    onAddToAlbum = {
+                        val targets = selectedItems
+                        selectedMediaUris = emptySet()
+                        if (targets.isNotEmpty()) {
+                            onAddSelectedToAlbum(targets)
+                        }
                     }
-                },
-                onMoveToBin = {
-                    val targets = selectedItems
-                    selectedMediaUris = emptySet()
-                    if (targets.isNotEmpty()) {
-                        onMoveSelectedToBin(targets)
-                    }
-                },
-                onAddToAlbum = {
-                    val targets = selectedItems
-                    selectedMediaUris = emptySet()
-                    if (targets.isNotEmpty()) {
-                        onAddSelectedToAlbum(targets)
-                    }
-                }
-            )
+                )
+            }
         }
 
 

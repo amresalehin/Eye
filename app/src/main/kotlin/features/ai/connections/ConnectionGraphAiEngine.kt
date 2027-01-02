@@ -293,7 +293,7 @@ object ConnectionGraphAiEngine {
             appendLine("Return ONLY a JSON array of up to $maxSemanticHits integer indices from the catalog below that are genuinely conceptually relevant to the query. Return [] if none.")
             catalog.forEachIndexed { idx, n ->
                 val desc = n.description.take(64).replace('\n', ' ')
-                append("[$idx] ${n.label} (${VisualKnowledgeGraphEngine.formatKindSingular(n.kind)})")
+                append("[$idx] ${n.label} (${VisualKnowledgeGraphEngine.formatNodeKindLabel(n)})")
                 if (desc.isNotBlank()) append(" — $desc")
                 appendLine()
             }
@@ -344,7 +344,7 @@ object ConnectionGraphAiEngine {
         for (c in clusters) {
             val members = nodesByComm[c.id].orEmpty().sortedByDescending { it.degree }
             val topMembers = members.take(10).joinToString(", ") {
-                "${it.label} (${VisualKnowledgeGraphEngine.formatKindSingular(it.kind)})"
+                "${it.label} (${VisualKnowledgeGraphEngine.formatNodeKindLabel(it)})"
             }
             val memberIds = members.map { it.id }.toHashSet()
             val sampleEdges = edges.asSequence()
@@ -448,7 +448,7 @@ object ConnectionGraphAiEngine {
         headerInstructions: String = GraphPromptSlot.NODE_INSIGHT.defaultUserInstructions
     ): String = buildString {
         appendLine(headerInstructions.trim())
-        append("Focused node: \"${focus.label}\" (${VisualKnowledgeGraphEngine.formatKindSingular(focus.kind)}, ${focus.degree} links)")
+        append("Focused node: \"${focus.label}\" (${VisualKnowledgeGraphEngine.formatNodeKindLabel(focus)}, ${focus.degree} links)")
         if (focus.description.isNotBlank()) {
             append("\nDescription: ${focus.description.take(180)}")
         }

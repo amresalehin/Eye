@@ -11,7 +11,7 @@ internal object ConnectionsCommunityEngine {
             .mapNotNull { node ->
                 val lbl = node.label.lowercase()
                 val desc = node.description.lowercase()
-                val kind = VisualKnowledgeGraphEngine.formatKindSingular(node.kind).lowercase()
+                val kind = VisualKnowledgeGraphEngine.formatNodeKindLabel(node).lowercase()
                 val folder = node.folderScope?.lowercase().orEmpty()
                 val score = when {
                     lbl == q -> 100
@@ -325,7 +325,7 @@ internal object ConnectionsCommunityEngine {
                 out.add(
                     VisualGraphCluster(
                         id = commId,
-                        label = rawLabel.take(22),
+                        label = rawLabel,
                         nodeCount = members.size,
                         centerX = cx,
                         centerY = cy,

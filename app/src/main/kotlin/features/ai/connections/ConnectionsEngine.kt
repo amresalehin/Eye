@@ -61,33 +61,11 @@ object VisualKnowledgeGraphEngine {
         GraphRelationType.SIMILAR_TO -> "similar to"
     }
 
-    fun formatKindLabel(kind: GraphNodeKind): String = when (kind) {
-        GraphNodeKind.PHOTO -> "Photos"
-        GraphNodeKind.NOTE -> "Notes"
-        GraphNodeKind.PERSON -> "People"
-        GraphNodeKind.LOCATION -> "Places"
-        GraphNodeKind.DATE -> "Dates"
-        GraphNodeKind.CAMERA -> "Cameras"
-        GraphNodeKind.EVENT -> "Events"
-        GraphNodeKind.CONCEPT -> "Concepts"
-        GraphNodeKind.TAG -> "Tags"
-        GraphNodeKind.WEB_CLIP -> "Web"
-        GraphNodeKind.FILE -> "Files"
-    }
+    fun formatKindLabel(kind: GraphNodeKind): String =
+        formatKindSingular(kind)
 
-    fun formatKindSingular(kind: GraphNodeKind): String = when (kind) {
-        GraphNodeKind.PHOTO -> "Photo"
-        GraphNodeKind.NOTE -> "Note"
-        GraphNodeKind.PERSON -> "Person"
-        GraphNodeKind.LOCATION -> "Place"
-        GraphNodeKind.DATE -> "Date"
-        GraphNodeKind.CAMERA -> "Camera"
-        GraphNodeKind.EVENT -> "Event"
-        GraphNodeKind.CONCEPT -> "Concept"
-        GraphNodeKind.TAG -> "Tag"
-        GraphNodeKind.WEB_CLIP -> "Web clip"
-        GraphNodeKind.FILE -> "File"
-    }
+    fun formatKindSingular(kind: GraphNodeKind): String =
+        kind.wire.replace('_', ' ').replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 
     /**
      * Derives a clean project/folder scope label from an entity's source URI or ID
@@ -120,7 +98,7 @@ object VisualKnowledgeGraphEngine {
         neighbors: List<Pair<VisualGraphNode, GraphRelationType>>
     ): String = buildString {
         append("Analyze my knowledge graph around ")
-        append(formatKindSingular(focus.kind).lowercase())
+        append(formatNodeKindLabel(focus).lowercase())
         append(" \"")
         append(focus.label)
         append("\"")
@@ -138,7 +116,7 @@ object VisualKnowledgeGraphEngine {
                 append("] ")
                 append(nb.label)
                 append(" (")
-                append(formatKindSingular(nb.kind))
+                append(formatNodeKindLabel(nb))
                 appendLine(")")
             }
         }
@@ -163,7 +141,7 @@ object VisualKnowledgeGraphEngine {
             val nodesByComm = nodes.groupBy { it.communityId }
             for (c in clusters) {
                 val members = nodesByComm[c.id].orEmpty().sortedByDescending { it.degree }
-                val hubs = members.joinToString(", ") { "${it.label} (${formatKindSingular(it.kind)})" }
+                val hubs = members.joinToString(", ") { "${it.label} (${formatNodeKindLabel(it)})" }
                 appendLine("- [${c.label}] (${c.nodeCount} nodes): $hubs")
             }
         }
@@ -172,7 +150,7 @@ object VisualKnowledgeGraphEngine {
             appendLine()
             appendLine("Key Bridge Entities connecting different communities:")
             for (b in bridges) {
-                appendLine("- ${b.label} (${formatKindSingular(b.kind)}, ${b.degree} links)")
+                appendLine("- ${b.label} (${formatNodeKindLabel(b)}, ${b.degree} links)")
             }
         }
         val nodeById = nodes.associateBy { it.id }
@@ -197,11 +175,6 @@ object VisualKnowledgeGraphEngine {
         append("Summarize the overarching themes, how these communities connect through the bridge entities, and any surprising patterns or missing links worth exploring.")
     }
 
-    private val GENERIC_KIND_LABELS = setOf(
-        "concept", "concepts", "entity", "entities", "topic", "topics",
-        "item", "items", "node", "nodes", "other", "general", "misc", "unknown"
-    )
-
     fun buildSnapshot(
         entities: List<GraphEntity>,
         relations: List<GraphRelation>,
@@ -223,7 +196,7 @@ object VisualKnowledgeGraphEngine {
         for (entity in entities) {
             kindCounts[entity.kind] = (kindCounts[entity.kind] ?: 0) + 1
             val rawLabel = entity.kindLabel.trim()
-            if (rawLabel.isNotEmpty() && rawLabel.lowercase() !in GENERIC_KIND_LABELS) {
+            if (rawLabel.isNotEmpty()) {
                 val normalized = rawLabel.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
                 kindLabelCounts[normalized] = (kindLabelCounts[normalized] ?: 0) + 1
             }
@@ -235,13 +208,11 @@ object VisualKnowledgeGraphEngine {
         }
 
         val availableKindLabels = kindLabelCounts.entries
-            .filter { it.value >= 2 }
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
             .map { it.key to it.value }
 
         val availableFolders = folderCounts.entries
-            .filter { it.value >= 2 }
-            .sortedByDescending { it.value }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
             .map { it.key to it.value }
 
         if (entities.isEmpty()) {
@@ -366,7 +337,7 @@ object VisualKnowledgeGraphEngine {
             scopedEntities.sortedWith(
                 compareByDescending<GraphEntity> { it.id == effectiveFocusId }
                     .thenByDescending { degreeMap[it.id] ?: 0 }
-                    .thenByDescending { it.kind != GraphNodeKind.PHOTO }
+                    .thenBy { it.id }
                     .thenByDescending { it.timestampMillis }
             ).take(MAX_RENDER_NODES)
         }
@@ -456,19 +427,14 @@ object VisualKnowledgeGraphEngine {
         val hubThreshold = max(3, (maxDeg * 0.45f).toInt())
         val radii = FloatArray(n) { i ->
             val degFactor = ln((degrees[i] + 1).toDouble()).toFloat()
-            val base = when (keptEntities[i].kind) {
-                GraphNodeKind.NOTE, GraphNodeKind.CONCEPT, GraphNodeKind.PERSON -> 15f
-                GraphNodeKind.PHOTO -> 12f
-                else -> 13.5f
-            }
-            (base + degFactor * 4.2f).coerceIn(11f, 30f)
+            (13f + degFactor * 4.2f).coerceIn(11f, 30f)
         }
 
         // Deterministic multi-level Leiden community detection for natural community hulls & bridges.
         val communities = ConnectionsCommunityEngine.detectCommunitiesLeiden(n, adjIdx, adjWeights)
         val isBridgeArr = BooleanArray(n)
         for (i in 0 until n) {
-            if (degrees[i] < 3) continue
+            if (degrees[i] < 2) continue
             val myComm = communities[i]
             var otherComm = -1
             var distinctOther = 0

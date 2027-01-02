@@ -550,13 +550,9 @@ fun ConnectionsScreen(
                     }
                 }
 
-                // Outlined Row of Choice Pills: Emergent Community Clusters, Emergent Types, Concrete Sources & Folders
-                val availableConcreteKinds = remember(uiState.kindCounts) {
-                    GraphNodeKind.entries.filter { it != GraphNodeKind.CONCEPT && (uiState.kindCounts[it] ?: 0) > 0 }
-                }
+                // Outlined Row of Choice Pills: 100% Emergent Community Clusters, Discovered Types & Folders (zero hardcoded enum filters)
                 val hasEmergentFilters = uiState.availableClusters.size > 1 ||
                     uiState.availableKindLabels.isNotEmpty() ||
-                    availableConcreteKinds.size > 1 ||
                     uiState.availableFolders.isNotEmpty()
                 if (displayOptions.showFilters && hasEmergentFilters) {
                     val isAllSelected = uiState.enabledKinds.isEmpty() &&
@@ -588,14 +584,6 @@ fun ConnectionsScreen(
                                 label = "$kindLabel $count",
                                 selected = uiState.selectedKindLabel.equals(kindLabel, ignoreCase = true),
                                 onClick = { viewModel.selectKindLabel(kindLabel) }
-                            )
-                        }
-                        availableConcreteKinds.forEach { kind ->
-                            val count = uiState.kindCounts[kind] ?: 0
-                            VisualChoicePill(
-                                label = "${VisualKnowledgeGraphEngine.formatKindLabel(kind)} $count",
-                                selected = kind in uiState.enabledKinds,
-                                onClick = { viewModel.toggleKindFilter(kind) }
                             )
                         }
                         uiState.availableFolders.forEach { (folder, count) ->

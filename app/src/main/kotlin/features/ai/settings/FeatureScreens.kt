@@ -3079,6 +3079,12 @@ internal fun AiLocationScreen(
                     checked = options.autoSyncTimelineJournalsToVault,
                     onCheckedChange = { enabled -> update { it.copy(autoSyncTimelineJournalsToVault = enabled) } }
                 )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Replace Old Journals on New Upload",
+                    checked = options.pruneStaleTimelineJournalsOnReplace,
+                    onCheckedChange = { enabled -> update { it.copy(pruneStaleTimelineJournalsOnReplace = enabled) } }
+                )
             }
         }
     }

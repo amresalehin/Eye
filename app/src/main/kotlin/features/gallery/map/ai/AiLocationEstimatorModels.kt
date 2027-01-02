@@ -271,7 +271,8 @@ data class AiLocationEstimationOptions(
     val minConfidenceToKeep: Float = 0.35f,
     val allowFileTimeFallback: Boolean = true,
     val enableAutoBackgroundEstimation: Boolean = true,
-    val autoSyncTimelineJournalsToVault: Boolean = true
+    val autoSyncTimelineJournalsToVault: Boolean = true,
+    val pruneStaleTimelineJournalsOnReplace: Boolean = false
 )
 
 /**
@@ -303,7 +304,8 @@ object AiLocationSettingsStore {
             minConfidenceToKeep = prefs.getFloat("min_confidence_to_keep", d.minConfidenceToKeep).coerceIn(0.15f, 0.90f),
             allowFileTimeFallback = prefs.getBoolean("allow_file_time_fallback", d.allowFileTimeFallback),
             enableAutoBackgroundEstimation = prefs.getBoolean("enable_auto_background_estimation", d.enableAutoBackgroundEstimation),
-            autoSyncTimelineJournalsToVault = prefs.getBoolean("auto_sync_timeline_journals_vault", d.autoSyncTimelineJournalsToVault)
+            autoSyncTimelineJournalsToVault = prefs.getBoolean("auto_sync_timeline_journals_vault", d.autoSyncTimelineJournalsToVault),
+            pruneStaleTimelineJournalsOnReplace = prefs.getBoolean("prune_stale_timeline_journals", d.pruneStaleTimelineJournalsOnReplace)
         )
     }
 
@@ -329,6 +331,7 @@ object AiLocationSettingsStore {
             .putBoolean("allow_file_time_fallback", options.allowFileTimeFallback)
             .putBoolean("enable_auto_background_estimation", options.enableAutoBackgroundEstimation)
             .putBoolean("auto_sync_timeline_journals_vault", options.autoSyncTimelineJournalsToVault)
+            .putBoolean("prune_stale_timeline_journals", options.pruneStaleTimelineJournalsOnReplace)
             .apply()
     }
 

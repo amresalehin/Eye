@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
@@ -608,6 +609,8 @@ fun PhotoMapScreen(
         mutableStateOf<CustomPlaceEditorState?>(null)
     }
     var showDiscardEditorDialog by remember { mutableStateOf(false) }
+    var showDeleteTimelineDialog by remember { mutableStateOf(false) }
+    var deleteVaultJournalsOnClear by remember { mutableStateOf(true) }
     var editorAreaLabel by remember { mutableStateOf<String?>(null) }
     var activePlaceOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
     // Prevents programmatic map animations from overwriting the editor's pin coordinates;
@@ -2262,18 +2265,17 @@ fun PhotoMapScreen(
                         },
                         statusMessage = timelineSession.statusMessage,
                         onCancelWork = {
-                            TimelineImportManager.cancelAndClear(context)
-                            selectedTimelineDayKey = null
-                            selectedTimelineSegmentStartMs = null
-                            selectedTimelineVisitStartMs = null
-                            timelineScrubTimestampMs = null
-                            timelineExcludedIds = emptySet()
-                            viewModel.refreshFromCache()
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(
-                                    message = "Deleted imported timeline",
-                                    duration = SnackbarDuration.Short
-                                )
+                            if (timelineSession.isLoading) {
+                                TimelineImportManager.cancelAndClear(context, deleteVaultJournals = false)
+                                selectedTimelineDayKey = null
+                                selectedTimelineSegmentStartMs = null
+                                selectedTimelineVisitStartMs = null
+                                timelineScrubTimestampMs = null
+                                timelineExcludedIds = emptySet()
+                                viewModel.refreshFromCache()
+                            } else {
+                                deleteVaultJournalsOnClear = true
+                                showDeleteTimelineDialog = true
                             }
                         },
                         onPickFile = { launchTimelinePicker() },
@@ -2464,6 +2466,74 @@ fun PhotoMapScreen(
                 dismissButton = {
                     TextButton(onClick = { showDiscardEditorDialog = false }) {
                         Text("Keep editing")
+                    }
+                }
+            )
+        }
+
+        if (showDeleteTimelineDialog) {
+            AlertDialog(
+                onDismissRequest = { showDeleteTimelineDialog = false },
+                title = { Text("Delete imported timeline?") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("This removes the imported timeline backup and reconstructed map paths.")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { deleteVaultJournalsOnClear = !deleteVaultJournalsOnClear }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = deleteVaultJournalsOnClear,
+                                onCheckedChange = { deleteVaultJournalsOnClear = it }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Also delete generated Vault journals",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Removes auto-generated Timeline Journey files in journal/timeline/. Custom notes stay untouched.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val wipeJournals = deleteVaultJournalsOnClear
+                            showDeleteTimelineDialog = false
+                            TimelineImportManager.cancelAndClear(context, deleteVaultJournals = wipeJournals)
+                            selectedTimelineDayKey = null
+                            selectedTimelineSegmentStartMs = null
+                            selectedTimelineVisitStartMs = null
+                            timelineScrubTimestampMs = null
+                            timelineExcludedIds = emptySet()
+                            viewModel.refreshFromCache()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = if (wipeJournals) {
+                                        "Deleted imported timeline and Vault journals"
+                                    } else {
+                                        "Deleted imported timeline (Vault journals kept)"
+                                    },
+                                    duration = SnackbarDuration.Short
+                                )
+                            }
+                        }
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteTimelineDialog = false }) {
+                        Text("Cancel")
                     }
                 }
             )

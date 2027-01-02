@@ -1079,8 +1079,10 @@ object TimelineImportManager {
                 )
             }
             try {
+                val aiOpts = AiLocationSettingsStore.load(appCtx)
                 val summary = TimelineVaultJournalSync.syncActiveTimelineToVault(
                     context = appCtx,
+                    pruneMissingDays = aiOpts.pruneStaleTimelineJournalsOnReplace,
                     onProgress = { done, total, dayKey ->
                         if (done == total || done % 10 == 0) {
                             _state.update {
@@ -1167,7 +1169,10 @@ object TimelineImportManager {
         }
     }
 
-    fun cancelAndClear(context: Context) {
+    fun cancelAndClear(
+        context: Context,
+        deleteVaultJournals: Boolean = false
+    ) {
         val appCtx = context.applicationContext
         val pathToDelete = _state.value.cachePath
         activeJob?.cancel()
@@ -1193,7 +1198,9 @@ object TimelineImportManager {
                     }
                 }
                 runCatching { TrajectoryLocationEstimator.clearPythonParseCache(appCtx) }
-                runCatching { TimelineVaultJournalSync.clearSyncedJournals(appCtx) }
+                if (deleteVaultJournals) {
+                    runCatching { TimelineVaultJournalSync.clearSyncedJournals(appCtx) }
+                }
                 runCatching {
                     val cache = PhotoMapLocationCache.getInstance(appCtx)
                     val timelineUris = cache.loadAll()

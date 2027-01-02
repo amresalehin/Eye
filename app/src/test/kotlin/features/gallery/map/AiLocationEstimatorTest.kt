@@ -1055,23 +1055,66 @@ class AiLocationEstimatorTest {
             assertEquals(0, secondSync.writtenFiles)
             assertEquals(1, secondSync.skippedUnchanged)
 
-            // Deleting Timeline clears generated journals while preserving custom user notes in the folder
+            // Custom note in journal/timeline/ must always be preserved across prune & clear
             val customNote = java.io.File(tempVault, "${TimelineVaultJournalSync.JOURNAL_SUBFOLDER}/my-trip-memories.md")
-            customNote.writeText("# Personal Trip Note
-Kept safe on Timeline delete.")
-            val deletedCount = TimelineVaultJournalSync.clearSyncedJournals(context, vaultRootOverride = tempVault)
-            assertEquals(1, deletedCount)
+            customNote.writeText("# Personal Trip Note\nKept safe on Timeline delete.")
+
+            // New upload on a different day: additive by default (pruneMissingDays = false)
+            val day2Start = day1Start + 86_400_000L
+            val day2Visits = listOf(
+                ReconstructedTimelineVisit(
+                    startTimestampMs = day2Start,
+                    endTimestampMs = day2Start + 3_600_000L,
+                    latitude = 35.6595,
+                    longitude = 139.7004,
+                    placeName = "Shibuya Crossing"
+                )
+            )
+            val additiveSync = TimelineVaultJournalSync.syncJourneyToVault(
+                context = context,
+                visits = day2Visits,
+                segments = emptyList(),
+                vaultRootOverride = tempVault,
+                reverseGeocodeStops = false,
+                pruneMissingDays = false,
+                timeZone = utc
+            )
+            val day2File = java.io.File(tempVault, "${TimelineVaultJournalSync.JOURNAL_SUBFOLDER}/2025-07-15.md")
+            assertEquals(0, additiveSync.prunedFiles)
+            assertTrue(journalFile.exists())
+            assertTrue(day2File.exists())
+
+            // Replace mode (pruneMissingDays = true) prunes stale generated day while keeping custom note
+            val replaceSync = TimelineVaultJournalSync.syncJourneyToVault(
+                context = context,
+                visits = day2Visits,
+                segments = emptyList(),
+                vaultRootOverride = tempVault,
+                reverseGeocodeStops = false,
+                pruneMissingDays = true,
+                timeZone = utc
+            )
+            assertEquals(1, replaceSync.prunedFiles)
             assertFalse(journalFile.exists())
+            assertTrue(day2File.exists())
             assertTrue(customNote.exists())
 
-            // Settings round-trip for AI Location -> Timeline Vault control
+            // Deleting Timeline clears generated journals while preserving custom user notes
+            val deletedCount = TimelineVaultJournalSync.clearSyncedJournals(context, vaultRootOverride = tempVault)
+            assertEquals(1, deletedCount)
+            assertFalse(day2File.exists())
+            assertTrue(customNote.exists())
+
+            // Settings round-trip for AI Location -> Timeline Vault controls
             val savedOpts = AiLocationEstimationOptions(
                 enableTimelineSignal = true,
-                autoSyncTimelineJournalsToVault = false
+                autoSyncTimelineJournalsToVault = false,
+                pruneStaleTimelineJournalsOnReplace = true
             )
             AiLocationSettingsStore.save(context, savedOpts)
             val loadedOpts = AiLocationSettingsStore.load(context)
             assertFalse(loadedOpts.autoSyncTimelineJournalsToVault)
+            assertTrue(loadedOpts.pruneStaleTimelineJournalsOnReplace)
         } finally {
             TimelineVaultJournalSync.clearSyncedJournals(context, vaultRootOverride = tempVault)
             tempVault.deleteRecursively()

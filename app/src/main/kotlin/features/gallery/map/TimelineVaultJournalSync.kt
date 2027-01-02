@@ -36,11 +36,14 @@ object TimelineVaultJournalSync {
         val totalDays: Int,
         val writtenFiles: Int,
         val skippedUnchanged: Int,
+        val prunedFiles: Int = 0,
         val journalDirectoryPath: String
     ) {
         fun toCompactStatus(): String = when {
             totalDays == 0 -> "No Timeline days to sync"
-            writtenFiles == 0 -> "Vault up to date ($totalDays daily journals)"
+            writtenFiles == 0 && prunedFiles == 0 -> "Vault up to date ($totalDays daily journals)"
+            prunedFiles > 0 ->
+                "Saved $writtenFiles daily journal${if (writtenFiles == 1) "" else "s"} to Vault ($prunedFiles old removed)"
             else -> "Saved $writtenFiles daily journal${if (writtenFiles == 1) "" else "s"} to Vault ($totalDays total)"
         }
     }
@@ -77,6 +80,7 @@ object TimelineVaultJournalSync {
         endDate: String? = null,
         vaultRootOverride: File? = null,
         reverseGeocodeStops: Boolean = true,
+        pruneMissingDays: Boolean = false,
         onProgress: ((completedDays: Int, totalDays: Int, dayKey: String) -> Unit)? = null
     ): SyncSummary = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
@@ -95,6 +99,7 @@ object TimelineVaultJournalSync {
             endDate = endDate,
             vaultRootOverride = vaultRootOverride,
             reverseGeocodeStops = reverseGeocodeStops,
+            pruneMissingDays = pruneMissingDays,
             onProgress = onProgress
         )
     }
@@ -112,6 +117,7 @@ object TimelineVaultJournalSync {
         endDate: String? = null,
         vaultRootOverride: File? = null,
         reverseGeocodeStops: Boolean = true,
+        pruneMissingDays: Boolean = false,
         timeZone: TimeZone = TimeZone.getDefault(),
         onProgress: ((completedDays: Int, totalDays: Int, dayKey: String) -> Unit)? = null
     ): SyncSummary = withContext(Dispatchers.IO) {
@@ -240,10 +246,32 @@ object TimelineVaultJournalSync {
             onProgress?.invoke(idx + 1, totalDays, dayKey)
         }
 
+        var prunedFiles = 0
+        if (pruneMissingDays && startDate.isNullOrBlank() && endDate.isNullOrBlank()) {
+            val activeDayKeys = buckets.keys
+            val existingMd = journalDir.listFiles { f -> f.isFile && f.extension.equals("md", ignoreCase = true) }
+                ?.toList()
+                .orEmpty()
+            for (file in existingMd) {
+                if (file.nameWithoutExtension in activeDayKeys) continue
+                val isGeneratedJournal = runCatching {
+                    val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(
+                        rawMarkdown = file.readText(),
+                        fallbackTitle = file.nameWithoutExtension
+                    )
+                    parsed.metadata.category.equals(JOURNAL_CATEGORY, ignoreCase = true)
+                }.getOrDefault(false)
+                if (isGeneratedJournal && runCatching { file.delete() }.getOrDefault(false)) {
+                    prunedFiles++
+                }
+            }
+        }
+
         SyncSummary(
             totalDays = totalDays,
             writtenFiles = writtenFiles,
             skippedUnchanged = skippedUnchanged,
+            prunedFiles = prunedFiles,
             journalDirectoryPath = journalDir.absolutePath
         )
     }
@@ -265,7 +293,7 @@ object TimelineVaultJournalSync {
         for (file in mdFiles) {
             val isGeneratedJournal = runCatching {
                 val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(
-                    raw = file.readText(),
+                    rawMarkdown = file.readText(),
                     fallbackTitle = file.nameWithoutExtension
                 )
                 parsed.metadata.category.equals(JOURNAL_CATEGORY, ignoreCase = true)

@@ -2905,6 +2905,17 @@ fun PhotoMapTimelineTabContent(
     onSelectDeviceTag: (String?) -> Unit = {},
     hasActiveTrajectoryOverlay: Boolean,
     onToggleTrajectoryPath: () -> Unit,
+    journeyDays: List<TimelineDaySummary> = emptyList(),
+    selectedJourneyDayKey: String? = null,
+    onSelectJourneyDayKey: (String?) -> Unit = {},
+    selectedJourneySegmentStartMs: Long? = null,
+    selectedJourneyVisitStartMs: Long? = null,
+    journeyScrubTimestampMs: Long? = null,
+    onJourneyScrubTimestampChange: (Long?) -> Unit = {},
+    journeyFocusNonce: Int = 0,
+    onFocusJourneyVisit: (TimelineJourneyEntry.Visit) -> Unit = {},
+    onFocusJourneyTrip: (TimelineJourneyEntry.Trip) -> Unit = {},
+    onSaveJourneyVisitAsPlace: (TimelineJourneyEntry.Visit) -> Unit = {},
     activeMapOnlyPinCount: Int,
     onClearMapOnlyPins: () -> Unit,
     statusMessage: String? = null,
@@ -3608,7 +3619,7 @@ fun PhotoMapTimelineTabContent(
                                 }
                             }
 
-                            if (report.matchedCount > 0) {
+                            if ((report?.matchedCount ?: 0) > 0) {
                                 TimelineSettingsCard(title = "Target") {
                                     FileToolScrollableChoicePillRow(
                                         options = TimelineApplyTarget.entries,
@@ -3789,9 +3800,10 @@ fun PhotoMapTimelineTabContent(
                                 }
                             }
 
-                            if (summary.deviceTags.size > 1) {
+                            val deviceTags = summary?.deviceTags.orEmpty()
+                            if (deviceTags.size > 1) {
                                 TimelineSettingsCard(title = "Device") {
-                                    val deviceOptions: List<String?> = listOf(null) + summary.deviceTags
+                                    val deviceOptions: List<String?> = listOf(null) + deviceTags
                                     FileToolScrollableChoicePillRow(
                                         options = deviceOptions,
                                         selectedOption = selectedDeviceTag,
